@@ -4,8 +4,8 @@
 
 #include <gtest/gtest.h>
 
-static pe::Status load_src(pe::ArcState* session, const char* src) {
-    return pe::arc_load(session, src, pe::cstr_len(src));
+static pe::Status load_src(pe::ArcState* state, const char* src) {
+    return pe::arc_load(state, src, pe::cstr_len(src));
 }
 
 static bool has_op_flag(const pe::Program* program, pe::StmtOp op, pe::U32 bit) {
@@ -23,261 +23,261 @@ static bool has_op(const pe::Program* program, pe::StmtOp op) {
 }
 
 TEST(BtaOp, LetStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 1;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Let, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 1;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Let, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, AddStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 1 + 2;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Add, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 1 + 2;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Add, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, SubStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 3 - 1;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Sub, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 3 - 1;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Sub, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, MulStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 2 * 3;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Mul, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 2 * 3;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Mul, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, DivStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 8 / 2;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Div, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 8 / 2;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Div, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, ModStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 8 % 3;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Mod, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 8 % 3;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Mod, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, EqStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 = 1;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Eq, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 = 1;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Eq, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, NeStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 != 2;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Ne, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 != 2;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Ne, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LtStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 < 2;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Lt, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 < 2;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Lt, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, GtStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = 2 > 1;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Gt, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = 2 > 1;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Gt, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LeStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 <= 1;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Le, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = 1 <= 1;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Le, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, GeStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = 2 >= 1;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Ge, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = 2 >= 1;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Ge, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, ShlStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 1 << 3;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Shl, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 1 << 3;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Shl, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, ShrStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 8 >> 1;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Shr, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 8 >> 1;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Shr, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, BitAndStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 7 & 3;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::BitAnd, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 7 & 3;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::BitAnd, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, BitXorStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 5 ^ 1;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::BitXor, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 5 ^ 1;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::BitXor, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, BitOrStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = 4 | 1;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::BitOr, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = 4 | 1;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::BitOr, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, NegStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = -3;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Neg, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = -3;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Neg, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, NotStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = !false;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Not, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = !false;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Not, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, BitNotStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = ~0;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::BitNot, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = ~0;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::BitNot, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, PosStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = +3;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Pos, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = +3;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Pos, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, CastStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame, static int n) {\n  let i8 x = (i8) n;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Cast, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame, static int n) {\n  let i8 x = (i8) n;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Cast, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, SizeofStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame, static int n) {\n  let int x = sizeof n;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Sizeof, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame, static int n) {\n  let int x = sizeof n;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Sizeof, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, CommaStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = (1, 2);\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Comma, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = (1, 2);\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Comma, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LogAndLowersToBranch) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = true && false;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Br, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = true && false;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Br, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LogOrLowersToBranch) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let bool x = false || true;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Br, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let bool x = false || true;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Br, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, SelectLowersToBranch) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let int x = true ? 1 : 2;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Br, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let int x = true ? 1 : 2;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Br, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, HaltStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Halt, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Halt, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, HaltDynamic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame, int x) {\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Halt, pe::FlagDynamic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame, int x) {\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Halt, pe::FlagDynamic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, CallStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nroutine int add(int a, int b) {\n  return a + b;\n}\nsprite main(stream frame) {\n  let int s = add(1, 2);\n  halt s;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Call, pe::FlagStatic));
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Return, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nroutine int add(int a, int b) {\n  return a + b;\n}\nsprite main(stream frame) {\n  let int s = add(1, 2);\n  halt s;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Call, pe::FlagStatic));
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Return, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, TailStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  tail next(frame);\n}\nsprite next(stream frame) {\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Tail, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  tail next(frame);\n}\nsprite next(stream frame) {\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Tail, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, TailFrameStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let stream other = alloc stream;\n  tail other(other);\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op(&session.program, pe::StmtOp::TailFrame));
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::TailFrame, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let stream other = alloc stream;\n  tail other(other);\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op(&state.program, pe::StmtOp::TailFrame));
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::TailFrame, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
@@ -319,75 +319,75 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
 }
 
 TEST(BtaOp, AllocStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  let stream other = alloc stream;\n  halt 1;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Alloc, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  let stream other = alloc stream;\n  halt 1;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Alloc, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, SpriteStoreStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  var int main.n;\n  main.n = 4;\n  halt main.n;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op(&session.program, pe::StmtOp::Store));
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Store, pe::FlagLive));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  var int main.n;\n  main.n = 4;\n  halt main.n;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op(&state.program, pe::StmtOp::Store));
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Store, pe::FlagLive));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LoadStoreStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  store frame, 1, 4;\n  let int x = load int frame, 1;\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op(&session.program, pe::StmtOp::AddrStore));
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Load, pe::FlagLive));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  store frame, 1, 4;\n  let int x = load int frame, 1;\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op(&state.program, pe::StmtOp::AddrStore));
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Load, pe::FlagLive));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LabelJmpPhiStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  jmp start;\n  label start;\n  let int i = phi(entry: 1, start: 1);\n  halt i;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Label, pe::FlagStatic));
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Jmp, pe::FlagStatic));
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Phi, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  jmp start;\n  label start;\n  let int i = phi(entry: 1, start: 1);\n  halt i;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Label, pe::FlagStatic));
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Jmp, pe::FlagStatic));
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Phi, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, IfStatic) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame) {\n  if true then halt 1;\n  else halt 0;\n}\n"), pe::Status::Ok) << session.error.message;
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::If, pe::FlagStatic));
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame) {\n  if true then halt 1;\n  else halt 0;\n}\n"), pe::Status::Ok) << state.error.message;
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::If, pe::FlagStatic));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, LiftMarksStaticOperandOfDynamicStatement) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame, int x) {\n  let int y = x + 1;\n  halt y;\n}\n"), pe::Status::Ok) << session.error.message;
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame, int x) {\n  let int y = x + 1;\n  halt y;\n}\n"), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
-    EXPECT_TRUE(has_op_flag(&session.program, pe::StmtOp::Add, pe::FlagLift));
-    pe::arc_close(&session);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    EXPECT_TRUE(has_op_flag(&state.program, pe::StmtOp::Add, pe::FlagLift));
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, IncongruentStaticDemandIsRejected) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    EXPECT_EQ(load_src(&session, "class stream;\nsprite main(stream frame, int x) {\n  let static int y = x;\n  halt y;\n}\n"), pe::Status::Parse);
-    pe::arc_close(&session);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    EXPECT_EQ(load_src(&state, "class stream;\nsprite main(stream frame, int x) {\n  let static int y = x;\n  halt y;\n}\n"), pe::Status::Parse);
+    pe::arc_close(&state);
 }
 
 TEST(BtaOp, ResidualPassesDebugTypecheck) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
-    ASSERT_EQ(load_src(&session, "class stream;\nsprite main(stream frame, int x) {\n  halt x;\n}\n"), pe::Status::Ok) << session.error.message;
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    ASSERT_EQ(load_src(&state, "class stream;\nsprite main(stream frame, int x) {\n  halt x;\n}\n"), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
-    pe::arc_close(&session);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    pe::arc_close(&state);
 }

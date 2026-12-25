@@ -53,47 +53,47 @@ TEST(Piece, GrowthZerosNewCells) {
 }
 
 TEST(Print, PreviousPrintSurvivesLaterPrint) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Printer printer{};
-    printer.arena = &session.arena;
-    ASSERT_EQ(pe::print_program(&session.program, &printer), pe::Status::Ok);
+    printer.arena = &state.arena;
+    ASSERT_EQ(pe::print_program(&state.program, &printer), pe::Status::Ok);
     pe::U32 first_root = printer.root;
     char first[512];
     pe::U32 first_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(&session.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(&state.program, &printer), pe::Status::Ok);
     char again[512];
     pe::U32 again_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, printer.saved_root, again, sizeof(again), &again_len), pe::Status::Ok);
     EXPECT_EQ(again_len, first_len);
     EXPECT_EQ(std::memcmp(first, again, first_len), 0);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(Parse, SourceCopySurvivesCallerMutation) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     char src[] = "class stream;\n"
                  "sprite main(stream frame) {\n"
                  "  halt 3;\n"
                  "}\n";
     pe::U32 n = pe::cstr_len(src);
-    ASSERT_EQ(pe::arc_load(&session, src, n), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, n), pe::Status::Ok) << state.error.message;
     src[0] = 'X';
     char kept[128];
     pe::U32 kept_len = 0;
-    ASSERT_EQ(pe::arc_source(&session, session.source_root, kept, sizeof(kept), &kept_len), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_source(&state, state.source_root, kept, sizeof(kept), &kept_len), pe::Status::Ok);
     EXPECT_EQ(kept[0], 'c');
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 3);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(Piece, WriteKeepsPreviousVersion) {
