@@ -1,0 +1,14 @@
+class stream;
+
+sprite main(stream frame) {
+  tail count(frame, 4, 1);
+}
+
+sprite count(stream frame, int n, int acc) {
+  if n = 0 then halt acc;
+  else {
+    let int next = n - 1;
+    let int prod = acc * n;
+    tail count(frame, next, prod);
+  }
+}

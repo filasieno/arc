@@ -1,0 +1,12 @@
+class stream;
+
+routine int add(int a, int b) {
+  return a + b;
+}
+
+sprite main(stream frame, int x) {
+  var int main.n;
+  main.n = x;
+  let int s = add(main.n, 1);
+  halt s;
+}

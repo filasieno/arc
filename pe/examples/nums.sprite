@@ -1,0 +1,12 @@
+class stream;
+
+sprite main(stream frame) {
+  let i32 a = 40;
+  let i32 b = 2;
+  let i32 c = a + b;
+  let f64 x = 1.5;
+  let f64 y = x * 2.0;
+  let bool ok = y = 3.0;
+  if ok then halt c;
+  else halt 0;
+}

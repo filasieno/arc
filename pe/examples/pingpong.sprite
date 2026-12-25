@@ -1,0 +1,21 @@
+class stream;
+
+sprite main(stream frame) {
+  tail ping(frame, 3);
+}
+
+sprite ping(stream frame, int n) {
+  if n = 0 then halt n;
+  else {
+    let int k = n - 1;
+    tail pong(frame, k);
+  }
+}
+
+sprite pong(stream frame, int n) {
+  if n = 0 then halt n;
+  else {
+    let int k = n - 1;
+    tail ping(frame, k);
+  }
+}

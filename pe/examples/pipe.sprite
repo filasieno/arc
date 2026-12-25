@@ -1,0 +1,14 @@
+class stream;
+
+sprite main(stream frame) {
+  tail producer(frame);
+}
+
+sprite producer(stream frame) {
+  tail consumer(frame, 4);
+}
+
+sprite consumer(stream frame, int item) {
+  let int r = item + 3;
+  halt r;
+}

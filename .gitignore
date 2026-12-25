@@ -1,0 +1,15 @@
+# Build/output folders
+build
+result
+result-*
+result-dev
+pe/src/*.o
+
+# dots
+.config.mk
+.cache
+
+# others
+*.original
+scratch.*
+compile_commands.json

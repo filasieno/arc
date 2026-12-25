@@ -1,0 +1,14 @@
+class stream;
+
+sprite main(stream frame) {
+  jmp start;
+  label start;
+  let int i = phi(entry: 3, body: k);
+  let bool done = i = 0;
+  br done, finish, body;
+  label body;
+  let int k = i - 1;
+  jmp start;
+  label finish;
+  halt i;
+}

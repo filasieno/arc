@@ -1,0 +1,10 @@
+class stream;
+
+sprite main(stream frame) {
+  let stream other = alloc stream;
+  tail worker(other, 6);
+}
+
+sprite worker(stream frame, int n) {
+  halt n;
+}

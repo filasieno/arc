@@ -1,0 +1,15 @@
+class stream;
+
+sprite main(stream frame, int flag) {
+  if flag = 0 then tail reject(frame, 0);
+  else tail accept(frame, 1);
+}
+
+sprite accept(stream frame, int value) {
+  let int r = value + 10;
+  halt r;
+}
+
+sprite reject(stream frame, int value) {
+  halt value;
+}

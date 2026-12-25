@@ -1,0 +1,34 @@
+class stream;
+
+static lazy buffer names, 2;
+static lazy buffer ids, 2;
+static fixed buffer code, 4;
+
+sprite main(stream frame) {
+  store names, 0, 10;
+  store ids, 0, 1;
+  store names, 1, 20;
+  store ids, 1, 2;
+  store code, 0, 1;
+  store code, 1, 3;
+  store code, 2, 1;
+  store code, 3, 9;
+  let int want = 20;
+  let int n = 2;
+  jmp scan;
+  label scan;
+  let int i = phi(entry: 0, body: next);
+  let bool end = i = n;
+  br end, miss, body;
+  label body;
+  let int key = load int names, i;
+  if key = want then {
+    let int id = load int ids, i;
+    halt id;
+  } else {
+    let int next = i + 1;
+    jmp scan;
+  }
+  label miss;
+  halt 0;
+}

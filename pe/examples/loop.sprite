@@ -1,0 +1,13 @@
+class stream;
+
+sprite main(stream frame) {
+  tail loop(frame, 3);
+}
+
+sprite loop(stream frame, int n) {
+  if n = 0 then halt 1;
+  else {
+    let int k = n - 1;
+    tail loop(frame, k);
+  }
+}

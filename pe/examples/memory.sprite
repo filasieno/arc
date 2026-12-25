@@ -1,0 +1,8 @@
+class stream;
+
+sprite main(stream frame) {
+  var int main.n;
+  frame.main.n = 8;
+  let int x = frame.main.n;
+  halt x;
+}
