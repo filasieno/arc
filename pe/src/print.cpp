@@ -1,6 +1,7 @@
 #include "pe/mem.hpp"
 #include "pe/num.hpp"
 #include "pe/print.hpp"
+#include "pe/sym.hpp"
 
 namespace pe {
 
@@ -71,8 +72,11 @@ static Status put_i64(Printer* printer, I64 v) noexcept {
 }
 
 static Status put_name(Printer* printer, const Program* program, U32 name) noexcept {
-    if (name >= program->name_count) return puts(printer, "?");
-    return put(printer, program->str + program->name_off[name], program->name_len[name]);
+    if (program->syms == nullptr || name == kNone) return puts(printer, "?");
+    SymId id = sym_from_off(name);
+    U32 n = sym_len(program->syms, id);
+    if (n == 0 && sym_index(program->syms, id) == kNone) return puts(printer, "?");
+    return put(printer, sym_text(program->syms, id), n);
 }
 
 static Status put_type(Printer* printer, const Program* program, U8 type, U32 class_name) noexcept {

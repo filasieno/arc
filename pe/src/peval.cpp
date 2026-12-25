@@ -1,11 +1,11 @@
-#include "pe/ast.hpp"
 #include "pe/avl.hpp"
 #include "pe/bta.hpp"
 #include "pe/num.hpp"
 #include "pe/parse.hpp"
 #include "pe/peval.hpp"
 #include "pe/piece.hpp"
-#include "pe/scope.hpp"
+#include "pe/ir_gen.hpp"
+#include "pe/sym.hpp"
 #include "pe/step.hpp"
 
 namespace pe {
@@ -270,10 +270,22 @@ static AbsVal abs_frame(U32 instance, U32 atom) noexcept {
 
 static Bool abs_frame_known(AbsVal v) noexcept { return v.op == static_cast<U8>(AbsOp::Frame) && v.payload >= 0; }
 
+static U32 dst_intern(Program* dst, const Char* text, U32 len) noexcept {
+    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return kNone;
+    return sym_intern(dst->syms, text, len).off;
+}
+
+static U32 dst_find(const Program* dst, const Char* text, U32 len) noexcept {
+    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return kNone;
+    return sym_find(dst->syms, text, len).off;
+}
+
 static U32 dst_intern_src(Pe* pe, U32 src_name) noexcept {
     const Program* src = pe->src;
-    if (src_name >= src->name_count) return kNone;
-    return program_intern(pe->dst, src->str + src->name_off[src_name], src->name_len[src_name]);
+    if (src == nullptr || src->syms == nullptr || src_name == kNone) return kNone;
+    SymId id = sym_from_off(src_name);
+    if (sym_index(src->syms, id) == kNone) return kNone;
+    return dst_intern(pe->dst, sym_text(src->syms, id), sym_len(src->syms, id));
 }
 
 static U32 fresh_tmp(Pe* pe) noexcept {
@@ -290,7 +302,7 @@ static U32 fresh_tmp(Pe* pe) noexcept {
         n /= 10u;
     }
     while (t != 0) buf[i++] = tmp[--t];
-    return program_intern(pe->dst, buf, i);
+    return dst_intern(pe->dst, buf, i);
 }
 
 static Void chain_append(Pe* pe, U32 stmt) noexcept {
@@ -881,12 +893,13 @@ static Status add_key(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n, U32
 }
 
 static U32 sprite_name_for(Pe* pe, U32 src_sprite, U32 index) noexcept {
-    if (index == 0 && src_sprite == pe->src->main_sprite) return program_intern(pe->dst, "main", 4);
+    if (index == 0 && src_sprite == pe->src->main_sprite) return dst_intern(pe->dst, "main", 4);
     Char buf[64];
     U32 src_name = pe->src->sprite_name[src_sprite];
-    const Char* base = pe->src->str + pe->src->name_off[src_name];
+    const Char* base = pe->src->syms == nullptr ? "" : sym_text(pe->src->syms, sym_from_off(src_name));
+    U32 src_len = pe->src->syms == nullptr ? 0 : sym_len(pe->src->syms, sym_from_off(src_name));
     U32 n = 0;
-    while (n < pe->src->name_len[src_name] && n + 8u < sizeof(buf)) {
+    while (n < src_len && n + 8u < sizeof(buf)) {
         buf[n] = base[n];
         ++n;
     }
@@ -900,7 +913,7 @@ static U32 sprite_name_for(Pe* pe, U32 src_sprite, U32 index) noexcept {
         v /= 10u;
     }
     while (t != 0) buf[n++] = tmp[--t];
-    return program_intern(pe->dst, buf, n);
+    return dst_intern(pe->dst, buf, n);
 }
 
 static Void emit_store_static_slots(Pe* pe) noexcept {
@@ -1010,7 +1023,7 @@ static U32 pe_reserve_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra
     }
     U32 original = dst_intern_src(pe, pe->src->sprite_name[sprite]);
     U32 name = original;
-    if (pe->dst->sprite_count == 0) name = program_intern(pe->dst, "main", 4);
+    if (pe->dst->sprite_count == 0) name = dst_intern(pe->dst, "main", 4);
     else if (program_find_sprite(pe->dst, original) != kNone || program_find_routine(pe->dst, original) != kNone) {
         U32 suffix = index;
         do {
@@ -1065,7 +1078,7 @@ static U32 pe_reserve_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra
                 n /= 10u;
             }
             while (t != 0) buf[p++] = tmp[--t];
-            U32 pname = program_intern(pe->dst, buf, p);
+            U32 pname = dst_intern(pe->dst, buf, p);
             program_add_param(pe->dst, pname);
             pe->dst->param_type[pe->dst->param_count - 1u] = pe->src->slot_type[i];
             pe->dst->sprite_param_count[residual] += 1;
@@ -1167,7 +1180,7 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
                 n /= 10u;
             }
             while (t != 0) buf[p++] = tmp[--t];
-            U32 pname = program_find_name(pe->dst, buf, p);
+            U32 pname = dst_find(pe->dst, buf, p);
             U32 atom = program_add_atom(pe->dst, AtomOp::Local, static_cast<I64>(pname));
             local_set(pe, pname, abs_dyn(atom));
         }
@@ -1191,7 +1204,7 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
                 n /= 10u;
             }
             while (t != 0) buf[p++] = tmp[--t];
-            U32 pname = program_find_name(pe->dst, buf, p);
+            U32 pname = dst_find(pe->dst, buf, p);
             U32 frame_name = pe->src->param_name[pe->src->sprite_param_begin[sprite]];
             pe_store_slot(pe, i, frame_name, local_get(pe, pname));
             U32 st = program_add_stmt(pe->dst, StmtOp::Store);
@@ -1873,7 +1886,7 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
 
 static Void patch_residual_phi(Pe* pe, U32 src_label) noexcept {
     if (src_label >= pe->src->stmt_count || pe->residual_label[src_label] == kNone) return;
-    U32 pred_name = pe->pred_label == kNone ? program_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pe->pred_label]);
+    U32 pred_name = pe->pred_label == kNone ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pe->pred_label]);
     U32 pc = pe->dst->stmt_next[pe->residual_label[src_label]];
     while (pc != kNone && pc < pe->dst->stmt_count && pe->dst->stmt_op[pc] == static_cast<U8>(StmtOp::Phi)) {
         for (U32 a = 0; a < pe->dst->stmt_arg_count[pc]; ++a) {
@@ -2003,7 +2016,7 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
                         return;
                     }
                     U32 pred = pe->src->arg_pred[at];
-                    U32 pred_name = pred == kNone ? program_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
+                    U32 pred_name = pred == kNone ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
                     program_add_phi_arg(pe->dst, out_atom, pred_name);
                 }
                 pe->dst->stmt_arg_count[st] = pe->src->stmt_arg_count[pc];
@@ -2527,7 +2540,7 @@ static Void copy_routine(Pe* pe, U32 routine) {
             for (U32 a = 0; a < pe->src->stmt_arg_count[pc]; ++a) {
                 U32 at = pe->src->stmt_arg_begin[pc] + a;
                 U32 pred = pe->src->arg_pred[at];
-                U32 pred_name = pred == kNone ? program_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
+                U32 pred_name = pred == kNone ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
                 program_add_phi_arg(pe->dst, amap[pe->src->arg_atom[at]], pred_name);
             }
             pe->dst->stmt_arg_count[st] = pe->src->stmt_arg_count[pc];
@@ -2619,7 +2632,7 @@ static Status compress_residual(Program* program) noexcept {
             U32 p = 1;
             while (t != 0) buf[p++] = tmp[--t];
             U32 old = program->stmt_dst[pc];
-            U32 renamed = program_intern(program, buf, p);
+            U32 renamed = dst_intern(program, buf, p);
             program->stmt_dst[pc] = renamed;
             for (U32 s = 0; s < program->stmt_count; ++s) {
                 if (!seen[s] || program->stmt_op[s] != static_cast<U8>(StmtOp::Phi)) continue;
@@ -2635,7 +2648,10 @@ static Status compress_residual(Program* program) noexcept {
 
 Status pe_specialize_trace(Program* program, Arena* arena, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, U32* trace, U32 cap, U32* n) noexcept {
     if (program == nullptr || arena == nullptr || residual == nullptr) return Status::BadArg;
-    Status st = program_init(residual, arena);
+        SymTab* residual_syms = static_cast<SymTab*>(arena_alloc(arena, sizeof(SymTab), alignof(SymTab)));
+    if (residual_syms == nullptr) return Status::Full;
+    if (sym_init(residual_syms, arena) != Status::Ok) return Status::Full;
+    Status st = program_init(residual, arena, residual_syms);
     if (st != Status::Ok) return st;
     Pe pe{};
     pe.src = program;
@@ -2758,7 +2774,7 @@ Status pe_specialize_trace(Program* program, Arena* arena, const Bind* binds, U3
     pe_reserve_sprite(&pe, sprite, extras, extra_n);
     Status driven = pe_drive(&pe);
     if (driven != Status::Ok && pe.status == Status::Ok) pe.status = driven;
-    residual->main_sprite = program_find_sprite(residual, program_find_name(residual, "main", 4));
+    residual->main_sprite = program_find_sprite(residual, dst_find(residual, "main", 4));
     residual->slots_indexed = 1;
     if (pe.status != Status::Ok) return pe.status;
     Status laid = program_layout_classes(residual);
@@ -2768,8 +2784,6 @@ Status pe_specialize_trace(Program* program, Arena* arena, const Bind* binds, U3
     Status labels = program_resolve_labels(residual, nullptr);
     if (labels != Status::Ok) return labels;
 #if defined(PE_DEBUG)
-    Status named = scope_build(residual, nullptr);
-    if (named != Status::Ok) return named;
     Status checked = ir_typecheck(residual, nullptr);
     if (checked != Status::Ok) return checked;
 #endif

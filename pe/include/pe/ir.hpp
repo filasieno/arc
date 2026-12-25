@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pe/mem.hpp"
+#include "pe/sym.hpp"
 #include "pe/types.hpp"
 
 namespace pe {
@@ -116,19 +117,9 @@ struct Atom {
     I64 payload;
 };
 
-struct ScopeGraph;
-
 struct Program {
     Arena* arena;
-
-    Char* str;
-    U32 str_len;
-    U32 str_cap;
-
-    U32 name_count;
-    U32 name_cap;
-    U32* name_off;
-    U32* name_len;
+    SymTab* syms;
 
     U32 routine_count;
     U32 routine_cap;
@@ -207,8 +198,6 @@ struct Program {
     U32 arg_cap;
     U32* arg_atom;
     U32* arg_pred;
-
-    ScopeGraph* names;
 };
 
 struct Bind {
@@ -218,10 +207,7 @@ struct Bind {
     U8 is_static;
 };
 
-Status program_init(Program* program, Arena* arena) noexcept;
-U32 program_intern(Program* program, const Char* text, U32 len) noexcept;
-const Char* program_name(const Program* program, U32 name) noexcept;
-U32 program_find_name(const Program* program, const Char* text, U32 len) noexcept;
+Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept;
 U32 program_find_routine(const Program* program, U32 name) noexcept;
 U32 program_find_sprite(const Program* program, U32 name) noexcept;
 U32 program_find_class(const Program* program, U32 name) noexcept;

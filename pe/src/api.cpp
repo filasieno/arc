@@ -1,50 +1,59 @@
 #include "pe/api.hpp"
+#include "pe/ir_gen.hpp"
 
 namespace pe {
 
-Status session_open(Session* session) noexcept {
-    if (session == nullptr) return Status::BadArg;
-    mem_set(session, 0, sizeof(Session));
-    Status st = arena_create(&session->arena, 1u << 20);
-    if (st != Status::Ok) return st;
-    session->source_root = kNone;
-    session->saved_source_root = kNone;
-    if (piece_init(&session->source, &session->arena) != Status::Ok) return Status::Full;
-    return program_init(&session->program, &session->arena);
+Status arc_open(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    mem_set(st, 0, sizeof(ArcState));
+    Status created = arena_create(&st->arena, 1u << 20);
+    if (created != Status::Ok) return created;
+    st->source_root = kNone;
+    st->saved_source_root = kNone;
+    if (piece_init(&st->source, &st->arena) != Status::Ok) return Status::Full;
+    if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
+    if (sym_init(&st->residual_syms, &st->arena) != Status::Ok) return Status::Full;
+    if (scope_init(&st->scopes, &st->arena) != Status::Ok) return Status::Full;
+    if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
+    st->ast.names = &st->scopes;
+    return program_init(&st->program, &st->arena, &st->syms);
 }
 
-Void session_close(Session* session) noexcept {
-    if (session == nullptr) return;
-    arena_destroy(&session->arena);
+Void arc_close(ArcState* st) noexcept {
+    if (st == nullptr) return;
+    arena_destroy(&st->arena);
 }
 
-Status session_load(Session* session, const Char* src, U32 len) noexcept {
-    if (session == nullptr || src == nullptr) return Status::BadArg;
-    session->saved_source_root = session->source_root;
-    if (piece_load_text(&session->source, src, len) != Status::Ok) return Status::Full;
-    session->source_root = session->source.root;
-    Char* copy = static_cast<Char*>(arena_alloc(&session->arena, static_cast<Size>(len) + 1u, 1));
+Status arc_load(ArcState* st, const Char* src, U32 len) noexcept {
+    if (st == nullptr || src == nullptr) return Status::BadArg;
+    st->saved_source_root = st->source_root;
+    if (piece_load_text(&st->source, src, len) != Status::Ok) return Status::Full;
+    st->source_root = st->source.root;
+    Char* copy = static_cast<Char*>(arena_alloc(&st->arena, static_cast<Size>(len) + 1u, 1));
     if (copy == nullptr) return Status::Full;
     U32 flat = 0;
-    if (piece_flatten_text(&session->source, session->source_root, copy, len + 1u, &flat) != Status::Ok) return Status::Full;
-    Status st = program_init(&session->program, &session->arena);
-    if (st != Status::Ok) return st;
-    return parse_program(&session->program, copy, flat, &session->error);
+    if (piece_flatten_text(&st->source, st->source_root, copy, len + 1u, &flat) != Status::Ok) return Status::Full;
+    if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
+    if (scope_init(&st->scopes, &st->arena) != Status::Ok) return Status::Full;
+    if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
+    st->ast.names = &st->scopes;
+    if (program_init(&st->program, &st->arena, &st->syms) != Status::Ok) return Status::Full;
+    return parse_program(&st->ast, &st->program, &st->scopes, copy, flat, &st->error);
 }
 
-Status session_source(const Session* session, U32 root, Char* out, U32 cap, U32* len) noexcept {
-    if (session == nullptr) return Status::BadArg;
-    return piece_flatten_text(&session->source, root, out, cap, len);
+Status arc_source(const ArcState* st, U32 root, Char* out, U32 cap, U32* len) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return piece_flatten_text(&st->source, root, out, cap, len);
 }
 
-Status session_run(Session* session, const Value* args, U32 argc, Value* result) noexcept {
-    if (session == nullptr) return Status::BadArg;
-    return cesk_run(&session->program, &session->arena, args, argc, result);
+Status arc_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return cesk_run(&st->program, &st->arena, args, argc, result);
 }
 
-Status session_specialize(Session* session, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {
-    if (session == nullptr || residual == nullptr) return Status::BadArg;
-    return pe_specialize(&session->program, &session->arena, binds, bind_count, main_args, main_argc, residual);
+Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {
+    if (st == nullptr || residual == nullptr) return Status::BadArg;
+    return pe_specialize(&st->program, &st->arena, binds, bind_count, main_args, main_argc, residual);
 }
 
 } // namespace pe

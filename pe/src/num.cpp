@@ -1,3 +1,4 @@
+#include "pe/ir.hpp"
 #include "pe/mem.hpp"
 #include "pe/num.hpp"
 

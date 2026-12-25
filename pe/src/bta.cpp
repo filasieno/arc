@@ -1,4 +1,5 @@
 #include "pe/bta.hpp"
+#include "pe/sym.hpp"
 
 namespace pe {
 
@@ -31,21 +32,30 @@ static Void bta_error(ParseError* error, const Char* msg) noexcept {
 
 static Bt join_bt(Bt a, Bt b) noexcept { return a == Bt::Dynamic || b == Bt::Dynamic ? Bt::Dynamic : Bt::Static; }
 
+static U32 ncount(const Program* program) noexcept {
+    return program == nullptr || program->syms == nullptr ? 0 : program->syms->sym_count;
+}
+
+static U32 nix(const Program* program, U32 name) noexcept {
+    if (program == nullptr || program->syms == nullptr) return kNone;
+    return sym_index(program->syms, sym_from_off(name));
+}
+
 static Bt atom_bt(const Program* program, const U8* name_bt, const U8* slot_bt, U32 atom) noexcept {
     if (atom >= program->atom_count) return Bt::Dynamic;
     U8 op = program->atom_op[atom];
     if (op == static_cast<U8>(AtomOp::Int) || op == static_cast<U8>(AtomOp::Bool) || op == static_cast<U8>(AtomOp::Float)) return Bt::Static;
     if (op == static_cast<U8>(AtomOp::Local)) {
-        U32 name = static_cast<U32>(program->atom_payload[atom]);
-        if (name >= program->name_count) return Bt::Dynamic;
+        U32 name = nix(program, static_cast<U32>(program->atom_payload[atom]));
+        if (name >= ncount(program)) return Bt::Dynamic;
         return static_cast<Bt>(name_bt[name]);
     }
     if (op == static_cast<U8>(AtomOp::Slot)) {
         U32 slot = static_cast<U32>(program->atom_payload[atom]);
         if (slot >= program->slot_count) return Bt::Dynamic;
         Bt got = static_cast<Bt>(slot_bt[slot]);
-        U32 frame = program->atom_frame[atom];
-        if (frame >= program->name_count) return Bt::Dynamic;
+        U32 frame = nix(program, program->atom_frame[atom]);
+        if (frame >= ncount(program)) return Bt::Dynamic;
         return join_bt(got, static_cast<Bt>(name_bt[frame]));
     }
     if (op == static_cast<U8>(AtomOp::Buf)) {
@@ -90,8 +100,8 @@ static Bool kernel_const_let(Program* program, const U32* jobs, U32 count, U8* n
         U32 pc = jobs[i];
         Bt got = atom_bt(program, name_bt, slot_bt, program->stmt_a[pc]);
         if (stmt_has_flag(program->stmt_flags[pc], DemandDynamic)) got = Bt::Dynamic;
-        U32 name = program->stmt_dst[pc];
-        if (name < program->name_count && static_cast<Bt>(name_bt[name]) == Bt::Static && got == Bt::Dynamic) {
+        U32 name = nix(program, program->stmt_dst[pc]);
+        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) == Bt::Static && got == Bt::Dynamic) {
             name_bt[name] = static_cast<U8>(Bt::Dynamic);
             changed = true;
         }
@@ -107,8 +117,8 @@ static Bool kernel_bin(Program* program, const U32* jobs, U32 count, U8* name_bt
         U32 pc = jobs[i];
         Bt got = join_bt(atom_bt(program, name_bt, slot_bt, program->stmt_a[pc]), atom_bt(program, name_bt, slot_bt, program->stmt_b[pc]));
         if (stmt_has_flag(program->stmt_flags[pc], DemandDynamic)) got = Bt::Dynamic;
-        U32 name = program->stmt_dst[pc];
-        if (name < program->name_count && static_cast<Bt>(name_bt[name]) != got) {
+        U32 name = nix(program, program->stmt_dst[pc]);
+        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != got) {
             if (static_cast<Bt>(name_bt[name]) == Bt::Static || got == Bt::Dynamic) {
                 name_bt[name] = static_cast<U8>(got);
                 changed = true;
@@ -132,11 +142,11 @@ static Bool kernel_phi(Program* program, const U32* jobs, U32 count, U8* name_bt
             got = join_bt(got, atom_bt(program, name_bt, slot_bt, program->arg_atom[program->stmt_arg_begin[pc] + a]));
         }
         if (stmt_has_flag(program->stmt_flags[pc], DemandDynamic) || stmt_has_flag(program->stmt_flags[pc], FlagGeneralize)) got = Bt::Dynamic;
-        U32 name = program->stmt_dst[pc];
-        if (name < program->name_count && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
+        U32 name = nix(program, program->stmt_dst[pc]);
+        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
             name_bt[name] = static_cast<U8>(Bt::Dynamic);
             changed = true;
-        } else if (name < program->name_count && name_bt[name] != static_cast<U8>(got) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic) {
+        } else if (name < ncount(program) && name_bt[name] != static_cast<U8>(got) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic) {
             name_bt[name] = static_cast<U8>(got);
             changed = true;
         }
@@ -177,11 +187,11 @@ static Bool kernel_load(Program* program, const U32* jobs, U32 count, U8* name_b
             live_buf[buf] = static_cast<U8>(Bt::Dynamic);
             changed = true;
         }
-        U32 name = program->stmt_dst[pc];
-        if (name < program->name_count && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
+        U32 name = nix(program, program->stmt_dst[pc]);
+        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
             name_bt[name] = static_cast<U8>(Bt::Dynamic);
             changed = true;
-        } else if (name < program->name_count && static_cast<Bt>(name_bt[name]) == Bt::Static && got == Bt::Static) {
+        } else if (name < ncount(program) && static_cast<Bt>(name_bt[name]) == Bt::Static && got == Bt::Static) {
         }
         program->stmt_bt[pc] = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
     }
@@ -269,11 +279,11 @@ static Bool kernel_call(Program* program, const U32* jobs, U32 count, U8* name_b
             got = join_bt(got, atom_bt(program, name_bt, slot_bt, program->arg_atom[program->stmt_arg_begin[pc] + a]));
         }
         if (stmt_has_flag(program->stmt_flags[pc], DemandDynamic)) got = Bt::Dynamic;
-        U32 name = program->stmt_dst[pc];
-        if (name < program->name_count && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
+        U32 name = nix(program, program->stmt_dst[pc]);
+        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
             name_bt[name] = static_cast<U8>(Bt::Dynamic);
             changed = true;
-        } else if (name < program->name_count && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && name_bt[name] != static_cast<U8>(got)) {
+        } else if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && name_bt[name] != static_cast<U8>(got)) {
             name_bt[name] = static_cast<U8>(got);
             changed = true;
         }
@@ -302,8 +312,8 @@ static Bool kernel_ctrl(Program* program, const U32* jobs, U32 count, U8* name_b
 static Status check_static_demands(Program* program, const U8* name_bt, const U8* slot_bt, const U8* reachable, ParseError* error) noexcept {
     for (U32 i = 0; i < program->param_count; ++i) {
         if (program->param_bt[i] != static_cast<U8>(BindTime::Static)) continue;
-        U32 name = program->param_name[i];
-        if (name < program->name_count && name_bt[name] != static_cast<U8>(Bt::Static)) {
+        U32 name = nix(program, program->param_name[i]);
+        if (name < ncount(program) && name_bt[name] != static_cast<U8>(Bt::Static)) {
             bta_error(error, "static annotation expects a constant");
             return Status::Parse;
         }
@@ -419,23 +429,23 @@ static Status lift_dynamic_joins(Program* program, U32 entry, U8* name_bt, U8* s
         U32 pc = phi_jobs[i];
         if (!dyn[pc]) continue;
         stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
-        U32 name = program->stmt_dst[pc];
-        if (name < program->name_count) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        U32 name = nix(program, program->stmt_dst[pc]);
+        if (name < ncount(program)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
     }
     return Status::Ok;
 }
 
 static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 param_count, const U8* param_eff, U8* name_bt, U8* slot_bt, U8* routine_bt, U32 routine, U8* live_buf, ParseError* error) noexcept {
-    for (U32 n = 0; n < program->name_count; ++n) name_bt[n] = static_cast<U8>(Bt::Static);
+    for (U32 n = 0; n < ncount(program); ++n) name_bt[n] = static_cast<U8>(Bt::Static);
     for (U32 i = 0; i < program->stmt_count; ++i) {
         if (program->stmt_op[i] != static_cast<U8>(StmtOp::Phi) || !stmt_has_flag(program->stmt_flags[i], FlagGeneralize)) continue;
-        U32 name = program->stmt_dst[i];
-        if (name < program->name_count) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        U32 name = nix(program, program->stmt_dst[i]);
+        if (name < ncount(program)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
     }
     for (U32 i = 0; i < param_count; ++i) {
         U32 at = param_begin + i;
-        U32 name = program->param_name[at];
-        if (name >= program->name_count) continue;
+        U32 name = nix(program, program->param_name[at]);
+        if (name >= ncount(program)) continue;
         if (param_eff[at] == static_cast<U8>(BindTime::Static)) name_bt[name] = static_cast<U8>(Bt::Static);
         else name_bt[name] = static_cast<U8>(Bt::Dynamic);
     }
@@ -459,7 +469,7 @@ static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 par
     if (demand == nullptr) return Status::Full;
     for (U32 i = 0; i < program->stmt_count; ++i) demand[i] = stmt_has_flag(program->stmt_flags[i], DemandDynamic) ? static_cast<U8>(BindTime::Dynamic) : (stmt_has_flag(program->stmt_flags[i], DemandStatic) ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Infer));
 
-    for (U32 iter = 0; iter < program->stmt_count + program->name_count + 4u; ++iter) {
+    for (U32 iter = 0; iter < program->stmt_count + ncount(program) + 4u; ++iter) {
         Bool changed = false;
         if (jobs.count[static_cast<U32>(StmtOp::Let)]) changed = kernel_const_let(program, jobs.ids[static_cast<U32>(StmtOp::Let)], jobs.count[static_cast<U32>(StmtOp::Let)], name_bt, slot_bt) || changed;
         for (U32 op = 0; op < static_cast<U32>(StmtOp::Count); ++op) {
@@ -472,8 +482,8 @@ static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 par
                 if (op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, program->stmt_c[pc]));
                 if (stmt_is_sizeof(static_cast<U8>(op))) got = Bt::Static;
                 if (stmt_has_flag(program->stmt_flags[pc], DemandDynamic)) got = Bt::Dynamic;
-                U32 name = program->stmt_dst[pc];
-                if (name < program->name_count && name_bt[name] != static_cast<U8>(got)) {
+                U32 name = nix(program, program->stmt_dst[pc]);
+                if (name < ncount(program) && name_bt[name] != static_cast<U8>(got)) {
                     name_bt[name] = static_cast<U8>(got);
                     changed = true;
                 }
@@ -497,8 +507,8 @@ static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 par
         if (jobs.count[static_cast<U32>(StmtOp::Alloc)]) {
             for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Alloc)]; ++i) {
                 U32 pc = jobs.ids[static_cast<U32>(StmtOp::Alloc)][i];
-                U32 name = program->stmt_dst[pc];
-                if (name < program->name_count && name_bt[name] != static_cast<U8>(Bt::Static)) {
+                U32 name = nix(program, program->stmt_dst[pc]);
+                if (name < ncount(program) && name_bt[name] != static_cast<U8>(Bt::Static)) {
                     name_bt[name] = static_cast<U8>(Bt::Static);
                     changed = true;
                 }
@@ -547,8 +557,8 @@ static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 par
 
     for (U32 i = 0; i < program->stmt_count; ++i) {
         if (demand[i] != static_cast<U8>(BindTime::Static)) continue;
-        U32 name = program->stmt_dst[i];
-        if (name < program->name_count && name_bt[name] != static_cast<U8>(Bt::Static)) {
+        U32 name = nix(program, program->stmt_dst[i]);
+        if (name < ncount(program) && name_bt[name] != static_cast<U8>(Bt::Static)) {
             bta_error(error, "static annotation expects a constant");
             return Status::Parse;
         }
@@ -629,10 +639,10 @@ static Bool atom_is_static_bound(const Program* program, const U8* name_bt, U32 
     U8 op = program->atom_op[atom];
     if (op == static_cast<U8>(AtomOp::Int) || op == static_cast<U8>(AtomOp::Bool)) return true;
     if (op != static_cast<U8>(AtomOp::Local) || name_bt == nullptr) return false;
-    U32 name = static_cast<U32>(program->atom_payload[atom]);
-    if (name >= program->name_count || name_bt[name] != static_cast<U8>(Bt::Static)) return false;
+    U32 name = nix(program, static_cast<U32>(program->atom_payload[atom]));
+    if (name >= ncount(program) || name_bt[name] != static_cast<U8>(Bt::Static)) return false;
     for (U32 i = 0; i < program->stmt_count; ++i) {
-        if (program->stmt_dst[i] != name) continue;
+        if (nix(program, program->stmt_dst[i]) != name) continue;
         U8 sop = program->stmt_op[i];
         if (sop == static_cast<U8>(StmtOp::Phi) || sop == static_cast<U8>(StmtOp::Add) || sop == static_cast<U8>(StmtOp::Sub) || sop == static_cast<U8>(StmtOp::Mul) || sop == static_cast<U8>(StmtOp::Shl)) return false;
     }
@@ -640,7 +650,7 @@ static Bool atom_is_static_bound(const Program* program, const U8* name_bt, U32 
 }
 
 static Bool atom_is_name(const Program* program, U32 atom, U32 name) noexcept {
-    return atom < program->atom_count && program->atom_op[atom] == static_cast<U8>(AtomOp::Local) && static_cast<U32>(program->atom_payload[atom]) == name;
+    return atom < program->atom_count && program->atom_op[atom] == static_cast<U8>(AtomOp::Local) && nix(program, static_cast<U32>(program->atom_payload[atom])) == name;
 }
 
 static Bool cfg_reaches(const Program* program, U32 start, U32 header, U32 sprite, Bool* loops, Bool* exits) noexcept {
@@ -713,10 +723,10 @@ static U32 sprite_of_header(const Program* program, U32 header) noexcept {
 }
 
 static Bool name_controls_exit(const Program* program, U32 name, U32 header, U32 sprite) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
-    U32* stack = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->name_count + 1u), 4));
-    if (seen == nullptr || stack == nullptr || name >= program->name_count) return false;
-    mem_set(seen, 0, program->name_count);
+    U8* seen = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
+    U32* stack = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (ncount(program) + 1u), 4));
+    if (seen == nullptr || stack == nullptr || name >= ncount(program)) return false;
+    mem_set(seen, 0, ncount(program));
     U32 sp = 0;
     stack[sp++] = name;
     seen[name] = 1;
@@ -726,8 +736,8 @@ static Bool name_controls_exit(const Program* program, U32 name, U32 header, U32
             U8 op = program->stmt_op[i];
             if ((op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) && atom_is_name(program, program->stmt_a[i], cur) && branch_controls_loop_exit(program, i, header, sprite)) return true;
             if (op != static_cast<U8>(StmtOp::Let) || !atom_is_name(program, program->stmt_a[i], cur)) continue;
-            U32 dst = program->stmt_dst[i];
-            if (dst < program->name_count && !seen[dst]) {
+            U32 dst = nix(program, program->stmt_dst[i]);
+            if (dst < ncount(program) && !seen[dst]) {
                 seen[dst] = 1;
                 stack[sp++] = dst;
             }
@@ -737,7 +747,7 @@ static Bool name_controls_exit(const Program* program, U32 name, U32 header, U32
 }
 
 static Bool phi_controls_exit(const Program* program, U32 phi_pc, const U8* name_bt) noexcept {
-    U32 dst = program->stmt_dst[phi_pc];
+    U32 dst = nix(program, program->stmt_dst[phi_pc]);
     U32 header = phi_loop_header(program, phi_pc);
     U32 sprite = sprite_of_header(program, header);
     for (U32 c = 0; c < program->stmt_count; ++c) {
@@ -746,7 +756,7 @@ static Bool phi_controls_exit(const Program* program, U32 phi_pc, const U8* name
         Bool left_phi = atom_is_name(program, program->stmt_a[c], dst);
         Bool right_phi = atom_is_name(program, program->stmt_b[c], dst);
         if (!((left_phi && atom_is_static_bound(program, name_bt, program->stmt_b[c])) || (right_phi && atom_is_static_bound(program, name_bt, program->stmt_a[c])))) continue;
-        if (name_controls_exit(program, program->stmt_dst[c], header, sprite)) return true;
+        if (name_controls_exit(program, nix(program, program->stmt_dst[c]), header, sprite)) return true;
     }
     return false;
 }
@@ -765,14 +775,14 @@ static Bool phi_same_preds(const Program* program, U32 a, U32 b) noexcept {
 }
 
 static Status mark_finite_and_dead(Program* program, const U8* reachable, U8* name_bt, U8* stmt_div) noexcept {
-    U8* live_name = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+    U8* live_name = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
     U32* phi_jobs = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->stmt_count + 1u), 4));
     U32* grow_jobs = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->stmt_count + 1u), 4));
     U32* cmp_jobs = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->stmt_count + 1u), 4));
     U8* phi_grows = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
     U8* phi_bounded = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
     if (live_name == nullptr || phi_jobs == nullptr || grow_jobs == nullptr || cmp_jobs == nullptr || phi_grows == nullptr || phi_bounded == nullptr) return Status::Full;
-    mem_set(live_name, 0, program->name_count);
+    mem_set(live_name, 0, ncount(program));
     U32 phi_n = 0;
     U32 grow_n = 0;
     U32 cmp_n = 0;
@@ -782,33 +792,33 @@ static Status mark_finite_and_dead(Program* program, const U8* reachable, U8* na
         if (op == static_cast<U8>(StmtOp::Phi)) phi_jobs[phi_n++] = i;
         if (op == static_cast<U8>(StmtOp::Add) || op == static_cast<U8>(StmtOp::Sub)) grow_jobs[grow_n++] = i;
         if (op == static_cast<U8>(StmtOp::Eq) || op == static_cast<U8>(StmtOp::Ne) || op == static_cast<U8>(StmtOp::Lt) || op == static_cast<U8>(StmtOp::Gt) || op == static_cast<U8>(StmtOp::Le) || op == static_cast<U8>(StmtOp::Ge)) cmp_jobs[cmp_n++] = i;
-        if (program->stmt_dst[i] < program->name_count && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) live_name[program->stmt_dst[i]] = 1;
+        if (nix(program, program->stmt_dst[i]) != kNone && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) live_name[nix(program, program->stmt_dst[i])] = 1;
         if (program->stmt_a[i] < program->atom_count && program->atom_op[program->stmt_a[i]] == static_cast<U8>(AtomOp::Local)) {
-            U32 name = static_cast<U32>(program->atom_payload[program->stmt_a[i]]);
-            if (name < program->name_count) live_name[name] = 1;
+            U32 name = nix(program, static_cast<U32>(program->atom_payload[program->stmt_a[i]]));
+            if (name < ncount(program)) live_name[name] = 1;
         }
         if (program->stmt_b[i] < program->atom_count && program->atom_op[program->stmt_b[i]] == static_cast<U8>(AtomOp::Local)) {
-            U32 name = static_cast<U32>(program->atom_payload[program->stmt_b[i]]);
-            if (name < program->name_count) live_name[name] = 1;
+            U32 name = nix(program, static_cast<U32>(program->atom_payload[program->stmt_b[i]]));
+            if (name < ncount(program)) live_name[name] = 1;
         }
         for (U32 a = 0; a < program->stmt_arg_count[i]; ++a) {
             U32 atom = program->arg_atom[program->stmt_arg_begin[i] + a];
             if (atom < program->atom_count && program->atom_op[atom] == static_cast<U8>(AtomOp::Local)) {
-                U32 name = static_cast<U32>(program->atom_payload[atom]);
-                if (name < program->name_count) live_name[name] = 1;
+                U32 name = nix(program, static_cast<U32>(program->atom_payload[atom]));
+                if (name < ncount(program)) live_name[name] = 1;
             }
         }
     }
     for (U32 i = 0; i < program->param_count; ++i) {
-        U32 name = program->param_name[i];
-        if (name < program->name_count) live_name[name] = 1;
+        U32 name = nix(program, program->param_name[i]);
+        if (name < ncount(program)) live_name[name] = 1;
     }
-    for (U32 n = 0; n < program->name_count; ++n) {
+    for (U32 n = 0; n < ncount(program); ++n) {
         if (!live_name[n]) name_bt[n] = static_cast<U8>(Bt::Dynamic);
     }
     for (U32 p = 0; p < phi_n; ++p) {
         U32 pc = phi_jobs[p];
-        U32 dst = program->stmt_dst[pc];
+        U32 dst = nix(program, program->stmt_dst[pc]);
         Bool grows = false;
         Bool bounded = false;
         for (U32 g = 0; g < grow_n; ++g) {
@@ -833,22 +843,22 @@ static Status mark_finite_and_dead(Program* program, const U8* reachable, U8* na
             if (phi_same_preds(program, pc, phi_jobs[q]) && phi_controls_exit(program, phi_jobs[q], name_bt)) finite_loop = true;
         }
         if (finite_loop) continue;
-        U32 dst = program->stmt_dst[pc];
+        U32 dst = nix(program, program->stmt_dst[pc]);
         stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
         program->stmt_flags[pc] |= FlagGeneralize | FlagDynamic;
-        if (dst < program->name_count) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+        if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
     }
     return Status::Ok;
 }
 
 static Bool name_in_atom(const Program* program, U32 atom, const U8* dep) noexcept {
     if (atom >= program->atom_count || program->atom_op[atom] != static_cast<U8>(AtomOp::Local)) return false;
-    U32 name = static_cast<U32>(program->atom_payload[atom]);
-    return name < program->name_count && dep[name] != 0;
+    U32 name = nix(program, static_cast<U32>(program->atom_payload[atom]));
+    return name < ncount(program) && dep[name] != 0;
 }
 
 static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* param_div, U8* name_bt, U8* stmt_div) noexcept {
-    U8* dep = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+    U8* dep = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
     if (dep == nullptr) return Status::Full;
     for (U32 s = 0; s < program->sprite_count; ++s) {
         if (reach_sprite != nullptr && !reach_sprite[s]) continue;
@@ -861,19 +871,19 @@ static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* 
         for (U32 p = 1; p < program->sprite_param_count[s]; ++p) {
             U32 at = program->sprite_param_begin[s] + p;
             if (param_div[at] != static_cast<U8>(BindTime::Static)) continue;
-            U32 pname = program->param_name[at];
-            if (pname >= program->name_count) continue;
-            mem_set(dep, 0, program->name_count);
+            U32 pname = nix(program, program->param_name[at]);
+            if (pname >= ncount(program)) continue;
+            mem_set(dep, 0, ncount(program));
             dep[pname] = 1;
-            for (U32 iter = 0; iter < program->name_count + 1u; ++iter) {
+            for (U32 iter = 0; iter < ncount(program) + 1u; ++iter) {
                 Bool grew_dep = false;
                 for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
                     for (U32 j = 0; j < jobs.count[k]; ++j) {
                         U32 pc = jobs.ids[k][j];
-                        U32 dst = program->stmt_dst[pc];
-                        if (dst >= program->name_count || dep[dst]) continue;
                         U8 op = program->stmt_op[pc];
                         if (op == static_cast<U8>(StmtOp::Store) || op == static_cast<U8>(StmtOp::Label)) continue;
+                        U32 dst = nix(program, program->stmt_dst[pc]);
+                        if (dst >= ncount(program) || dep[dst]) continue;
                         Bool hit = name_in_atom(program, program->stmt_a[pc], dep) || name_in_atom(program, program->stmt_b[pc], dep);
                         if (op == static_cast<U8>(StmtOp::Phi) || op == static_cast<U8>(StmtOp::Call)) {
                             for (U32 a = 0; a < program->stmt_arg_count[pc]; ++a) {
@@ -920,7 +930,7 @@ static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* 
                     U32 pc = jobs.ids[k][j];
                     Bool left = name_in_atom(program, program->stmt_a[pc], dep);
                     Bool right = name_in_atom(program, program->stmt_b[pc], dep);
-                    if (((left && atom_is_static_bound(program, name_bt, program->stmt_b[pc])) || (right && atom_is_static_bound(program, name_bt, program->stmt_a[pc]))) && name_controls_exit(program, program->stmt_dst[pc], program->sprite_entry[s], s)) bounded = true;
+                    if (((left && atom_is_static_bound(program, name_bt, program->stmt_b[pc])) || (right && atom_is_static_bound(program, name_bt, program->stmt_a[pc]))) && name_controls_exit(program, nix(program, program->stmt_dst[pc]), program->sprite_entry[s], s)) bounded = true;
                 }
             }
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
@@ -992,15 +1002,15 @@ static Void stamp_call_flags(Program* program, U8* stmt_div, U8* name_bt) noexce
                 program->stmt_flags[i] = (program->stmt_flags[i] | FlagDynamic | FlagResidualCall) & ~FlagStatic;
                 if (stmt_div != nullptr) stmt_div[i] = static_cast<U8>(BindTime::Dynamic);
                 program->stmt_bt[i] = static_cast<U8>(BindTime::Dynamic);
-                U32 dst = program->stmt_dst[i];
-                if (name_bt != nullptr && dst < program->name_count) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                U32 dst = nix(program, program->stmt_dst[i]);
+                if (name_bt != nullptr && dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
             }
         }
     }
 }
 
 static Status congruent_division(Program* program, const U8* reachable, U8* name_bt, U8* slot_bt, U8* stmt_div, ParseError* error) noexcept {
-    for (U32 iter = 0; iter < program->stmt_count + program->name_count + 2u; ++iter) {
+    for (U32 iter = 0; iter < program->stmt_count + ncount(program) + 2u; ++iter) {
         Bool changed = false;
         for (U32 pc = 0; pc < program->stmt_count; ++pc) {
             if (!reachable[pc]) {
@@ -1032,7 +1042,7 @@ static Status congruent_division(Program* program, const U8* reachable, U8* name
                 }
                 stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
                 U32 name = program->stmt_dst[pc];
-                if (name < program->name_count && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+                if (op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label) && nix(program, name) != kNone) name_bt[nix(program, name)] = static_cast<U8>(Bt::Dynamic);
                 if (op == static_cast<U8>(StmtOp::Store) && name < program->slot_count) slot_bt[name] = static_cast<U8>(Bt::Dynamic);
                 changed = true;
             }
@@ -1052,7 +1062,7 @@ static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach
     U32 sprite_n = 0;
     U32 routine_n = 0;
     U32 main = program->main_sprite;
-    if (main >= program->sprite_count) main = program_find_sprite(program, program_find_name(program, "main", 4));
+    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4).off);
     if (main < program->sprite_count) {
         reach_sprite[main] = 1;
         sprite_work[sprite_n++] = main;
@@ -1107,7 +1117,7 @@ static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach
 
 Status program_bta(Program* program, ParseError* error) noexcept {
     if (program == nullptr) return Status::BadArg;
-    U8* name_bt = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+    U8* name_bt = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
     U8* slot_bt = static_cast<U8*>(arena_alloc(program->arena, program->slot_count + 1u, 1));
     U8* routine_bt = static_cast<U8*>(arena_alloc(program->arena, program->routine_count + 1u, 1));
     U8* param_eff = static_cast<U8*>(arena_alloc(program->arena, program->param_count + 1u, 1));
@@ -1155,7 +1165,7 @@ Status program_bta(Program* program, ParseError* error) noexcept {
     U32 sprite_n = 0;
     U32 routine_n = 0;
     U32 main = program->main_sprite;
-    if (main >= program->sprite_count) main = program_find_sprite(program, program_find_name(program, "main", 4));
+    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4).off);
     if (main < program->sprite_count) enqueue_unit(sprite_work, &sprite_n, program->sprite_count, seen_sprite, main);
     U32 guard = 0;
     while ((sprite_n != 0 || routine_n != 0) && guard++ < program->sprite_count + program->routine_count + program->stmt_count + 8u) {
@@ -1265,10 +1275,10 @@ Status program_bta(Program* program, ParseError* error) noexcept {
             Bool all_static = true;
             U8* saved = static_cast<U8*>(arena_alloc(program->arena, program->routine_param_count[callee] + 1u, 1));
             U8* saved_stmt = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
-            U8* saved_name = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+            U8* saved_name = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
             if (saved == nullptr || saved_stmt == nullptr || saved_name == nullptr) return Status::Full;
             for (U32 i = 0; i < program->stmt_count; ++i) saved_stmt[i] = program->stmt_bt[i];
-            for (U32 i = 0; i < program->name_count; ++i) saved_name[i] = name_bt[i];
+            for (U32 i = 0; i < ncount(program); ++i) saved_name[i] = name_bt[i];
             for (U32 a = 0; a < program->stmt_arg_count[pc] && a < program->routine_param_count[callee]; ++a) {
                 U32 at = program->routine_param_begin[callee] + a;
                 saved[a] = param_eff[at];
@@ -1290,16 +1300,16 @@ Status program_bta(Program* program, ParseError* error) noexcept {
                     if (program->stmt_bt[callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]] != static_cast<U8>(BindTime::Static)) ret_static = false;
                 }
                 for (U32 i = 0; i < program->stmt_count; ++i) program->stmt_bt[i] = saved_stmt[i];
-                for (U32 i = 0; i < program->name_count; ++i) name_bt[i] = saved_name[i];
+                for (U32 i = 0; i < ncount(program); ++i) name_bt[i] = saved_name[i];
                 if (ret_static) {
                     program->stmt_bt[pc] = static_cast<U8>(BindTime::Static);
                     program->stmt_flags[pc] |= FlagSpecialize;
-                    U32 dst = program->stmt_dst[pc];
-                    if (dst < program->name_count) name_bt[dst] = static_cast<U8>(Bt::Static);
+                    U32 dst = nix(program, program->stmt_dst[pc]);
+                    if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Static);
                 } else {
                     program->stmt_bt[pc] = static_cast<U8>(BindTime::Dynamic);
-                    U32 dst = program->stmt_dst[pc];
-                    if (dst < program->name_count) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                    U32 dst = nix(program, program->stmt_dst[pc]);
+                    if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
                 }
             }
             for (U32 a = 0; a < program->stmt_arg_count[pc] && a < program->routine_param_count[callee]; ++a) {
@@ -1336,16 +1346,16 @@ static Bt div_atom(const Program* program, const U8* name_bt, const U8* slot_div
     U8 op = program->atom_op[atom];
     if (op == static_cast<U8>(AtomOp::Int) || op == static_cast<U8>(AtomOp::Bool) || op == static_cast<U8>(AtomOp::Float)) return Bt::Static;
     if (op == static_cast<U8>(AtomOp::Local)) {
-        U32 name = static_cast<U32>(program->atom_payload[atom]);
-        if (name >= program->name_count) return Bt::Dynamic;
+        U32 name = nix(program, static_cast<U32>(program->atom_payload[atom]));
+        if (name >= ncount(program)) return Bt::Dynamic;
         return static_cast<Bt>(name_bt[name]);
     }
     if (op == static_cast<U8>(AtomOp::Slot)) {
         U32 slot = static_cast<U32>(program->atom_payload[atom]);
         if (slot >= program->slot_count) return Bt::Dynamic;
         Bt got = slot_div[slot] == static_cast<U8>(BindTime::Static) ? Bt::Static : Bt::Dynamic;
-        U32 frame = program->atom_frame[atom];
-        if (frame >= program->name_count) return Bt::Dynamic;
+        U32 frame = nix(program, program->atom_frame[atom]);
+        if (frame >= ncount(program)) return Bt::Dynamic;
         return join_bt(got, static_cast<Bt>(name_bt[frame]));
     }
     if (op == static_cast<U8>(AtomOp::Buf)) {
@@ -1358,16 +1368,16 @@ static Bt div_atom(const Program* program, const U8* name_bt, const U8* slot_div
 }
 
 static Status analyze_division_unit(const Program* program, U32 entry, U32 param_begin, U32 param_count, const U8* param_div, U8* slot_div, U8* stmt_div, U8* name_bt, U8* live_buf) noexcept {
-    for (U32 n = 0; n < program->name_count; ++n) name_bt[n] = static_cast<U8>(Bt::Static);
+    for (U32 n = 0; n < ncount(program); ++n) name_bt[n] = static_cast<U8>(Bt::Static);
     for (U32 i = 0; i < program->stmt_count; ++i) {
         if (program->stmt_op[i] != static_cast<U8>(StmtOp::Phi) || !stmt_has_flag(program->stmt_flags[i], FlagGeneralize)) continue;
-        U32 name = program->stmt_dst[i];
-        if (name < program->name_count) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        U32 name = nix(program, program->stmt_dst[i]);
+        if (name < ncount(program)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
     }
     for (U32 i = 0; i < param_count; ++i) {
         U32 at = param_begin + i;
-        U32 name = program->param_name[at];
-        if (name < program->name_count) name_bt[name] = param_div[at] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
+        U32 name = nix(program, program->param_name[at]);
+        if (name < ncount(program)) name_bt[name] = param_div[at] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
     }
     BtaJobs jobs{};
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
@@ -1376,7 +1386,7 @@ static Status analyze_division_unit(const Program* program, U32 entry, U32 param
     }
     Status collected = collect_unit(const_cast<Program*>(program), entry, &jobs);
     if (collected != Status::Ok) return collected;
-    for (U32 iter = 0; iter < program->stmt_count + program->name_count + 4u; ++iter) {
+    for (U32 iter = 0; iter < program->stmt_count + ncount(program) + 4u; ++iter) {
         Bool changed = false;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
@@ -1471,8 +1481,8 @@ static Status analyze_division_unit(const Program* program, U32 entry, U32 param
                     changed = true;
                 }
                 if (program->stmt_dst[pc] != kNone && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) {
-                    U32 name = program->stmt_dst[pc];
-                    if (name < program->name_count && name_bt[name] == static_cast<U8>(Bt::Static) && got == Bt::Dynamic) {
+                    U32 name = nix(program, program->stmt_dst[pc]);
+                    if (name < ncount(program) && name_bt[name] == static_cast<U8>(Bt::Static) && got == Bt::Dynamic) {
                         name_bt[name] = static_cast<U8>(Bt::Dynamic);
                         changed = true;
                     }
@@ -1492,7 +1502,7 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
         else param_div[i] = static_cast<U8>(BindTime::Static);
     }
     U32 main = program->main_sprite;
-    if (main >= program->sprite_count) main = program_find_sprite(program, program_find_name(program, "main", 4));
+    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4).off);
     if (main < program->sprite_count) {
         param_div[program->sprite_param_begin[main]] = static_cast<U8>(BindTime::Static);
         U32 value_i = 0;
@@ -1515,7 +1525,7 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
         slot_div[i] = program->slot_bt[i] == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(BindTime::Dynamic) : static_cast<U8>(BindTime::Static);
     }
     for (U32 i = 0; i < program->stmt_count; ++i) stmt_div[i] = static_cast<U8>(BindTime::Static);
-    U8* name_bt = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+    U8* name_bt = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
     U8* live_buf = static_cast<U8*>(arena_alloc(program->arena, program->buf_count + 1u, 1));
     if (name_bt == nullptr || live_buf == nullptr) return Status::Full;
     for (U32 i = 0; i < program->buf_count; ++i) live_buf[i] = program->buf_bt[i] == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(Bt::Dynamic) : static_cast<U8>(Bt::Static);
@@ -1636,10 +1646,10 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
             Bool all_static = true;
             U8* saved = static_cast<U8*>(arena_alloc(program->arena, program->routine_param_count[callee] + 1u, 1));
             U8* saved_stmt = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
-            U8* saved_name = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+            U8* saved_name = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
             if (saved == nullptr || saved_stmt == nullptr || saved_name == nullptr) return Status::Full;
             for (U32 i = 0; i < program->stmt_count; ++i) saved_stmt[i] = stmt_div[i];
-            for (U32 i = 0; i < program->name_count; ++i) saved_name[i] = name_bt[i];
+            for (U32 i = 0; i < ncount(program); ++i) saved_name[i] = name_bt[i];
             for (U32 a = 0; a < program->stmt_arg_count[pc] && a < program->routine_param_count[callee]; ++a) {
                 U32 at = program->routine_param_begin[callee] + a;
                 saved[a] = param_div[at];
@@ -1660,12 +1670,12 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
                     if (stmt_div[callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]] != static_cast<U8>(BindTime::Static)) ret_static = false;
                 }
                 for (U32 i = 0; i < program->stmt_count; ++i) stmt_div[i] = saved_stmt[i];
-                for (U32 i = 0; i < program->name_count; ++i) name_bt[i] = saved_name[i];
+                for (U32 i = 0; i < ncount(program); ++i) name_bt[i] = saved_name[i];
                 if (ret_static) {
                     stmt_div[pc] = static_cast<U8>(BindTime::Static);
                     program->stmt_flags[pc] |= FlagSpecialize;
-                    U32 dst = program->stmt_dst[pc];
-                    if (dst < program->name_count) name_bt[dst] = static_cast<U8>(Bt::Static);
+                    U32 dst = nix(program, program->stmt_dst[pc]);
+                    if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Static);
                 }
             }
             for (U32 a = 0; a < program->stmt_arg_count[pc] && a < program->routine_param_count[callee]; ++a) {
@@ -1678,10 +1688,10 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
     if (slot_bt == nullptr || saved_div == nullptr) return Status::Full;
     for (U32 i = 0; i < program->slot_count; ++i) slot_bt[i] = slot_div[i] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
     for (U32 i = 0; i < program->stmt_count; ++i) saved_div[i] = stmt_div[i];
-    for (U32 n = 0; n < program->name_count; ++n) name_bt[n] = static_cast<U8>(Bt::Static);
+    for (U32 n = 0; n < ncount(program); ++n) name_bt[n] = static_cast<U8>(Bt::Static);
     for (U32 s = 0; s < program->sprite_count; ++s) {
         if (!reach_sprite[s]) continue;
-        U8* unit_bt = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+        U8* unit_bt = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
         if (unit_bt == nullptr) return Status::Full;
         analyze_division_unit(program, program->sprite_entry[s], program->sprite_param_begin[s], program->sprite_param_count[s], param_div, slot_div, stmt_div, unit_bt, live_buf);
         BtaJobs jobs{};
@@ -1691,19 +1701,19 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
         }
         if (collect_unit(program, program->sprite_entry[s], &jobs) != Status::Ok) return Status::Full;
         for (U32 i = 0; i < program->sprite_param_count[s]; ++i) {
-            U32 name = program->param_name[program->sprite_param_begin[s] + i];
-            if (name < program->name_count) name_bt[name] = unit_bt[name];
+            U32 name = nix(program, program->param_name[program->sprite_param_begin[s] + i]);
+            if (name < ncount(program)) name_bt[name] = unit_bt[name];
         }
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
-                U32 dst = program->stmt_dst[jobs.ids[k][j]];
-                if (dst < program->name_count && unit_bt[dst] == static_cast<U8>(Bt::Dynamic)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                U32 dst = nix(program, program->stmt_dst[jobs.ids[k][j]]);
+                if (dst < ncount(program) && unit_bt[dst] == static_cast<U8>(Bt::Dynamic)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
             }
         }
     }
     for (U32 r = 0; r < program->routine_count; ++r) {
         if (!reach_routine[r]) continue;
-        U8* unit_bt = static_cast<U8*>(arena_alloc(program->arena, program->name_count + 1u, 1));
+        U8* unit_bt = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
         if (unit_bt == nullptr) return Status::Full;
         analyze_division_unit(program, program->routine_entry[r], program->routine_param_begin[r], program->routine_param_count[r], param_div, slot_div, stmt_div, unit_bt, live_buf);
         BtaJobs jobs{};
@@ -1713,21 +1723,21 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
         }
         if (collect_unit(program, program->routine_entry[r], &jobs) != Status::Ok) return Status::Full;
         for (U32 i = 0; i < program->routine_param_count[r]; ++i) {
-            U32 name = program->param_name[program->routine_param_begin[r] + i];
-            if (name < program->name_count) name_bt[name] = unit_bt[name];
+            U32 name = nix(program, program->param_name[program->routine_param_begin[r] + i]);
+            if (name < ncount(program)) name_bt[name] = unit_bt[name];
         }
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
-                U32 dst = program->stmt_dst[jobs.ids[k][j]];
-                if (dst < program->name_count && unit_bt[dst] == static_cast<U8>(Bt::Dynamic)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                U32 dst = nix(program, program->stmt_dst[jobs.ids[k][j]]);
+                if (dst < ncount(program) && unit_bt[dst] == static_cast<U8>(Bt::Dynamic)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
             }
         }
     }
     for (U32 i = 0; i < program->stmt_count; ++i) stmt_div[i] = saved_div[i];
     for (U32 i = 0; i < program->stmt_count; ++i) {
         if (stmt_div[i] != static_cast<U8>(BindTime::Static)) continue;
-        U32 dst = program->stmt_dst[i];
-        if (dst < program->name_count && program->stmt_op[i] != static_cast<U8>(StmtOp::Store) && program->stmt_op[i] != static_cast<U8>(StmtOp::Label)) name_bt[dst] = static_cast<U8>(Bt::Static);
+        U32 dst = nix(program, program->stmt_dst[i]);
+        if (dst < ncount(program) && program->stmt_op[i] != static_cast<U8>(StmtOp::Store) && program->stmt_op[i] != static_cast<U8>(StmtOp::Label)) name_bt[dst] = static_cast<U8>(Bt::Static);
     }
     Status finite = mark_finite_and_dead(program, reachable, name_bt, stmt_div);
     if (finite != Status::Ok) return finite;
@@ -1744,8 +1754,8 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
     for (U32 i = 0; i < program->stmt_count; ++i) {
         if (!poly_static[i]) continue;
         stmt_div[i] = static_cast<U8>(BindTime::Static);
-        U32 dst = program->stmt_dst[i];
-        if (dst < program->name_count) name_bt[dst] = static_cast<U8>(Bt::Static);
+        U32 dst = nix(program, program->stmt_dst[i]);
+        if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Static);
     }
     for (U32 i = 0; i < program->slot_count; ++i) slot_bt[i] = slot_div[i] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
     Status cong = congruent_division(program, reachable, name_bt, slot_bt, stmt_div, nullptr);

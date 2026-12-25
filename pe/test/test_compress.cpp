@@ -4,8 +4,8 @@
 #include <gtest/gtest.h>
 
 TEST(Compress, StaticJumpLoopResidualHaltsConstant) {
-    pe::Session session{};
-    ASSERT_EQ(pe::session_open(&session), pe::Status::Ok);
+    pe::ArcState session{};
+    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  jmp start;\n"
@@ -19,9 +19,9 @@ TEST(Compress, StaticJumpLoopResidualHaltsConstant) {
                       "  label finish;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::session_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::Program residual{};
-    ASSERT_EQ(pe::session_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &session.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
@@ -30,12 +30,12 @@ TEST(Compress, StaticJumpLoopResidualHaltsConstant) {
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(&residual, &session.arena, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::session_close(&session);
+    pe::arc_close(&session);
 }
 
 TEST(Compress, StaticTailLoopResidualHaltsConstant) {
-    pe::Session session{};
-    ASSERT_EQ(pe::session_open(&session), pe::Status::Ok);
+    pe::ArcState session{};
+    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  tail loop(frame, 3);\n"
@@ -47,9 +47,9 @@ TEST(Compress, StaticTailLoopResidualHaltsConstant) {
                       "    tail loop(frame, k);\n"
                       "  }\n"
                       "}\n";
-    ASSERT_EQ(pe::session_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::Program residual{};
-    ASSERT_EQ(pe::session_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &session.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
@@ -58,12 +58,12 @@ TEST(Compress, StaticTailLoopResidualHaltsConstant) {
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(&residual, &session.arena, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::session_close(&session);
+    pe::arc_close(&session);
 }
 
 TEST(Compress, DynamicJumpLoopKeepsBackEdge) {
-    pe::Session session{};
-    ASSERT_EQ(pe::session_open(&session), pe::Status::Ok);
+    pe::ArcState session{};
+    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  jmp start;\n"
@@ -77,11 +77,11 @@ TEST(Compress, DynamicJumpLoopKeepsBackEdge) {
                       "  label finish;\n"
                       "  halt i;\n"
                       "}\n";
-    ASSERT_EQ(pe::session_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::session_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &session.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
@@ -101,12 +101,12 @@ TEST(Compress, DynamicJumpLoopKeepsBackEdge) {
     ASSERT_EQ(pe::cesk_run(&session.program, &session.arena, args, 1, &source), pe::Status::Ok);
     ASSERT_EQ(pe::cesk_run(&residual, &session.arena, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, specialized.data);
-    pe::session_close(&session);
+    pe::arc_close(&session);
 }
 
 TEST(Compress, DynamicJoinKeepsSharedLabel) {
-    pe::Session session{};
-    ASSERT_EQ(pe::session_open(&session), pe::Status::Ok);
+    pe::ArcState session{};
+    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  let bool c = n = 0;\n"
@@ -121,11 +121,11 @@ TEST(Compress, DynamicJoinKeepsSharedLabel) {
                       "  let int v = phi(left: a, right: b);\n"
                       "  halt v;\n"
                       "}\n";
-    ASSERT_EQ(pe::session_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::session_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &session.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
@@ -137,5 +137,5 @@ TEST(Compress, DynamicJoinKeepsSharedLabel) {
     args[0].data = 4;
     ASSERT_EQ(pe::cesk_run(&residual, &session.arena, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 2);
-    pe::session_close(&session);
+    pe::arc_close(&session);
 }

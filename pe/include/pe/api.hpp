@@ -1,27 +1,43 @@
 #pragma once
 
+#include "pe/ast.hpp"
+#include "pe/bta.hpp"
 #include "pe/cesk.hpp"
+#include "pe/ir.hpp"
 #include "pe/parse.hpp"
 #include "pe/peval.hpp"
 #include "pe/piece.hpp"
 #include "pe/print.hpp"
+#include "pe/scope.hpp"
+#include "pe/sym.hpp"
 
 namespace pe {
 
-struct Session {
+struct ArcState {
     Arena arena;
-    Program program;
-    ParseError error;
+    SymTab syms;
+    SymTab residual_syms;
     PieceTable source;
     U32 source_root;
     U32 saved_source_root;
+    ParseError error;
+    Ast ast;
+    ScopeGraph scopes;
+    Program program;
+    Program residual;
+    Cesk cesk;
+    Printer printer;
+    U8* name_bt;
+    U8* slot_div;
+    U8* stmt_div;
+    U8* param_div;
 };
 
-Status session_open(Session* session) noexcept;
-Void session_close(Session* session) noexcept;
-Status session_load(Session* session, const Char* src, U32 len) noexcept;
-Status session_run(Session* session, const Value* args, U32 argc, Value* result) noexcept;
-Status session_specialize(Session* session, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept;
-Status session_source(const Session* session, U32 root, Char* out, U32 cap, U32* len) noexcept;
+Status arc_open(ArcState* st) noexcept;
+Void arc_close(ArcState* st) noexcept;
+Status arc_load(ArcState* st, const Char* src, U32 len) noexcept;
+Status arc_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept;
+Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept;
+Status arc_source(const ArcState* st, U32 root, Char* out, U32 cap, U32* len) noexcept;
 
 } // namespace pe

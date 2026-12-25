@@ -6,8 +6,8 @@
 
 namespace pe {
 
-struct Session;
+struct ArcState;
 
-Status mix_check(Session* session, const Value* args, U32 argc, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Value* source_result, Value* residual_result) noexcept;
+Status mix_check(ArcState* st, const Value* args, U32 argc, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Value* source_result, Value* residual_result) noexcept;
 
 } // namespace pe

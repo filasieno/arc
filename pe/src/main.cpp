@@ -1,11 +1,12 @@
 #include "pe/api.hpp"
 #include "pe/num.hpp"
+#include "pe/sym.hpp"
 
 #include <stdio.h>
 
 namespace pe {
 
-static Bool read_file(const Char* path, Session* session, const Char** src, U32* len) noexcept {
+static Bool read_file(const Char* path, ArcState* session, const Char** src, U32* len) noexcept {
     FILE* f = fopen(path, "rb");
     if (f == nullptr) return false;
     if (fseek(f, 0, SEEK_END) != 0) {
@@ -115,13 +116,13 @@ static Void usage() noexcept {
     fprintf(stderr, "       pe residual <file>\n");
 }
 
-static Void mark_dynamic(Session* session, const Char* name, Bind* binds, U32* bind_n, AbsVal* main_args, U32 main_n) noexcept {
+static Void mark_dynamic(ArcState* session, const Char* name, Bind* binds, U32* bind_n, AbsVal* main_args, U32 main_n) noexcept {
     U32 dot = 0;
     U32 len = cstr_len(name);
     while (dot < len && name[dot] != '.') ++dot;
     if (dot < len) {
-        U32 sname = program_find_name(&session->program, name, dot);
-        U32 vname = program_find_name(&session->program, name + dot + 1u, len - dot - 1u);
+        U32 sname = sym_find(session->program.syms, name, dot).off;
+        U32 vname = sym_find(session->program.syms, name + dot + 1u, len - dot - 1u).off;
         U32 slot = program_find_slot(&session->program, sname, vname);
         if (slot != kNone && *bind_n < 32) {
             binds[*bind_n].slot = slot;
@@ -132,7 +133,7 @@ static Void mark_dynamic(Session* session, const Char* name, Bind* binds, U32* b
         }
         return;
     }
-    U32 pname = program_find_name(&session->program, name, len);
+    U32 pname = sym_find(session->program.syms, name, len).off;
     for (U32 p = 0; p < main_n; ++p) {
         U32 at = program_sprite_value_param(&session->program, session->program.main_sprite, p);
         U32 id = at == kNone ? kNone : session->program.param_name[at];
@@ -152,19 +153,19 @@ int main(int argc, char** argv) {
         usage();
         return 1;
     }
-    Session session{};
-    if (session_open(&session) != Status::Ok) return 1;
+    ArcState session{};
+    if (arc_open(&session) != Status::Ok) return 1;
     const Char* src = nullptr;
     U32 n = 0;
     if (!read_file(argv[2], &session, &src, &n)) {
         fprintf(stderr, "cannot read %s\n", argv[2]);
-        session_close(&session);
+        arc_close(&session);
         return 1;
     }
-    Status st = session_load(&session, src, n);
+    Status st = arc_load(&session, src, n);
     if (st != Status::Ok) {
         fprintf(stderr, "parse error %d at %u:%u: %s\n", static_cast<int>(st), session.error.line, session.error.col, session.error.message);
-        session_close(&session);
+        arc_close(&session);
         return 1;
     }
     if (cstr_eq(argv[1], "run")) {
@@ -172,12 +173,12 @@ int main(int argc, char** argv) {
         U32 nargs = static_cast<U32>(argc - 3);
         if (nargs != expect) {
             fprintf(stderr, "expected %u arguments, got %u\n", expect, nargs);
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         Value* args = static_cast<Value*>(arena_alloc(&session.arena, sizeof(Value) * (nargs + 1u), alignof(Value)));
         if (args == nullptr) {
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         for (U32 i = 0; i < nargs; ++i) {
@@ -185,19 +186,19 @@ int main(int argc, char** argv) {
             U8 ptype = at == kNone ? static_cast<U8>(Type::Int) : session.program.param_type[at];
             if (!bind_cli_value(argv[i + 3], ptype, &args[i].data, &args[i].kind)) {
                 fprintf(stderr, "bad argument %s\n", argv[i + 3]);
-                session_close(&session);
+                arc_close(&session);
                 return 1;
             }
         }
         Value result{};
-        st = session_run(&session, args, nargs, &result);
+        st = arc_run(&session, args, nargs, &result);
         if (st != Status::Ok) {
             fprintf(stderr, "runtime error %d\n", static_cast<int>(st));
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         printf("%lld\n", static_cast<long long>(result.data));
-        session_close(&session);
+        arc_close(&session);
         return 0;
     }
     if (cstr_eq(argv[1], "specialize")) {
@@ -206,7 +207,7 @@ int main(int argc, char** argv) {
         U32 main_n = program_sprite_value_argc(&session.program, session.program.main_sprite);
         AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(&session.arena, sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
         if (main_args == nullptr) {
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         for (U32 i = 0; i < main_n; ++i) {
@@ -222,21 +223,21 @@ int main(int argc, char** argv) {
                 while (spec[eq] != 0 && spec[eq] != '=') ++eq;
                 if (spec[eq] != '=') {
                     fprintf(stderr, "expected name=value after --static\n");
-                    session_close(&session);
+                    arc_close(&session);
                     return 1;
                 }
                 U32 dot = 0;
                 while (dot < eq && spec[dot] != '.') ++dot;
                 if (dot < eq) {
-                    U32 sname = program_find_name(&session.program, spec, dot);
-                    U32 vname = program_find_name(&session.program, spec + dot + 1u, eq - dot - 1u);
+                    U32 sname = sym_find(session.program.syms, spec, dot).off;
+                    U32 vname = sym_find(session.program.syms, spec + dot + 1u, eq - dot - 1u).off;
                     U32 slot = program_find_slot(&session.program, sname, vname);
                     if (slot != kNone && bind_n < 32) {
                         I64 v = 0;
                         U8 kind = 0;
                         if (!bind_cli_value(spec + eq + 1u, session.program.slot_type[slot], &v, &kind)) {
                             fprintf(stderr, "bad static value\n");
-                            session_close(&session);
+                            arc_close(&session);
                             return 1;
                         }
                         binds[bind_n].slot = slot;
@@ -246,7 +247,7 @@ int main(int argc, char** argv) {
                         ++bind_n;
                     }
                 } else {
-                    U32 pname = program_find_name(&session.program, spec, eq);
+                    U32 pname = sym_find(session.program.syms, spec, eq).off;
                     for (U32 p = 0; p < main_n; ++p) {
                         U32 at = program_sprite_value_param(&session.program, session.program.main_sprite, p);
                         U32 id = at == kNone ? kNone : session.program.param_name[at];
@@ -256,7 +257,7 @@ int main(int argc, char** argv) {
                             U8 kind = 0;
                             if (!bind_cli_value(spec + eq + 1u, ptype, &v, &kind)) {
                                 fprintf(stderr, "bad static value\n");
-                                session_close(&session);
+                                arc_close(&session);
                                 return 1;
                             }
                             main_args[p].op = ptype == static_cast<U8>(Type::Bool) ? static_cast<U8>(AbsOp::StaticBool) : static_cast<U8>(AbsOp::StaticInt);
@@ -271,21 +272,21 @@ int main(int argc, char** argv) {
             }
         }
         Program residual{};
-        st = session_specialize(&session, binds, bind_n, main_args, main_n, &residual);
+        st = arc_specialize(&session, binds, bind_n, main_args, main_n, &residual);
         if (st != Status::Ok) {
             fprintf(stderr, "specialize error %d\n", static_cast<int>(st));
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         Printer printer{};
         printer.arena = &session.arena;
         st = print_program(&residual, &printer);
         if (st != Status::Ok) {
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         fwrite(printer.buf, 1, printer.len, stdout);
-        session_close(&session);
+        arc_close(&session);
         return 0;
     }
     if (cstr_eq(argv[1], "division")) {
@@ -293,11 +294,11 @@ int main(int argc, char** argv) {
         printer.arena = &session.arena;
         st = print_division(&session.program, &printer);
         if (st != Status::Ok) {
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         fwrite(printer.buf, 1, printer.len, stdout);
-        session_close(&session);
+        arc_close(&session);
         return 0;
     }
     if (cstr_eq(argv[1], "residual")) {
@@ -306,7 +307,7 @@ int main(int argc, char** argv) {
         U32 main_n = program_sprite_value_argc(&session.program, session.program.main_sprite);
         AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(&session.arena, sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
         if (main_args == nullptr) {
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         for (U32 i = 0; i < main_n; ++i) {
@@ -316,24 +317,24 @@ int main(int argc, char** argv) {
             main_args[i].atom = program_add_atom(&session.program, AtomOp::Local, static_cast<I64>(pname));
         }
         Program residual{};
-        st = session_specialize(&session, binds, bind_n, main_args, main_n, &residual);
+        st = arc_specialize(&session, binds, bind_n, main_args, main_n, &residual);
         if (st != Status::Ok) {
             fprintf(stderr, "specialize error %d\n", static_cast<int>(st));
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         Printer printer{};
         printer.arena = &session.arena;
         st = print_residual(&residual, &printer);
         if (st != Status::Ok) {
-            session_close(&session);
+            arc_close(&session);
             return 1;
         }
         fwrite(printer.buf, 1, printer.len, stdout);
-        session_close(&session);
+        arc_close(&session);
         return 0;
     }
     usage();
-    session_close(&session);
+    arc_close(&session);
     return 1;
 }

@@ -1,5 +1,5 @@
 #include "pe/ir.hpp"
-#include "pe/scope.hpp"
+#include "pe/sym.hpp"
 
 namespace pe {
 
@@ -14,60 +14,13 @@ static Status grow_bytes(Arena* arena, Void** ptr, U32 elem, U32 old_cap, U32 ne
 
 static U32 next_cap(U32 cap) noexcept { return cap == 0 ? 8u : cap * 2u; }
 
-Status program_init(Program* program, Arena* arena) noexcept {
-    if (program == nullptr || arena == nullptr) return Status::BadArg;
+Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept {
+    if (program == nullptr || arena == nullptr || syms == nullptr) return Status::BadArg;
     mem_set(program, 0, sizeof(Program));
     program->arena = arena;
+    program->syms = syms;
     program->main_sprite = kNone;
-    program->str_cap = 256;
-    program->str = static_cast<Char*>(arena_alloc(arena, program->str_cap, 1));
-    if (program->str == nullptr) return Status::Full;
-    program->names = static_cast<ScopeGraph*>(arena_alloc(arena, sizeof(ScopeGraph), alignof(ScopeGraph)));
-    if (program->names == nullptr) return Status::Full;
-    return scope_init(program->names, arena);
-}
-
-static Status ensure_str(Program* program, U32 need) noexcept {
-    if (program->str_len + need <= program->str_cap) return Status::Ok;
-    U32 cap = program->str_cap;
-    while (program->str_len + need > cap) cap *= 2u;
-    Char* next = static_cast<Char*>(arena_alloc(program->arena, cap, 1));
-    if (next == nullptr) return Status::Full;
-    mem_copy(next, program->str, program->str_len);
-    program->str = next;
-    program->str_cap = cap;
     return Status::Ok;
-}
-
-U32 program_intern(Program* program, const Char* text, U32 len) noexcept {
-    U32 found = program_find_name(program, text, len);
-    if (found != kNone) return found;
-    if (program->name_count == program->name_cap) {
-        U32 cap = next_cap(program->name_cap);
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->name_off), sizeof(U32), program->name_cap, cap) != Status::Ok) return kNone;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->name_len), sizeof(U32), program->name_cap, cap) != Status::Ok) return kNone;
-        program->name_cap = cap;
-    }
-    if (ensure_str(program, len + 1u) != Status::Ok) return kNone;
-    U32 id = program->name_count++;
-    program->name_off[id] = program->str_len;
-    program->name_len[id] = len;
-    mem_copy(program->str + program->str_len, text, len);
-    program->str[program->str_len + len] = 0;
-    program->str_len += len + 1u;
-    return id;
-}
-
-const Char* program_name(const Program* program, U32 name) noexcept {
-    if (name >= program->name_count) return "";
-    return program->str + program->name_off[name];
-}
-
-U32 program_find_name(const Program* program, const Char* text, U32 len) noexcept {
-    for (U32 i = 0; i < program->name_count; ++i) {
-        if (mem_eq(program->str + program->name_off[i], program->name_len[i], text, len)) return i;
-    }
-    return kNone;
 }
 
 U32 program_find_routine(const Program* program, U32 name) noexcept {
@@ -385,7 +338,7 @@ static Bool stmt_is_term(U8 op) noexcept { return op == static_cast<U8>(StmtOp::
 
 Status program_validate(const Program* program) noexcept {
     if (program == nullptr) return Status::BadArg;
-    U32 main_name = program_find_name(program, "main", 4);
+    U32 main_name = program->syms == nullptr ? kNone : sym_find(program->syms, "main", 4).off;
     if (main_name == kNone) return Status::BadArg;
     U32 main = program_find_sprite(program, main_name);
     if (main == kNone) return Status::BadArg;
@@ -407,7 +360,7 @@ Status program_validate(const Program* program) noexcept {
         if (program_find_routine(program, program->sprite_name[s]) != kNone) return Status::BadArg;
     }
     for (U32 b = 0; b < program->buf_count; ++b) {
-        if (program->buf_name[b] >= program->name_count) return Status::BadArg;
+        if (program->syms == nullptr || sym_index(program->syms, sym_from_off(program->buf_name[b])) == kNone) return Status::BadArg;
         for (U32 o = 0; o < b; ++o) {
             if (program->buf_name[o] == program->buf_name[b]) return Status::BadArg;
         }
