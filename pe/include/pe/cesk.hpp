@@ -1,15 +1,11 @@
 #pragma once
 
 #include "pe/ir.hpp"
+#include "pe/num.hpp"
 
 namespace pe {
 
 enum class KontOp : U8 { Halt = 0, Return = 1 };
-
-struct Value {
-    I64 data;
-    U8 kind;
-};
 
 struct Kont {
     U8 op;

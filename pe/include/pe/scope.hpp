@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pe/ir.hpp"
+#include "pe/ast.hpp"
 #include "pe/parse.hpp"
 
 namespace pe {
@@ -52,10 +52,10 @@ struct ScopeGraph {
 };
 
 Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
-Status scope_build(Program* program, ParseError* error) noexcept;
-U32 scope_resolve(const Program* program, U32 scope, U32 name, NameNs ns) noexcept;
-Bool scope_name_type(const Program* program, U32 scope, U32 name, U8* type) noexcept;
-Bool scope_name_class(const Program* program, U32 scope, U32 name, U32* cls) noexcept;
-U32 scope_unit(const Program* program, U8 unit_kind, U32 unit) noexcept;
+Status scope_build(Ast* ast, ParseError* error) noexcept;
+U32 scope_resolve(const Ast* ast, U32 scope, U32 name, NameNs ns) noexcept;
+Bool scope_name_type(const Ast* ast, U32 scope, U32 name, U8* type) noexcept;
+Bool scope_name_class(const Ast* ast, U32 scope, U32 name, U32* cls) noexcept;
+U32 scope_unit(const Ast* ast, U8 unit_kind, U32 unit) noexcept;
 
 } // namespace pe

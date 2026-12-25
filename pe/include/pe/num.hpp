@@ -1,8 +1,13 @@
 #pragma once
 
-#include "pe/cesk.hpp"
+#include "pe/types.hpp"
 
 namespace pe {
+
+struct Value {
+    I64 data;
+    U8 kind;
+};
 
 Bool type_is_int(U8 type) noexcept;
 Bool type_is_uint(U8 type) noexcept;
