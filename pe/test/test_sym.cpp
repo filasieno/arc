@@ -66,7 +66,7 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
     ASSERT_EQ(pe::frontend_prescan_slots(&ast, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::frontend_parse(&ast, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
     ASSERT_EQ(ast.sprite_count, 1u);
-    pe::U32 cls = pe::ast_find_class(&ast, pe::sym_find(&tab, "stream", 6).off);
+    pe::U32 cls = pe::ast_find_class(&ast, pe::sym_find(&tab, "stream", 6));
     ASSERT_NE(cls, pe::kNone);
     ast.sprite_class[0] = cls;
     ast.param_class[ast.sprite_param_begin[0]] = cls;
@@ -79,7 +79,7 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
     ASSERT_EQ(pe::ir_gen(&ast, &program, nullptr), pe::Status::Ok);
     EXPECT_EQ(program.stmt_count > 0u, true);
     EXPECT_EQ(program.sprite_count, 1u);
-    pe::U32 main_name = pe::sym_find(&tab, "main", 4).off;
+    pe::SymId main_name = pe::sym_find(&tab, "main", 4);
     EXPECT_EQ(pe::program_find_sprite(&program, main_name), 0u);
     pe::arena_destroy(&arena);
 }

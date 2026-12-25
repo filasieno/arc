@@ -212,7 +212,7 @@ TEST(Cesk, FreshFrameKeepsSlotInitializer) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
-    pe::U32 slot = pe::program_find_slot(&session.program, pe::sym_find(&session.syms, "worker", 6).off, pe::sym_find(&session.syms, "n", 1).off);
+    pe::U32 slot = pe::program_find_slot(&session.program, pe::sym_find(&session.syms, "worker", 6), pe::sym_find(&session.syms, "n", 1));
     ASSERT_NE(slot, pe::kNone);
     pe::Bind bind{};
     bind.slot = slot;
@@ -236,7 +236,7 @@ TEST(Cesk, SharedFrameKeepsMainBind) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
-    pe::U32 slot = pe::program_find_slot(&session.program, pe::sym_find(&session.syms, "worker", 6).off, pe::sym_find(&session.syms, "n", 1).off);
+    pe::U32 slot = pe::program_find_slot(&session.program, pe::sym_find(&session.syms, "worker", 6), pe::sym_find(&session.syms, "n", 1));
     ASSERT_NE(slot, pe::kNone);
     pe::Bind bind{};
     bind.slot = slot;

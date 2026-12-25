@@ -121,8 +121,8 @@ static Void mark_dynamic(ArcState* session, const Char* name, Bind* binds, U32* 
     U32 len = cstr_len(name);
     while (dot < len && name[dot] != '.') ++dot;
     if (dot < len) {
-        U32 sname = sym_find(session->program.syms, name, dot).off;
-        U32 vname = sym_find(session->program.syms, name + dot + 1u, len - dot - 1u).off;
+        SymId sname = sym_find(session->program.syms, name, dot);
+        SymId vname = sym_find(session->program.syms, name + dot + 1u, len - dot - 1u);
         U32 slot = program_find_slot(&session->program, sname, vname);
         if (slot != kNone && *bind_n < 32) {
             binds[*bind_n].slot = slot;
@@ -133,14 +133,14 @@ static Void mark_dynamic(ArcState* session, const Char* name, Bind* binds, U32* 
         }
         return;
     }
-    U32 pname = sym_find(session->program.syms, name, len).off;
+    SymId pname = sym_find(session->program.syms, name, len);
     for (U32 p = 0; p < main_n; ++p) {
         U32 at = program_sprite_value_param(&session->program, session->program.main_sprite, p);
-        U32 id = at == kNone ? kNone : session->program.param_name[at];
+        SymId id = at == kNone ? kNoSym : session->program.param_name[at];
         if (id == pname) {
             main_args[p].op = static_cast<U8>(AbsOp::Dynamic);
             main_args[p].payload = 0;
-            main_args[p].atom = program_add_atom(&session->program, AtomOp::Local, static_cast<I64>(pname));
+            main_args[p].atom = program_add_local(&session->program, pname);
         }
     }
 }
@@ -213,8 +213,8 @@ int main(int argc, char** argv) {
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
             U32 at = program_sprite_value_param(&session.program, session.program.main_sprite, i);
-            U32 pname = at == kNone ? 0 : session.program.param_name[at];
-            main_args[i].atom = program_add_atom(&session.program, AtomOp::Local, static_cast<I64>(pname));
+            SymId pname = at == kNone ? kNoSym : session.program.param_name[at];
+            main_args[i].atom = program_add_local(&session.program, pname);
         }
         for (int i = 3; i < argc; ++i) {
             if (cstr_eq(argv[i], "--static") && i + 1 < argc) {
@@ -229,8 +229,8 @@ int main(int argc, char** argv) {
                 U32 dot = 0;
                 while (dot < eq && spec[dot] != '.') ++dot;
                 if (dot < eq) {
-                    U32 sname = sym_find(session.program.syms, spec, dot).off;
-                    U32 vname = sym_find(session.program.syms, spec + dot + 1u, eq - dot - 1u).off;
+                    SymId sname = sym_find(session.program.syms, spec, dot);
+                    SymId vname = sym_find(session.program.syms, spec + dot + 1u, eq - dot - 1u);
                     U32 slot = program_find_slot(&session.program, sname, vname);
                     if (slot != kNone && bind_n < 32) {
                         I64 v = 0;
@@ -247,10 +247,10 @@ int main(int argc, char** argv) {
                         ++bind_n;
                     }
                 } else {
-                    U32 pname = sym_find(session.program.syms, spec, eq).off;
+                    SymId pname = sym_find(session.program.syms, spec, eq);
                     for (U32 p = 0; p < main_n; ++p) {
                         U32 at = program_sprite_value_param(&session.program, session.program.main_sprite, p);
-                        U32 id = at == kNone ? kNone : session.program.param_name[at];
+                        SymId id = at == kNone ? kNoSym : session.program.param_name[at];
                         if (id == pname) {
                             U8 ptype = session.program.param_type[at];
                             I64 v = 0;
@@ -313,8 +313,8 @@ int main(int argc, char** argv) {
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
             U32 at = program_sprite_value_param(&session.program, session.program.main_sprite, i);
-            U32 pname = at == kNone ? 0 : session.program.param_name[at];
-            main_args[i].atom = program_add_atom(&session.program, AtomOp::Local, static_cast<I64>(pname));
+            SymId pname = at == kNone ? kNoSym : session.program.param_name[at];
+            main_args[i].atom = program_add_local(&session.program, pname);
         }
         Program residual{};
         st = arc_specialize(&session, binds, bind_n, main_args, main_n, &residual);

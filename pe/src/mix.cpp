@@ -10,7 +10,7 @@ Status mix_check(ArcState* st, const Value* args, U32 argc, const Bind* binds, U
     Program residual{};
     Status specialized = arc_specialize(st, binds, bind_count, main_args, main_argc, &residual);
     if (specialized != Status::Ok) return specialized;
-    Status residual_ran = cesk_run(&residual, &st->arena, args, argc, residual_result);
+    Status residual_ran = cesk_run(st, &residual, args, argc, residual_result);
     if (residual_ran != Status::Ok) return residual_ran;
     if (source_result->data != residual_result->data || source_result->kind != residual_result->kind) return Status::Runtime;
     return Status::Ok;

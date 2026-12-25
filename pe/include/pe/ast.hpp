@@ -84,6 +84,14 @@ enum class AstBindTime : U8 { Infer = 0, Static = 1, Dynamic = 2 };
 
 enum class AstBufKind : U8 { Explicit = 0, Lazy = 1, Fixed = 2 };
 
+struct ExpId {
+    U32 idx;
+};
+
+struct AstStmtId {
+    U32 idx;
+};
+
 struct Ast {
     Arena* arena;
     SymTab* syms;
@@ -95,16 +103,19 @@ struct Ast {
     U8* expr_kind;
     U8* expr_type;
     I64* expr_payload;
+    SymId* expr_name;
     U32* expr_a;
     U32* expr_b;
 
     U32 stmt_count;
     U32 stmt_cap;
     U8* stmt_op;
-    U32* stmt_dst;
+    SymId* stmt_dst;
+    U32* stmt_slot;
     U32* stmt_a;
     U32* stmt_b;
     U32* stmt_c;
+    SymId* stmt_sym;
     U32* stmt_next;
     U32* stmt_arg_begin;
     U32* stmt_arg_count;
@@ -114,11 +125,11 @@ struct Ast {
     U32 arg_count;
     U32 arg_cap;
     U32* arg_expr;
-    U32* arg_pred;
+    SymId* arg_pred;
 
     U32 routine_count;
     U32 routine_cap;
-    U32* routine_name;
+    SymId* routine_name;
     U32* routine_param_begin;
     U32* routine_param_count;
     U32* routine_entry;
@@ -126,40 +137,42 @@ struct Ast {
 
     U32 sprite_count;
     U32 sprite_cap;
-    U32* sprite_name;
+    SymId* sprite_name;
     U32* sprite_param_begin;
     U32* sprite_param_count;
     U32* sprite_slot_begin;
     U32* sprite_slot_count;
     U32* sprite_entry;
     U32* sprite_class;
+    SymId* sprite_class_name;
     U32 main_sprite;
 
     U32 class_count;
     U32 class_cap;
-    U32* class_name;
+    SymId* class_name;
     U32* class_slot_count;
 
     U32 buf_count;
     U32 buf_cap;
-    U32* buf_name;
+    SymId* buf_name;
     U8* buf_bt;
     U8* buf_kind;
     U32* buf_size;
 
     U32 param_count;
     U32 param_cap;
-    U32* param_name;
+    SymId* param_name;
     U8* param_type;
     U32* param_class;
+    SymId* param_class_name;
     U8* param_bt;
 
     U32 slot_count;
     U32 slot_cap;
     U8 slots_indexed;
     U32* slot_sprite;
-    U32* slot_owner_name;
-    U32* slot_name;
+    SymId* slot_owner_name;
+    SymId* slot_name;
     U32* slot_class;
     U32* slot_offset;
     U8* slot_type;
@@ -170,20 +183,25 @@ struct Ast {
 
 Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept;
 U32 ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept;
+U32 ast_add_local(Ast* ast, SymId name) noexcept;
 U32 ast_add_stmt(Ast* ast, AstStmtOp op) noexcept;
-Status ast_add_arg(Ast* ast, U32 expr, U32 pred) noexcept;
-U32 ast_add_routine(Ast* ast, U32 name) noexcept;
-U32 ast_add_sprite(Ast* ast, U32 name) noexcept;
-U32 ast_add_class(Ast* ast, U32 name) noexcept;
-U32 ast_add_buf(Ast* ast, U32 name) noexcept;
-Status ast_add_param(Ast* ast, U32 name) noexcept;
-Status ast_add_slot(Ast* ast, U32 sprite, U32 var_name) noexcept;
+Status ast_add_arg(Ast* ast, U32 expr, SymId pred) noexcept;
+U32 ast_add_routine(Ast* ast, SymId name) noexcept;
+U32 ast_add_sprite(Ast* ast, SymId name) noexcept;
+U32 ast_add_class(Ast* ast, SymId name) noexcept;
+U32 ast_add_buf(Ast* ast, SymId name) noexcept;
+Status ast_add_param(Ast* ast, SymId name) noexcept;
+Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept;
 Status ast_layout_classes(Ast* ast) noexcept;
-U32 ast_find_routine(const Ast* ast, U32 name) noexcept;
-U32 ast_find_sprite(const Ast* ast, U32 name) noexcept;
-U32 ast_find_class(const Ast* ast, U32 name) noexcept;
-U32 ast_find_buf(const Ast* ast, U32 name) noexcept;
-U32 ast_find_slot(const Ast* ast, U32 sprite_name, U32 var_name) noexcept;
+U32 ast_find_routine(const Ast* ast, SymId name) noexcept;
+U32 ast_find_sprite(const Ast* ast, SymId name) noexcept;
+U32 ast_find_class(const Ast* ast, SymId name) noexcept;
+U32 ast_find_buf(const Ast* ast, SymId name) noexcept;
+U32 ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept;
 Status ast_typecheck(Ast* ast, ParseError* error) noexcept;
+inline U32 exp_idx(ExpId id) noexcept { return id.idx; }
+inline U32 ast_stmt_idx(AstStmtId id) noexcept { return id.idx; }
+inline ExpId exp_id(U32 idx) noexcept { return ExpId{idx}; }
+inline AstStmtId ast_stmt_id(U32 idx) noexcept { return AstStmtId{idx}; }
 
 } // namespace pe

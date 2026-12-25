@@ -287,14 +287,14 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
     pe::SymTab syms{};
     ASSERT_EQ(pe::sym_init(&syms, &arena), pe::Status::Ok);
     ASSERT_EQ(pe::program_init(&program, &arena, &syms), pe::Status::Ok);
-    pe::U32 cls_name = pe::sym_intern(&syms, "stream", 6).off;
+    pe::SymId cls_name = pe::sym_intern(&syms, "stream", 6);
     pe::U32 cls = pe::program_add_class(&program, cls_name);
     ASSERT_NE(cls, pe::kNone);
-    pe::U32 sprite_name = pe::sym_intern(&syms, "main", 4).off;
+    pe::SymId sprite_name = pe::sym_intern(&syms, "main", 4);
     pe::U32 sprite = pe::program_add_sprite(&program, sprite_name);
     ASSERT_NE(sprite, pe::kNone);
     program.sprite_class[sprite] = cls;
-    pe::U32 frame_name = pe::sym_intern(&syms, "frame", 5).off;
+    pe::SymId frame_name = pe::sym_intern(&syms, "frame", 5);
     ASSERT_EQ(pe::program_add_param(&program, frame_name), pe::Status::Ok);
     program.param_type[0] = static_cast<pe::U8>(pe::Type::Frame);
     program.param_class[0] = cls;
@@ -303,7 +303,7 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
     pe::U32 halt = pe::program_add_stmt(&program, pe::StmtOp::Halt);
     ASSERT_NE(frame_stmt, pe::kNone);
     ASSERT_NE(halt, pe::kNone);
-    pe::U32 local = pe::sym_intern(&syms, "inst", 4).off;
+    pe::SymId local = pe::sym_intern(&syms, "inst", 4);
     program.stmt_dst[frame_stmt] = local;
     program.stmt_c[frame_stmt] = sprite;
     program.stmt_type[frame_stmt] = static_cast<pe::U8>(pe::Type::Frame);

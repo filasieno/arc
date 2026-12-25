@@ -5,6 +5,8 @@
 
 namespace pe {
 
+struct ArcState;
+
 struct Printer {
     Char* buf;
     U32 len;
@@ -16,6 +18,9 @@ struct Printer {
     U8 text_ready;
 };
 
+Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept;
+Status print_division(ArcState* st, const Program* program, Printer* printer) noexcept;
+Status print_residual(ArcState* st, const Program* program, Printer* printer) noexcept;
 Status print_program(const Program* program, Printer* printer) noexcept;
 Status print_division(const Program* program, Printer* printer) noexcept;
 Status print_residual(const Program* program, Printer* printer) noexcept;

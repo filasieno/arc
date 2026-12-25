@@ -165,7 +165,7 @@ TEST(Buffer, DynamicBufferResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{15, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -357,7 +357,7 @@ TEST(Mix, DynamicBufferMatchesResidual) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{21, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -486,7 +486,7 @@ TEST(Buffer, DynamicLazyResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{15, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -530,7 +530,7 @@ TEST(Buffer, DynamicFixedResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{17, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -577,7 +577,7 @@ TEST(Buffer, InferBufferDynamicIndexResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{1, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -606,7 +606,7 @@ TEST(Buffer, ResidualCallDirtiesStaticBuffer) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{8, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -776,7 +776,7 @@ TEST(Mix, ResidualRoutineKeepsBranchCondition) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{0, 0}};
     pe::Value source{};
     pe::Value residual{};

@@ -23,14 +23,14 @@ Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept {
     return Status::Ok;
 }
 
-U32 program_find_routine(const Program* program, U32 name) noexcept {
+U32 program_find_routine(const Program* program, SymId name) noexcept {
     for (U32 i = 0; i < program->routine_count; ++i) {
         if (program->routine_name[i] == name) return i;
     }
     return kNone;
 }
 
-U32 program_find_sprite(const Program* program, U32 name) noexcept {
+U32 program_find_sprite(const Program* program, SymId name) noexcept {
     for (U32 i = 0; i < program->sprite_count; ++i) {
         if (program->sprite_name[i] == name) return i;
     }
@@ -61,27 +61,27 @@ U32 program_sprite_value_param(const Program* program, U32 sprite, U32 value_ind
     return kNone;
 }
 
-U32 program_find_class(const Program* program, U32 name) noexcept {
+U32 program_find_class(const Program* program, SymId name) noexcept {
     for (U32 i = 0; i < program->class_count; ++i) {
         if (program->class_name[i] == name) return i;
     }
     return kNone;
 }
 
-U32 program_find_buf(const Program* program, U32 name) noexcept {
+U32 program_find_buf(const Program* program, SymId name) noexcept {
     for (U32 i = 0; i < program->buf_count; ++i) {
         if (program->buf_name[i] == name) return i;
     }
     return kNone;
 }
 
-U32 program_find_slot(const Program* program, U32 sprite_name, U32 var_name) noexcept {
+U32 program_find_slot(const Program* program, SymId sprite_name, SymId var_name) noexcept {
     for (U32 i = 0; i < program->slot_count; ++i) {
         if (program->slot_name[i] != var_name) continue;
         U32 owner = program->slot_sprite[i];
         if (program->slots_indexed) {
             if (owner < program->sprite_count && program->sprite_name[owner] == sprite_name) return i;
-        } else if (owner == sprite_name) {
+        } else if (sym_eq(program->slot_owner_name[i], sprite_name)) {
             return i;
         }
     }
@@ -94,7 +94,8 @@ static Status ensure_atoms(Program* program) noexcept {
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->atom_op), sizeof(U8), program->atom_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->atom_kind), sizeof(U8), program->atom_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->atom_payload), sizeof(I64), program->atom_cap, cap) != Status::Ok) return Status::Full;
-    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->atom_frame), sizeof(U32), program->atom_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->atom_name), sizeof(SymId), program->atom_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->atom_frame), sizeof(SymId), program->atom_cap, cap) != Status::Ok) return Status::Full;
     program->atom_cap = cap;
     return Status::Ok;
 }
@@ -104,10 +105,18 @@ U32 program_add_atom(Program* program, AtomOp op, I64 payload) noexcept {
     U32 id = program->atom_count++;
     program->atom_op[id] = static_cast<U8>(op);
     program->atom_payload[id] = payload;
-    program->atom_frame[id] = kNone;
+    program->atom_frame[id] = kNoSym;
+    program->atom_name[id] = kNoSym;
     if (op == AtomOp::Bool) program->atom_kind[id] = static_cast<U8>(ValKind::Bool);
     else if (op == AtomOp::Float) program->atom_kind[id] = static_cast<U8>(ValKind::F64);
     else program->atom_kind[id] = static_cast<U8>(ValKind::Int);
+    return id;
+}
+
+
+U32 program_add_local(Program* program, SymId name) noexcept {
+    U32 id = program_add_atom(program, AtomOp::Local, 0);
+    if (id != kNone) program->atom_name[id] = name;
     return id;
 }
 
@@ -115,7 +124,7 @@ Void program_set_atom_kind(Program* program, U32 atom, U8 kind) noexcept {
     if (atom < program->atom_count) program->atom_kind[atom] = kind;
 }
 
-Void program_set_atom_frame(Program* program, U32 atom, U32 frame) noexcept {
+Void program_set_atom_frame(Program* program, U32 atom, SymId frame) noexcept {
     if (atom < program->atom_count) program->atom_frame[atom] = frame;
 }
 
@@ -123,10 +132,12 @@ static Status ensure_stmts(Program* program) noexcept {
     if (program->stmt_count < program->stmt_cap) return Status::Ok;
     U32 cap = next_cap(program->stmt_cap);
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_op), sizeof(U8), program->stmt_cap, cap) != Status::Ok) return Status::Full;
-    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_dst), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_dst), sizeof(SymId), program->stmt_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_slot), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_a), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_b), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_c), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_sym), sizeof(SymId), program->stmt_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_next), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_arg_begin), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->stmt_arg_count), sizeof(U32), program->stmt_cap, cap) != Status::Ok) return Status::Full;
@@ -141,7 +152,9 @@ U32 program_add_stmt(Program* program, StmtOp op) noexcept {
     if (ensure_stmts(program) != Status::Ok) return kNone;
     U32 id = program->stmt_count++;
     program->stmt_op[id] = static_cast<U8>(op);
-    program->stmt_dst[id] = kNone;
+    program->stmt_dst[id] = kNoSym;
+    program->stmt_slot[id] = kNone;
+    program->stmt_sym[id] = kNoSym;
     program->stmt_a[id] = kNone;
     program->stmt_b[id] = kNone;
     program->stmt_c[id] = kNone;
@@ -159,10 +172,12 @@ Status program_add_arg(Program* program, U32 atom) noexcept {
         U32 cap = next_cap(program->arg_cap);
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_atom), sizeof(U32), program->arg_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_pred), sizeof(U32), program->arg_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_pred_name), sizeof(SymId), program->arg_cap, cap) != Status::Ok) return Status::Full;
         program->arg_cap = cap;
     }
     program->arg_atom[program->arg_count] = atom;
     program->arg_pred[program->arg_count] = kNone;
+    program->arg_pred_name[program->arg_count] = kNoSym;
     program->arg_count += 1;
     return Status::Ok;
 }
@@ -174,13 +189,21 @@ Status program_add_phi_arg(Program* program, U32 atom, U32 pred) noexcept {
     return Status::Ok;
 }
 
-Status program_set_br(Program* program, U32 br, U32 then_name, U32 else_name) noexcept {
+Status program_add_phi_pred(Program* program, U32 atom, SymId pred) noexcept {
+    Status st = program_add_arg(program, atom);
+    if (st != Status::Ok) return st;
+    program->arg_pred_name[program->arg_count - 1u] = pred;
+    program->arg_pred[program->arg_count - 1u] = pred.off;
+    return Status::Ok;
+}
+
+Status program_set_br(Program* program, U32 br, SymId then_name, SymId else_name) noexcept {
     if (program == nullptr || br >= program->stmt_count) return Status::BadArg;
-    program->stmt_b[br] = then_name;
-    program->stmt_c[br] = else_name;
+    program->stmt_sym[br] = then_name;
+    program->stmt_dst[br] = else_name;
     program->stmt_arg_begin[br] = program->arg_count;
-    if (program_add_phi_arg(program, kNone, then_name) != Status::Ok) return Status::Full;
-    if (program_add_phi_arg(program, kNone, else_name) != Status::Ok) return Status::Full;
+    if (program_add_phi_pred(program, kNone, then_name) != Status::Ok) return Status::Full;
+    if (program_add_phi_pred(program, kNone, else_name) != Status::Ok) return Status::Full;
     program->stmt_arg_count[br] = 2;
     return Status::Ok;
 }
@@ -188,7 +211,7 @@ Status program_set_br(Program* program, U32 br, U32 then_name, U32 else_name) no
 static Status ensure_routines(Program* program) noexcept {
     if (program->routine_count < program->routine_cap) return Status::Ok;
     U32 cap = next_cap(program->routine_cap);
-    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->routine_name), sizeof(U32), program->routine_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->routine_name), sizeof(SymId), program->routine_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->routine_param_begin), sizeof(U32), program->routine_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->routine_param_count), sizeof(U32), program->routine_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->routine_entry), sizeof(U32), program->routine_cap, cap) != Status::Ok) return Status::Full;
@@ -197,7 +220,7 @@ static Status ensure_routines(Program* program) noexcept {
     return Status::Ok;
 }
 
-U32 program_add_routine(Program* program, U32 name) noexcept {
+U32 program_add_routine(Program* program, SymId name) noexcept {
     if (ensure_routines(program) != Status::Ok) return kNone;
     U32 id = program->routine_count++;
     program->routine_name[id] = name;
@@ -211,7 +234,7 @@ U32 program_add_routine(Program* program, U32 name) noexcept {
 static Status ensure_sprites(Program* program) noexcept {
     if (program->sprite_count < program->sprite_cap) return Status::Ok;
     U32 cap = next_cap(program->sprite_cap);
-    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->sprite_name), sizeof(U32), program->sprite_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->sprite_name), sizeof(SymId), program->sprite_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->sprite_param_begin), sizeof(U32), program->sprite_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->sprite_param_count), sizeof(U32), program->sprite_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->sprite_slot_begin), sizeof(U32), program->sprite_cap, cap) != Status::Ok) return Status::Full;
@@ -223,7 +246,7 @@ static Status ensure_sprites(Program* program) noexcept {
     return Status::Ok;
 }
 
-U32 program_add_sprite(Program* program, U32 name) noexcept {
+U32 program_add_sprite(Program* program, SymId name) noexcept {
     if (ensure_sprites(program) != Status::Ok) return kNone;
     U32 id = program->sprite_count++;
     program->sprite_name[id] = name;
@@ -240,13 +263,13 @@ U32 program_add_sprite(Program* program, U32 name) noexcept {
 static Status ensure_classes(Program* program) noexcept {
     if (program->class_count < program->class_cap) return Status::Ok;
     U32 cap = next_cap(program->class_cap);
-    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->class_name), sizeof(U32), program->class_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->class_name), sizeof(SymId), program->class_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->class_slot_count), sizeof(U32), program->class_cap, cap) != Status::Ok) return Status::Full;
     program->class_cap = cap;
     return Status::Ok;
 }
 
-U32 program_add_class(Program* program, U32 name) noexcept {
+U32 program_add_class(Program* program, SymId name) noexcept {
     if (ensure_classes(program) != Status::Ok) return kNone;
     U32 id = program->class_count++;
     program->class_name[id] = name;
@@ -257,7 +280,7 @@ U32 program_add_class(Program* program, U32 name) noexcept {
 static Status ensure_bufs(Program* program) noexcept {
     if (program->buf_count < program->buf_cap) return Status::Ok;
     U32 cap = next_cap(program->buf_cap);
-    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->buf_name), sizeof(U32), program->buf_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->buf_name), sizeof(SymId), program->buf_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->buf_bt), sizeof(U8), program->buf_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->buf_kind), sizeof(U8), program->buf_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->buf_size), sizeof(U32), program->buf_cap, cap) != Status::Ok) return Status::Full;
@@ -265,7 +288,7 @@ static Status ensure_bufs(Program* program) noexcept {
     return Status::Ok;
 }
 
-U32 program_add_buf(Program* program, U32 name) noexcept {
+U32 program_add_buf(Program* program, SymId name) noexcept {
     if (ensure_bufs(program) != Status::Ok) return kNone;
     U32 id = program->buf_count++;
     program->buf_name[id] = name;
@@ -275,10 +298,10 @@ U32 program_add_buf(Program* program, U32 name) noexcept {
     return id;
 }
 
-Status program_add_param(Program* program, U32 name) noexcept {
+Status program_add_param(Program* program, SymId name) noexcept {
     if (program->param_count == program->param_cap) {
         U32 cap = next_cap(program->param_cap);
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_name), sizeof(U32), program->param_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_name), sizeof(SymId), program->param_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_type), sizeof(U8), program->param_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_class), sizeof(U32), program->param_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_bt), sizeof(U8), program->param_cap, cap) != Status::Ok) return Status::Full;
@@ -292,12 +315,12 @@ Status program_add_param(Program* program, U32 name) noexcept {
     return Status::Ok;
 }
 
-Status program_add_slot(Program* program, U32 sprite, U32 var_name) noexcept {
+Status program_add_slot(Program* program, U32 sprite, SymId var_name) noexcept {
     if (program->slot_count == program->slot_cap) {
         U32 cap = next_cap(program->slot_cap);
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_sprite), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_owner_name), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_name), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_owner_name), sizeof(SymId), program->slot_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_name), sizeof(SymId), program->slot_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_class), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_offset), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
         if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_type), sizeof(U8), program->slot_cap, cap) != Status::Ok) return Status::Full;
@@ -307,7 +330,7 @@ Status program_add_slot(Program* program, U32 sprite, U32 var_name) noexcept {
         program->slot_cap = cap;
     }
     program->slot_sprite[program->slot_count] = sprite;
-    program->slot_owner_name[program->slot_count] = sprite;
+    program->slot_owner_name[program->slot_count] = sprite < program->sprite_count ? program->sprite_name[sprite] : kNoSym;
     program->slot_name[program->slot_count] = var_name;
     program->slot_class[program->slot_count] = kNone;
     program->slot_offset[program->slot_count] = 0;
@@ -338,8 +361,8 @@ static Bool stmt_is_term(U8 op) noexcept { return op == static_cast<U8>(StmtOp::
 
 Status program_validate(const Program* program) noexcept {
     if (program == nullptr) return Status::BadArg;
-    U32 main_name = program->syms == nullptr ? kNone : sym_find(program->syms, "main", 4).off;
-    if (main_name == kNone) return Status::BadArg;
+    SymId main_name = program->syms == nullptr ? kNoSym : sym_find(program->syms, "main", 4);
+    if (sym_none(main_name)) return Status::BadArg;
     U32 main = program_find_sprite(program, main_name);
     if (main == kNone) return Status::BadArg;
     if (program->main_sprite != main) return Status::BadArg;
@@ -360,7 +383,7 @@ Status program_validate(const Program* program) noexcept {
         if (program_find_routine(program, program->sprite_name[s]) != kNone) return Status::BadArg;
     }
     for (U32 b = 0; b < program->buf_count; ++b) {
-        if (program->syms == nullptr || sym_index(program->syms, sym_from_off(program->buf_name[b])) == kNone) return Status::BadArg;
+        if (program->syms == nullptr || sym_index(program->syms, program->buf_name[b]) == kNone) return Status::BadArg;
         for (U32 o = 0; o < b; ++o) {
             if (program->buf_name[o] == program->buf_name[b]) return Status::BadArg;
         }
@@ -435,7 +458,7 @@ Status program_validate(const Program* program) noexcept {
                 if (op == static_cast<U8>(StmtOp::Tail) && program->stmt_arg_count[pc] != program->sprite_param_count[callee]) return Status::BadArg;
             }
             if (op == static_cast<U8>(StmtOp::TailFrame) && program->stmt_a[pc] >= program->atom_count) return Status::BadArg;
-            if (op == static_cast<U8>(StmtOp::Alloc) && (program->stmt_dst[pc] == kNone || program->stmt_c[pc] >= program->class_count)) return Status::BadArg;
+            if (op == static_cast<U8>(StmtOp::Alloc) && (sym_none(program->stmt_dst[pc]) || program->stmt_c[pc] >= program->class_count)) return Status::BadArg;
             if ((op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc)) && program->stmt_c[pc] >= program->buf_count) return Status::BadArg;
             if (op == static_cast<U8>(StmtOp::Call)) {
                 if (program->stmt_c[pc] >= program->routine_count) return Status::BadArg;
@@ -443,7 +466,7 @@ Status program_validate(const Program* program) noexcept {
                 if (program->stmt_arg_count[pc] != program->routine_param_count[callee]) return Status::BadArg;
             }
             if (op == static_cast<U8>(StmtOp::Store)) {
-                if (program->stmt_dst[pc] >= program->slot_count) return Status::BadArg;
+                if (program->stmt_slot[pc] >= program->slot_count) return Status::BadArg;
             }
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
                 if (program->stmt_b[pc] == kNone || program->stmt_c[pc] == kNone) return Status::BadArg;

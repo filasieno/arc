@@ -263,7 +263,7 @@ TEST(Bta, DynamicParamStaysResidual) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{4, 0}};
@@ -443,7 +443,7 @@ TEST(Bta, UnreachableRoutineIsNotAnalyzedFromMain) {
                       "  halt 1;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
-    pe::U32 unused = pe::program_find_routine(&session.program, pe::sym_find(&session.syms, "unused", 6).off);
+    pe::U32 unused = pe::program_find_routine(&session.program, pe::sym_find(&session.syms, "unused", 6));
     ASSERT_LT(unused, session.program.routine_count);
     pe::U32 entry = session.program.routine_entry[unused];
     EXPECT_TRUE(pe::stmt_has_flag(session.program.stmt_flags[entry], pe::FlagDynamic));

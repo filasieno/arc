@@ -54,7 +54,7 @@ static Status ensure_decls(ScopeGraph* graph) noexcept {
     if (graph->decl_count < graph->decl_cap) return Status::Ok;
     U32 cap = next_cap(graph->decl_cap);
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->decl_scope), sizeof(U32), graph->decl_cap, cap) != Status::Ok) return Status::Full;
-    if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->decl_name), sizeof(U32), graph->decl_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->decl_name), sizeof(SymId), graph->decl_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->decl_ns), sizeof(U8), graph->decl_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->decl_kind), sizeof(U8), graph->decl_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->decl_type), sizeof(U8), graph->decl_cap, cap) != Status::Ok) return Status::Full;
@@ -78,7 +78,7 @@ static Status ensure_refs(ScopeGraph* graph) noexcept {
     if (graph->ref_count < graph->ref_cap) return Status::Ok;
     U32 cap = next_cap(graph->ref_cap);
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->ref_scope), sizeof(U32), graph->ref_cap, cap) != Status::Ok) return Status::Full;
-    if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->ref_name), sizeof(U32), graph->ref_cap, cap) != Status::Ok) return Status::Full;
+    if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->ref_name), sizeof(SymId), graph->ref_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->ref_ns), sizeof(U8), graph->ref_cap, cap) != Status::Ok) return Status::Full;
     if (grow_bytes(graph->arena, reinterpret_cast<Void**>(&graph->ref_decl), sizeof(U32), graph->ref_cap, cap) != Status::Ok) return Status::Full;
     graph->ref_cap = cap;
@@ -102,7 +102,7 @@ static U32 add_scope(ScopeGraph* graph, U32 parent, ScopeKind kind, U32 unit) no
     return id;
 }
 
-static U32 scope_decl_in(const ScopeGraph* graph, U32 scope, U32 name, U8 ns) noexcept {
+static U32 scope_decl_in(const ScopeGraph* graph, U32 scope, SymId name, U8 ns) noexcept {
     if (scope >= graph->scope_count) return kNone;
     for (U32 decl = graph->scope_decl[scope]; decl != kNone; decl = graph->decl_next[decl]) {
         if (graph->decl_name[decl] == name && graph->decl_ns[decl] == ns) return decl;
@@ -110,7 +110,7 @@ static U32 scope_decl_in(const ScopeGraph* graph, U32 scope, U32 name, U8 ns) no
     return kNone;
 }
 
-static U32 add_decl(ScopeGraph* graph, U32 scope, U32 name, NameNs ns, DeclKind kind, U8 type, U32 target) noexcept {
+static U32 add_decl(ScopeGraph* graph, U32 scope, SymId name, NameNs ns, DeclKind kind, U8 type, U32 target) noexcept {
     U32 existing = scope_decl_in(graph, scope, name, static_cast<U8>(ns));
     if (existing != kNone) return existing;
     if (ensure_decls(graph) != Status::Ok) return kNone;
@@ -126,7 +126,7 @@ static U32 add_decl(ScopeGraph* graph, U32 scope, U32 name, NameNs ns, DeclKind 
     return id;
 }
 
-static Status add_ref(ScopeGraph* graph, U32 scope, U32 name, NameNs ns) noexcept {
+static Status add_ref(ScopeGraph* graph, U32 scope, SymId name, NameNs ns) noexcept {
     if (ensure_refs(graph) != Status::Ok) return Status::Full;
     U32 id = graph->ref_count++;
     graph->ref_scope[id] = scope;
@@ -136,7 +136,7 @@ static Status add_ref(ScopeGraph* graph, U32 scope, U32 name, NameNs ns) noexcep
     return Status::Ok;
 }
 
-U32 scope_resolve(const Ast* ast, U32 scope, U32 name, NameNs ns) noexcept {
+U32 scope_resolve(const Ast* ast, U32 scope, SymId name, NameNs ns) noexcept {
     if (ast == nullptr || ast->names == nullptr) return kNone;
     const ScopeGraph* graph = ast->names;
     U32 at = scope;
@@ -156,7 +156,7 @@ U32 scope_resolve(const Ast* ast, U32 scope, U32 name, NameNs ns) noexcept {
     return kNone;
 }
 
-Bool scope_name_type(const Ast* ast, U32 scope, U32 name, U8* type) noexcept {
+Bool scope_name_type(const Ast* ast, U32 scope, SymId name, U8* type) noexcept {
     U32 decl = scope_resolve(ast, scope, name, NameNs::Value);
     if (decl == kNone || ast->names == nullptr) return false;
     U32 target = ast->names->decl_target[decl];
@@ -168,7 +168,7 @@ Bool scope_name_type(const Ast* ast, U32 scope, U32 name, U8* type) noexcept {
     return true;
 }
 
-Bool scope_name_class(const Ast* ast, U32 scope, U32 name, U32* cls) noexcept {
+Bool scope_name_class(const Ast* ast, U32 scope, SymId name, U32* cls) noexcept {
     if (ast == nullptr || ast->names == nullptr || cls == nullptr) return false;
     U32 decl = scope_resolve(ast, scope, name, NameNs::Value);
     if (decl == kNone) return false;
@@ -181,7 +181,7 @@ Bool scope_name_class(const Ast* ast, U32 scope, U32 name, U32* cls) noexcept {
     }
     if (kind == static_cast<U8>(DeclKind::Local)) {
         if (target >= ast->stmt_count || ast->stmt_type[target] != static_cast<U8>(AstType::Frame)) return false;
-        *cls = ast_find_class(ast, ast->stmt_c[target]);
+        *cls = ast_find_class(ast, ast->stmt_sym[target]);
         return *cls != kNone;
     }
     return false;
@@ -214,7 +214,7 @@ static Status declare_unit_locals(Ast* ast, U32 entry, U32 scope, ParseError* er
         U8 op = ast->stmt_op[pc];
         if (op == static_cast<U8>(AstStmtOp::Label)) {
             if (add_decl(ast->names, scope, ast->stmt_dst[pc], NameNs::Label, DeclKind::Label, 0, pc) == kNone) return Status::Full;
-        } else if (ast->stmt_dst[pc] != kNone && op != static_cast<U8>(AstStmtOp::Store)) {
+        } else if (!sym_none(ast->stmt_dst[pc]) && op != static_cast<U8>(AstStmtOp::Store) && op != static_cast<U8>(AstStmtOp::Br)) {
             U32 existing = scope_decl_in(ast->names, scope, ast->stmt_dst[pc], static_cast<U8>(NameNs::Value));
             if (existing != kNone && ast->names->decl_kind[existing] != static_cast<U8>(DeclKind::Local)) {
                 scope_error(error, "name already declared in this scope");
@@ -224,12 +224,11 @@ static Status declare_unit_locals(Ast* ast, U32 entry, U32 scope, ParseError* er
         }
         U32 edges[3] = {kNone, kNone, kNone};
         U32 edge_n = 0;
-        if (op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br)) {
+        if (op == static_cast<U8>(AstStmtOp::If)) {
             edges[edge_n++] = ast->stmt_b[pc];
             edges[edge_n++] = ast->stmt_c[pc];
         } else if (op == static_cast<U8>(AstStmtOp::Jmp)) {
-            if (ast->stmt_b[pc] < ast->stmt_count) edges[edge_n++] = ast->stmt_b[pc];
-            else if (ast->stmt_a[pc] != kNone && add_ref(ast->names, scope, ast->stmt_a[pc], NameNs::Label) != Status::Ok) return Status::Full;
+            if (!sym_none(ast->stmt_sym[pc]) && add_ref(ast->names, scope, ast->stmt_sym[pc], NameNs::Label) != Status::Ok) return Status::Full;
         }
         if (ast->stmt_next[pc] != kNone) edges[edge_n++] = ast->stmt_next[pc];
         for (U32 e = 0; e < edge_n; ++e) {
@@ -239,8 +238,8 @@ static Status declare_unit_locals(Ast* ast, U32 entry, U32 scope, ParseError* er
             stack[sp++] = next;
         }
         if (op == static_cast<U8>(AstStmtOp::Br)) {
-            if (ast->stmt_b[pc] >= ast->stmt_count && add_ref(ast->names, scope, ast->stmt_b[pc], NameNs::Label) != Status::Ok) return Status::Full;
-            if (ast->stmt_c[pc] >= ast->stmt_count && add_ref(ast->names, scope, ast->stmt_c[pc], NameNs::Label) != Status::Ok) return Status::Full;
+            if (!sym_none(ast->stmt_sym[pc]) && add_ref(ast->names, scope, ast->stmt_sym[pc], NameNs::Label) != Status::Ok) return Status::Full;
+            if (!sym_none(ast->stmt_dst[pc]) && add_ref(ast->names, scope, ast->stmt_dst[pc], NameNs::Label) != Status::Ok) return Status::Full;
         }
     }
     return Status::Ok;
@@ -251,7 +250,7 @@ static Status add_expr_ref(Ast* ast, U32 scope, U32 expr) noexcept {
     U8 op = ast->expr_op[expr];
     if (op == static_cast<U8>(ExprOp::Slot)) {
         if (ast->expr_a[expr] < ast->expr_count && ast->expr_op[ast->expr_a[expr]] == static_cast<U8>(ExprOp::Local)) {
-            U32 frame = static_cast<U32>(ast->expr_payload[ast->expr_a[expr]]);
+            SymId frame = ast->expr_name[ast->expr_a[expr]];
             if (add_ref(ast->names, scope, frame, NameNs::Value) != Status::Ok) return Status::Full;
         }
         return Status::Ok;
@@ -262,7 +261,7 @@ static Status add_expr_ref(Ast* ast, U32 scope, U32 expr) noexcept {
         return add_ref(ast->names, ast->names->root, ast->buf_name[buf], NameNs::Buffer);
     }
     if (op == static_cast<U8>(ExprOp::Local)) {
-        return add_ref(ast->names, scope, static_cast<U32>(ast->expr_payload[expr]), NameNs::Value);
+        return add_ref(ast->names, scope, ast->expr_name[expr], NameNs::Value);
     }
     if (ast->expr_a[expr] < ast->expr_count && add_expr_ref(ast, scope, ast->expr_a[expr]) != Status::Ok) return Status::Full;
     if (ast->expr_b[expr] < ast->expr_count && add_expr_ref(ast, scope, ast->expr_b[expr]) != Status::Ok) return Status::Full;
@@ -301,37 +300,35 @@ static Status collect_unit_refs(Ast* ast, U32 entry, U32 scope) noexcept {
         }
         for (U32 i = 0; i < ast->stmt_arg_count[pc]; ++i) {
             if (add_expr_ref(ast, scope, ast->arg_expr[ast->stmt_arg_begin[pc] + i]) != Status::Ok) return Status::Full;
-            if (op == static_cast<U8>(AstStmtOp::Phi) && ast->arg_pred[ast->stmt_arg_begin[pc] + i] != kNone) {
-                U32 pred = ast->arg_pred[ast->stmt_arg_begin[pc] + i];
-                Bool entry_pred = ast->syms != nullptr && sym_is(ast->syms, sym_from_off(pred), "entry", 5);
+            if (op == static_cast<U8>(AstStmtOp::Phi) && !sym_none(ast->arg_pred[ast->stmt_arg_begin[pc] + i])) {
+                SymId pred = ast->arg_pred[ast->stmt_arg_begin[pc] + i];
+                Bool entry_pred = ast->syms != nullptr && sym_is(ast->syms, pred, "entry", 5);
                 if (!entry_pred && add_ref(ast->names, scope, pred, NameNs::Label) != Status::Ok) return Status::Full;
             }
         }
-        if (op == static_cast<U8>(AstStmtOp::Call) && ast->stmt_c[pc] != kNone) {
-            if (add_ref(ast->names, ast->names->root, ast->stmt_c[pc], NameNs::Routine) != Status::Ok) return Status::Full;
+        if (op == static_cast<U8>(AstStmtOp::Call) && !sym_none(ast->stmt_sym[pc])) {
+            if (add_ref(ast->names, ast->names->root, ast->stmt_sym[pc], NameNs::Routine) != Status::Ok) return Status::Full;
         }
-        if (op == static_cast<U8>(AstStmtOp::Tail) && ast->stmt_c[pc] != kNone) {
-            if (ast_find_sprite(ast, ast->stmt_c[pc]) != kNone) {
-                if (add_ref(ast->names, ast->names->root, ast->stmt_c[pc], NameNs::Sprite) != Status::Ok) return Status::Full;
-            } else if (add_ref(ast->names, scope, ast->stmt_c[pc], NameNs::Value) != Status::Ok) return Status::Full;
+        if (op == static_cast<U8>(AstStmtOp::Tail) && !sym_none(ast->stmt_sym[pc])) {
+            if (ast_find_sprite(ast, ast->stmt_sym[pc]) != kNone) {
+                if (add_ref(ast->names, ast->names->root, ast->stmt_sym[pc], NameNs::Sprite) != Status::Ok) return Status::Full;
+            } else if (add_ref(ast->names, scope, ast->stmt_sym[pc], NameNs::Value) != Status::Ok) return Status::Full;
         }
-        if ((op == static_cast<U8>(AstStmtOp::Alloc) || (op == static_cast<U8>(AstStmtOp::Let) && ast->stmt_type[pc] == static_cast<U8>(AstType::Frame))) && ast->stmt_c[pc] != kNone) {
-            if (add_ref(ast->names, ast->names->root, ast->stmt_c[pc], NameNs::Type) != Status::Ok) return Status::Full;
+        if ((op == static_cast<U8>(AstStmtOp::Alloc) || (op == static_cast<U8>(AstStmtOp::Let) && ast->stmt_type[pc] == static_cast<U8>(AstType::Frame))) && !sym_none(ast->stmt_sym[pc])) {
+            if (add_ref(ast->names, ast->names->root, ast->stmt_sym[pc], NameNs::Type) != Status::Ok) return Status::Full;
         }
-        if (op == static_cast<U8>(AstStmtOp::Jmp) && ast->stmt_a[pc] != kNone) {
-            if (add_ref(ast->names, scope, ast->stmt_a[pc], NameNs::Label) != Status::Ok) return Status::Full;
+        if (op == static_cast<U8>(AstStmtOp::Jmp) && !sym_none(ast->stmt_sym[pc])) {
+            if (add_ref(ast->names, scope, ast->stmt_sym[pc], NameNs::Label) != Status::Ok) return Status::Full;
         }
         if (op == static_cast<U8>(AstStmtOp::Br)) {
-            if (ast->stmt_b[pc] != kNone && add_ref(ast->names, scope, ast->stmt_b[pc], NameNs::Label) != Status::Ok) return Status::Full;
-            if (ast->stmt_c[pc] != kNone && add_ref(ast->names, scope, ast->stmt_c[pc], NameNs::Label) != Status::Ok) return Status::Full;
+            if (!sym_none(ast->stmt_sym[pc]) && add_ref(ast->names, scope, ast->stmt_sym[pc], NameNs::Label) != Status::Ok) return Status::Full;
+            if (!sym_none(ast->stmt_dst[pc]) && add_ref(ast->names, scope, ast->stmt_dst[pc], NameNs::Label) != Status::Ok) return Status::Full;
         }
         U32 edges[3] = {kNone, kNone, kNone};
         U32 edge_n = 0;
-        if (op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br)) {
+        if (op == static_cast<U8>(AstStmtOp::If)) {
             edges[edge_n++] = ast->stmt_b[pc];
             edges[edge_n++] = ast->stmt_c[pc];
-        } else if (op == static_cast<U8>(AstStmtOp::Jmp)) {
-            edges[edge_n++] = ast->stmt_b[pc];
         }
         if (ast->stmt_next[pc] != kNone) edges[edge_n++] = ast->stmt_next[pc];
         for (U32 e = 0; e < edge_n; ++e) {

@@ -33,7 +33,7 @@ TEST(FrameBind, ShortNameBindsCurrentFrameInstance) {
     pe::Bool saw = false;
     for (pe::U32 i = 0; i < session.program.atom_count; ++i) {
         if (session.program.atom_op[i] != static_cast<pe::U8>(pe::AtomOp::Slot)) continue;
-        EXPECT_NE(session.program.atom_frame[i], pe::kNone);
+        EXPECT_FALSE(pe::sym_none(session.program.atom_frame[i]));
         saw = true;
     }
     EXPECT_EQ(saw, true);

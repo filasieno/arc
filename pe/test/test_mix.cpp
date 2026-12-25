@@ -30,7 +30,7 @@ TEST(Mix, DynamicArgumentMatchesResidual) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{11, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -112,7 +112,7 @@ TEST(Print, ResidualDumpShowsStatementFlags) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
@@ -167,7 +167,7 @@ TEST(Mix, TwoFrameDynamicMatchesResidual) {
     ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_atom(&session.program, pe::AtomOp::Local, 0);
+    dyn.atom = pe::program_add_local(&session.program, pe::sym_intern(&session.syms, "$dyn", 4));
     pe::Value args[1] = {{11, 0}};
     pe::Value source{};
     pe::Value residual{};
