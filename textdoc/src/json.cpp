@@ -196,6 +196,12 @@ const char* json_str(JsonValue* obj, const char* key, const char* fallback) {
     return v->str;
 }
 
+U32 json_str_len(JsonValue* obj, const char* key) {
+    JsonValue* v = json_get(obj, key);
+    if (!v || v->kind != JsonKind::String) return 0;
+    return v->str_len;
+}
+
 I64 json_i64(JsonValue* obj, const char* key, I64 fallback) {
     JsonValue* v = json_get(obj, key);
     if (!v || v->kind != JsonKind::Number) return fallback;

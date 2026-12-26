@@ -222,6 +222,33 @@ TEST(TextDoc, RejectDeclaredSizeAbove4GiB) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, InvalidUtf8BecomesReplacement) {
+    ArcState* state = fresh();
+    const U8 text[] = {'a', 0xff, 'b'};
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, text, 3, 3);
+    U8 out[16];
+    U64 n = store_get_text(state, TextDocId{1}, out, 16);
+    const U8 expect[] = {'a', 0xef, 0xbf, 0xbd, 'b'};
+    ASSERT_EQ(n, 5u);
+    EXPECT_EQ(memcmp(out, expect, 5), 0);
+    EXPECT_EQ(store_units(state, TextDocId{1}), 3u);
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, EmbeddedNulIsPreserved) {
+    ArcState* state = fresh();
+    const U8 text[] = {'a', 0x00, 'b'};
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, text, 3, 3);
+    U8 out[8];
+    U64 n = store_get_text(state, TextDocId{1}, out, 8);
+    ASSERT_EQ(n, 3u);
+    EXPECT_EQ(out[0], 'a');
+    EXPECT_EQ(out[1], 0);
+    EXPECT_EQ(out[2], 'b');
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, Utf16SupplementaryCounting) {
     ArcState* state = fresh();
     const U8 text[] = {'a', 0xF0, 0x90, 0x90, 0x80, 'b'};

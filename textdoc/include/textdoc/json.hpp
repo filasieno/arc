@@ -29,6 +29,7 @@ struct JsonValue {
 JsonValue* json_parse(Arena* arena, const U8* text, U64 n);
 JsonValue* json_get(JsonValue* obj, const char* key);
 const char* json_str(JsonValue* obj, const char* key, const char* fallback);
+U32 json_str_len(JsonValue* obj, const char* key);
 I64 json_i64(JsonValue* obj, const char* key, I64 fallback);
 bool json_has(JsonValue* obj, const char* key);
 

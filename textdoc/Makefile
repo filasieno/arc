@@ -34,6 +34,7 @@ test: all oracle-deps
 	node harness/client.mjs --server textdoc
 	node harness/client.mjs --compare
 	node harness/data-driven.mjs
+	node harness/utf8-edge.mjs
 	node harness/fuzz-matrix.mjs
 
 clean:
