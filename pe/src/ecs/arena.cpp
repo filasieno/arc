@@ -11,6 +11,23 @@
 
 namespace pe {
 
+#if defined(PE_DEBUG)
+U32 ecs_test_fail_alloc = id_none();
+Bool ecs_test_force_anon = false;
+Bool ecs_test_fail_map = false;
+#endif
+
+static Bool ecs_test_should_fail() noexcept {
+#if defined(PE_DEBUG)
+    if (ecs_test_fail_alloc == id_none()) return false;
+    if (ecs_test_fail_alloc == 0) return true;
+    ecs_test_fail_alloc -= 1;
+    return false;
+#else
+    return false;
+#endif
+}
+
 Void ecs_assert(Bool ok) noexcept {
 #if defined(PE_DEBUG)
     if (!ok) __builtin_trap();
@@ -52,11 +69,26 @@ Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept {
     if (arena == nullptr) return Status::BadArg;
     bytes = ecs_arena_round(bytes);
     I32 fd = ecs_arena_memfd();
-    Void* ptr = ecs_arena_map(fd, bytes);
+#if defined(PE_DEBUG)
+    if (ecs_test_force_anon) {
+        if (fd >= 0) close(fd);
+        fd = -1;
+    }
+#endif
+    Void* ptr = MAP_FAILED;
+#if defined(PE_DEBUG)
+    if (!ecs_test_fail_map) ptr = ecs_arena_map(fd, bytes);
+#else
+    ptr = ecs_arena_map(fd, bytes);
+#endif
     if (ptr == MAP_FAILED) {
         if (fd >= 0) close(fd);
         fd = -1;
+#if defined(PE_DEBUG)
+        if (!ecs_test_fail_map) ptr = ecs_arena_map(fd, bytes);
+#else
         ptr = ecs_arena_map(fd, bytes);
+#endif
     }
     if (ptr == MAP_FAILED) return Status::Full;
     arena->ptr = static_cast<U8*>(ptr);
@@ -83,6 +115,7 @@ Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
     bytes = ecs_arena_round(bytes);
     if (bytes == arena->cap) return Status::Ok;
     if (bytes < arena->used) return Status::BadArg;
+    if (ecs_test_should_fail()) return Status::Full;
     Void* next = MAP_FAILED;
     if (arena->fd >= 0) {
         if (ftruncate(arena->fd, static_cast<off_t>(bytes)) != 0) return Status::Full;
@@ -115,6 +148,7 @@ Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
 
 U32 ecs_arena_alloc(EcsArena* arena, Size bytes, Size align) noexcept {
     if (arena == nullptr || arena->ptr == nullptr || bytes == 0) return id_none();
+    if (ecs_test_should_fail()) return id_none();
     Size start = ecs_arena_align(arena->used, align < 1 ? 1 : align);
     Size need = start + bytes;
     if (need > arena->cap) {

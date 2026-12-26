@@ -32,5 +32,10 @@ const Void* ecs_arena_at(const EcsArena* arena, U32 off) noexcept;
 Size ecs_arena_align(Size value, Size align) noexcept;
 Bool ecs_arena_stats_ok(const EcsArena* arena) noexcept;
 Bool ecs_stats_ok(EcsStats stats) noexcept;
+#if defined(PE_DEBUG)
+extern U32 ecs_test_fail_alloc;
+extern Bool ecs_test_force_anon;
+extern Bool ecs_test_fail_map;
+#endif
 
 } // namespace pe
