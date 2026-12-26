@@ -295,8 +295,8 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
     ASSERT_FALSE(pe::ir_sprite_none(sprite));
     pe::ir_set_sprite_class(&program, sprite, cls);
     pe::SymId frame_name = pe::sym_intern(&syms, "frame", 5);
-    ASSERT_FALSE(pe::ir_param_none(pe::program_add_param(&program, frame_name)));
-    pe::IrParamId param = pe::ir_last_param(&program);
+    pe::IrParamId param = pe::program_add_param(&program, frame_name);
+    ASSERT_FALSE(pe::ir_param_none(param));
     pe::ir_set_param_type(&program, param, static_cast<pe::U8>(pe::Type::Frame));
     pe::ir_set_param_class(&program, param, cls);
     pe::ir_set_sprite_param_begin(&program, sprite, param);

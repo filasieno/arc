@@ -144,10 +144,10 @@ TEST(Buffer, StaticBufferFoldsToConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "halt 11"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "load"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 11"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "load"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -214,9 +214,9 @@ TEST(Buffer, StaticMapLookupFoldsToId) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "halt 2"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 2"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -466,10 +466,10 @@ TEST(Buffer, StaticLazyFoldsToConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "halt 11"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "load"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 11"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "load"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -510,10 +510,10 @@ TEST(Buffer, StaticFixedFoldsToConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "halt 13"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "load"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 13"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "load"), nullptr);
     pe::arc_close(&state);
 }
 

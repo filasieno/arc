@@ -900,6 +900,24 @@ static Status print_residual_tables(const Program* program, Printer* printer) no
     return print_flag_table(program, printer);
 }
 
+Status print_open(Printer* printer, Arena* arena) noexcept {
+    if (printer == nullptr || arena == nullptr) return Status::BadArg;
+    mem_set(printer, 0, sizeof(Printer));
+    printer->arena = arena;
+    printer->root = PieceRoot{};
+    printer->saved_root = PieceRoot{};
+    return Status::Ok;
+}
+
+const Char* print_buf(const Printer* printer) noexcept { return printer == nullptr ? nullptr : printer->buf; }
+U32 print_len(const Printer* printer) noexcept { return printer == nullptr ? 0 : printer->len; }
+PieceRoot print_root(const Printer* printer) noexcept { return printer == nullptr ? PieceRoot{} : printer->root; }
+PieceRoot print_saved_root(const Printer* printer) noexcept { return printer == nullptr ? PieceRoot{} : printer->saved_root; }
+Status print_flatten(const Printer* printer, PieceRoot root, Char* out, U32 cap, U32* len) noexcept {
+    if (printer == nullptr) return Status::BadArg;
+    return piece_flatten_text(&printer->text, root, out, cap, len);
+}
+
 Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept {
     if (st == nullptr) return Status::BadArg;
     return print_program_tables(program, printer);

@@ -122,9 +122,9 @@ TEST(FrameBind, ResidualPrintsInstanceQualifiedSlot) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "frame.main.v"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "frame.main.v"), nullptr);
     pe::Value args[1] = {{7, 0}};
     pe::Value specialized{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
@@ -161,9 +161,9 @@ TEST(FrameBind, DynamicOtherInstanceMatchesResidual) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "other.main.v"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "other.main.v"), nullptr);
     pe::Value args[1] = {{11, 0}};
     pe::Value source{};
     pe::Value specialized{};
@@ -190,9 +190,9 @@ TEST(FrameBind, ResidualLetKeepsInstanceQualifiedSlot) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "frame.main.v"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "frame.main.v"), nullptr);
     pe::Value args[1] = {{6, 0}};
     pe::Value specialized{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);

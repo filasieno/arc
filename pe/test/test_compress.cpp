@@ -23,10 +23,10 @@ TEST(Compress, StaticJumpLoopResidualHaltsConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "halt 1"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "label"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 1"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "label"), nullptr);
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -51,10 +51,10 @@ TEST(Compress, StaticTailLoopResidualHaltsConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "halt 1"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "tail"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 1"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "tail"), nullptr);
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -83,10 +83,10 @@ TEST(Compress, DynamicJumpLoopKeepsBackEdge) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "label"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "jmp"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "label"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "jmp"), nullptr);
     pe::U32 labels = 0;
     pe::U32 jmps = 0;
     for (pe::IrStmtId i = pe::ir_stmt_first(&residual); !pe::ir_stmt_none(i); i = pe::ir_next_stmt(&residual, i)) {
@@ -127,9 +127,9 @@ TEST(Compress, DynamicJoinKeepsSharedLabel) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "phi"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "phi"), nullptr);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);

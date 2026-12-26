@@ -993,8 +993,7 @@ static Void parse_params(Parser* p, Bool sprite) noexcept {
         else if (p->tok == Tok::Ident) frame_name = intern_ident(p);
         else { set_error(p, "sprite first argument must name an instance of its frame class"); return; }
         lex(p);
-        ast_add_param(p->ast, frame_name);
-        AstParamId frame_param = ast_last_param(p->ast);
+        AstParamId frame_param = ast_add_param(p->ast, frame_name);
         ast_set_param_type(p->ast, frame_param, static_cast<U8>(AstType::Frame));
         ast_set_param_class_name(p->ast, frame_param, class_name);
         ast_add_sprite_param(p->ast, p->unit_sprite);
@@ -1016,8 +1015,7 @@ static Void parse_params(Parser* p, Bool sprite) noexcept {
             if (p->tok != Tok::Ident && p->tok != Tok::Stream) { set_error(p, "expected parameter name"); return; }
             SymId name = p->tok == Tok::Stream ? sym_intern(ast_syms(p->ast), "stream", 6) : intern_ident(p);
             lex(p);
-            ast_add_param(p->ast, name);
-            AstParamId added = ast_last_param(p->ast);
+            AstParamId added = ast_add_param(p->ast, name);
             ast_set_param_type(p->ast, added, param_type);
             ast_set_param_class_name(p->ast, added, param_class);
             ast_set_param_bt(p->ast, added, param_bt);
@@ -1265,8 +1263,8 @@ Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError
     if (p.status != Status::Ok) return p.status;
     ast_reset_slots(ast);
     for (U32 i = 0; i < pending_n; ++i) {
-        if (ast_slot_none(ast_add_slot(ast, pending[i].sprite_name, pending[i].var_name))) return Status::Full;
-        AstSlotId slot = ast_last_slot(ast);
+        AstSlotId slot = ast_add_slot(ast, pending[i].sprite_name, pending[i].var_name);
+        if (ast_slot_none(slot)) return Status::Full;
         ast_set_slot_init_data(ast, slot, pending[i].init_data);
         ast_set_slot_init_kind(ast, slot, pending[i].init_kind);
         ast_set_slot_type(ast, slot, pending[i].type);

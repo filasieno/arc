@@ -158,14 +158,14 @@ TEST(Peval, ResidualPrintKeepsSpriteVariableOwner) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    ASSERT_NE(printer.buf, nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "var int main.n;"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "var int loop.v;"), nullptr);
+    ASSERT_NE(pe::print_buf(&printer), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "var int main.n;"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "var int loop.v;"), nullptr);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
-    EXPECT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
+    EXPECT_EQ(pe::arc_load(&reprinted, pe::print_buf(&printer), pe::print_len(&printer)), pe::Status::Ok) << pe::arc_error(&reprinted)->message;
     pe::arc_close(&reprinted);
     pe::arc_close(&state);
 }
@@ -197,11 +197,11 @@ TEST(Peval, ResidualSpriteNamesStayUnique) {
         }
     }
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
-    EXPECT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
+    EXPECT_EQ(pe::arc_load(&reprinted, pe::print_buf(&printer), pe::print_len(&printer)), pe::Status::Ok) << pe::arc_error(&reprinted)->message;
     pe::arc_close(&reprinted);
     pe::arc_close(&state);
 }
@@ -305,13 +305,13 @@ TEST(Peval, PrintedResidualSharesSpecializedSlots) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    ASSERT_NE(printer.buf, nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "var int loop.v"), nullptr);
+    ASSERT_NE(pe::print_buf(&printer), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "var int loop.v"), nullptr);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
-    ASSERT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
+    ASSERT_EQ(pe::arc_load(&reprinted, pe::print_buf(&printer), pe::print_len(&printer)), pe::Status::Ok) << pe::arc_error(&reprinted)->message;
     pe::Value args[1] = {{2, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
@@ -343,11 +343,11 @@ TEST(Peval, PrintedResidualKeepsFrameSlotBind) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, &bind, 1, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
-    ASSERT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
+    ASSERT_EQ(pe::arc_load(&reprinted, pe::print_buf(&printer), pe::print_len(&printer)), pe::Status::Ok) << pe::arc_error(&reprinted)->message;
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(&reprinted, pe::arc_program(&reprinted), nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
@@ -376,11 +376,11 @@ TEST(Peval, PrintedResidualKeepsSlotAcrossSpecialization) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
-    ASSERT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
+    ASSERT_EQ(pe::arc_load(&reprinted, pe::print_buf(&printer), pe::print_len(&printer)), pe::Status::Ok) << pe::arc_error(&reprinted)->message;
     pe::Value args[1] = {{2, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};

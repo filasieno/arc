@@ -92,13 +92,13 @@ TEST(Print, DivisionDumpShowsBindingTimes) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_division(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
-    ASSERT_NE(printer.buf, nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "division"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "demand=Static"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "time=Static"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "time=Dynamic"), nullptr);
+    ASSERT_NE(pe::print_buf(&printer), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "division"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "demand=Static"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "time=Static"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "time=Dynamic"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -116,12 +116,12 @@ TEST(Print, ResidualDumpShowsStatementFlags) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_residual(&state, &residual, &printer), pe::Status::Ok);
-    ASSERT_NE(printer.buf, nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "halt"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "flags:"), nullptr);
-    EXPECT_NE(std::strstr(printer.buf, "time="), nullptr);
+    ASSERT_NE(pe::print_buf(&printer), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "flags:"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "time="), nullptr);
     pe::arc_close(&state);
 }
 

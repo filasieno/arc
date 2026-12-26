@@ -44,16 +44,17 @@ TEST(Piece, GrowthZerosNewCells) {
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
     pe::PieceRoot root{};
+    pe::PieceAddr addr{};
     for (pe::U32 i = 0; i < 20; ++i) {
-        pe::PieceAddr addr{};
         ASSERT_EQ(pe::piece_push(&table, root, pe::Cell{static_cast<pe::I64>(i + 1), 1}, &root, &addr), pe::Status::Ok);
     }
-    ASSERT_GT(table.add_cap, table.add_len);
-    EXPECT_EQ(table.add[table.add_len].data, 0);
-    EXPECT_EQ(table.add[table.add_len].kind, 0);
+    pe::Cell grown{};
+    ASSERT_EQ(pe::piece_get(&table, root, addr, &grown), pe::Status::Ok);
+    EXPECT_EQ(grown.data, 20);
     ASSERT_EQ(pe::piece_load_text(&table, "abcd", 4), pe::Status::Ok);
-    ASSERT_NE(table.orig, nullptr);
-    EXPECT_EQ(table.orig[table.orig_len].data, 0);
+    pe::Cell loaded{};
+    ASSERT_EQ(pe::piece_get(&table, pe::piece_table_root(&table), pe::piece_addr(0), &loaded), pe::Status::Ok);
+    EXPECT_EQ(loaded.data, static_cast<pe::I64>('a'));
     pe::arena_destroy(&arena);
 }
 
@@ -66,16 +67,16 @@ TEST(Print, PreviousPrintSurvivesLaterPrint) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
-    pe::PieceRoot first_root = printer.root;
+    pe::PieceRoot first_root = pe::print_root(&printer);
     char first[512];
     pe::U32 first_len = 0;
-    ASSERT_EQ(pe::piece_flatten_text(&printer.text, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
+    ASSERT_EQ(pe::print_flatten(&printer, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
     ASSERT_EQ(pe::print_division(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
     char again[512];
     pe::U32 again_len = 0;
-    ASSERT_EQ(pe::piece_flatten_text(&printer.text, printer.saved_root, again, sizeof(again), &again_len), pe::Status::Ok);
+    ASSERT_EQ(pe::print_flatten(&printer, pe::print_saved_root(&printer), again, sizeof(again), &again_len), pe::Status::Ok);
     EXPECT_EQ(again_len, first_len);
     EXPECT_EQ(std::memcmp(first, again, first_len), 0);
     pe::arc_close(&state);

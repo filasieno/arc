@@ -279,25 +279,31 @@ int main(int argc, char** argv) {
             return 1;
         }
         Printer printer{};
-        printer.arena = arc_arena(&state);
+        if (print_open(&printer, arc_arena(&state)) != Status::Ok) {
+            arc_close(&state);
+            return 1;
+        }
         st = print_program(&state, &residual, &printer);
         if (st != Status::Ok) {
             arc_close(&state);
             return 1;
         }
-        fwrite(printer.buf, 1, printer.len, stdout);
+        fwrite(print_buf(&printer), 1, print_len(&printer), stdout);
         arc_close(&state);
         return 0;
     }
     if (cstr_eq(argv[1], "division")) {
         Printer printer{};
-        printer.arena = arc_arena(&state);
+        if (print_open(&printer, arc_arena(&state)) != Status::Ok) {
+            arc_close(&state);
+            return 1;
+        }
         st = print_division(&state, arc_program(&state), &printer);
         if (st != Status::Ok) {
             arc_close(&state);
             return 1;
         }
-        fwrite(printer.buf, 1, printer.len, stdout);
+        fwrite(print_buf(&printer), 1, print_len(&printer), stdout);
         arc_close(&state);
         return 0;
     }
@@ -324,13 +330,16 @@ int main(int argc, char** argv) {
             return 1;
         }
         Printer printer{};
-        printer.arena = arc_arena(&state);
+        if (print_open(&printer, arc_arena(&state)) != Status::Ok) {
+            arc_close(&state);
+            return 1;
+        }
         st = print_residual(&state, &residual, &printer);
         if (st != Status::Ok) {
             arc_close(&state);
             return 1;
         }
-        fwrite(printer.buf, 1, printer.len, stdout);
+        fwrite(print_buf(&printer), 1, print_len(&printer), stdout);
         arc_close(&state);
         return 0;
     }

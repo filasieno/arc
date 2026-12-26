@@ -257,10 +257,10 @@ TEST(Num, ResidualPrintsUnsigned64AboveSignedMax) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, args, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "9223372036854775808"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "-9223372036854775808"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "9223372036854775808"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "-9223372036854775808"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -274,10 +274,10 @@ TEST(Num, PrintsUnsigned64SlotInitializer) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "9223372036854775808"), nullptr);
-    EXPECT_EQ(std::strstr(printer.buf, "-9223372036854775808"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "9223372036854775808"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "-9223372036854775808"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -295,9 +295,9 @@ TEST(Num, FloatConstantPrintsFraction) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, args, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "1.5"), nullptr);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "1.5"), nullptr);
     pe::arc_close(&state);
 }
 
