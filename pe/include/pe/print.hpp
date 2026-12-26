@@ -21,8 +21,5 @@ struct Printer {
 Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept;
 Status print_division(ArcState* st, const Program* program, Printer* printer) noexcept;
 Status print_residual(ArcState* st, const Program* program, Printer* printer) noexcept;
-Status print_program(const Program* program, Printer* printer) noexcept;
-Status print_division(const Program* program, Printer* printer) noexcept;
-Status print_residual(const Program* program, Printer* printer) noexcept;
 
 } // namespace pe

@@ -15,7 +15,7 @@ TEST(Worklist, MainSeedsPendingSpecialization) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     EXPECT_EQ(residual.sprite_count, 1u);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
     pe::arc_close(&state);
 }
@@ -47,8 +47,8 @@ TEST(Worklist, MarkedTailReusesResidualUnit) {
     pe::Value args[1] = {{3, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, specialized.data);
     pe::arc_close(&state);
 }
@@ -78,10 +78,10 @@ TEST(Worklist, PolyvariantStaticArgsMakeDistinctUnits) {
     EXPECT_EQ(workers, 2u);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 1);
     args[0].data = 4;
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 2);
     pe::arc_close(&state);
 }
@@ -102,13 +102,13 @@ TEST(Worklist, DynamicBranchSpecializesBothSuccessors) {
     pe::Value args[1] = {{0, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 1);
     EXPECT_EQ(specialized.data, source.data);
     args[0].data = 5;
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 2);
     EXPECT_EQ(specialized.data, source.data);
     pe::arc_close(&state);
@@ -140,10 +140,10 @@ TEST(Worklist, DynamicBranchEnqueuesBothCallees) {
     EXPECT_EQ(residual.sprite_count, 3u);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 1);
     args[0].data = 3;
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 2);
     pe::arc_close(&state);
 }

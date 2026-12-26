@@ -1,23 +1,23 @@
 #include "pe/api.hpp"
-#include "pe/avl.hpp"
+#include "pe/env.hpp"
 #include "pe/piece.hpp"
 
 #include <cstring>
 #include <gtest/gtest.h>
 
-TEST(Avl, InsertKeepsPreviousRoot) {
+TEST(Env, InsertKeepsPreviousRoot) {
     pe::Arena arena{};
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::AvlTree tree{};
-    ASSERT_EQ(pe::avl_init(&tree, &arena), pe::Status::Ok);
-    pe::U32 root0 = pe::kNone;
-    pe::U32 root1 = pe::kNone;
-    pe::U32 root2 = pe::kNone;
-    ASSERT_EQ(pe::avl_insert(&tree, root0, 1, 10, &root1), pe::Status::Ok);
-    ASSERT_EQ(pe::avl_insert(&tree, root1, 2, 20, &root2), pe::Status::Ok);
-    EXPECT_EQ(pe::avl_find(&tree, root1, 1), 10u);
-    EXPECT_EQ(pe::avl_find(&tree, root1, 2), pe::kNone);
-    EXPECT_EQ(pe::avl_find(&tree, root2, 2), 20u);
+    pe::Env env{};
+    ASSERT_EQ(pe::env_init(&env, &arena), pe::Status::Ok);
+    pe::EnvRoot root0 = pe::EnvRoot{0xffffffffu};
+    pe::EnvRoot root1 = pe::EnvRoot{0xffffffffu};
+    pe::EnvRoot root2 = pe::EnvRoot{0xffffffffu};
+    ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key(1), pe::store_addr(10), &root1), pe::Status::Ok);
+    ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key(2), pe::store_addr(20), &root2), pe::Status::Ok);
+    EXPECT_EQ(pe::env_find(&env, root1, pe::env_key(1)).idx, 10u);
+    EXPECT_TRUE(pe::store_addr_none(pe::env_find(&env, root1, pe::env_key(2))));
+    EXPECT_EQ(pe::env_find(&env, root2, pe::env_key(2)).idx, 20u);
     pe::arena_destroy(&arena);
 }
 
@@ -38,7 +38,7 @@ TEST(Piece, GrowthZerosNewCells) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
-    pe::U32 root = pe::kNone;
+    pe::U32 root = pe::id_none();
     for (pe::U32 i = 0; i < 20; ++i) {
         pe::U32 addr = 0;
         ASSERT_EQ(pe::piece_push(&table, root, pe::Cell{static_cast<pe::I64>(i + 1), 1}, &root, &addr), pe::Status::Ok);
@@ -62,12 +62,12 @@ TEST(Print, PreviousPrintSurvivesLaterPrint) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&state.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &state.program, &printer), pe::Status::Ok);
     pe::U32 first_root = printer.root;
     char first[512];
     pe::U32 first_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(&state.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(&state, &state.program, &printer), pe::Status::Ok);
     char again[512];
     pe::U32 again_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, printer.saved_root, again, sizeof(again), &again_len), pe::Status::Ok);
@@ -101,10 +101,10 @@ TEST(Piece, WriteKeepsPreviousVersion) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
-    pe::U32 root0 = pe::kNone;
+    pe::U32 root0 = pe::id_none();
     pe::U32 addr = 0;
     ASSERT_EQ(pe::piece_push(&table, root0, pe::Cell{7, 0}, &root0, &addr), pe::Status::Ok);
-    pe::U32 root1 = pe::kNone;
+    pe::U32 root1 = pe::id_none();
     ASSERT_EQ(pe::piece_set(&table, root0, addr, pe::Cell{9, 0}, &root1), pe::Status::Ok);
     pe::Cell old_cell{};
     pe::Cell new_cell{};

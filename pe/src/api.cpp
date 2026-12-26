@@ -4,28 +4,14 @@
 
 namespace pe {
 
-Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
-    return frontend_prescan_slots_ast(&st->ast, src, len, error);
-}
-
-Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
-    return frontend_parse_ast(&st->ast, src, len, error);
-}
-
-Status frontend_link(ArcState* st, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
-    return frontend_link_ast(&st->ast, error);
-}
 
 Status arc_open(ArcState* st) noexcept {
     if (st == nullptr) return Status::BadArg;
     mem_set(st, 0, sizeof(ArcState));
     Status created = arena_create(&st->arena, 1u << 20);
     if (created != Status::Ok) return created;
-    st->source_root = kNone;
-    st->saved_source_root = kNone;
+    st->source_root = id_none();
+    st->saved_source_root = id_none();
     if (piece_init(&st->source, &st->arena) != Status::Ok) return Status::Full;
     if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
     if (sym_init(&st->residual_syms, &st->arena) != Status::Ok) return Status::Full;

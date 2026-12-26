@@ -21,20 +21,20 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     if (parsed != Status::Ok) return parsed;
     Status linked = frontend_link(st, error);
     if (linked != Status::Ok) return linked;
-    Status named = scope_build(&st->ast, error);
+    Status named = scope_build(st, error);
     if (named != Status::Ok) return named;
-    Status ast_checked = ast_typecheck(&st->ast, error);
+    Status ast_checked = ast_typecheck(st, error);
     if (ast_checked != Status::Ok) return ast_checked;
     Status generated = ir_gen(st, error);
     if (generated != Status::Ok) return generated;
 #if defined(PE_DEBUG)
-    Status checked = ir_typecheck(&st->program, error);
+    Status checked = ir_typecheck(st, &st->program, error);
     if (checked != Status::Ok) return checked;
 #endif
     Status timed = program_bta(st, error);
     if (timed != Status::Ok) return timed;
-    SymId main_name = st->program.syms == nullptr ? kNoSym : sym_find(st->program.syms, "main", 4);
-    st->program.main_sprite = program_find_sprite(&st->program, main_name);
+    SymId main_name = st->program.syms == nullptr ? SymId{0xffffffffu} : sym_find(st->program.syms, "main", 4);
+    ir_set_main_sprite(&st->program, program_find_sprite(&st->program, main_name));
     return program_validate(&st->program);
 }
 

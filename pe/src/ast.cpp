@@ -1,4 +1,6 @@
+#include "pe/api.hpp"
 #include "pe/ast.hpp"
+#include "ast_store.hpp"
 #include "pe/ast_num.hpp"
 #include "pe/scope.hpp"
 
@@ -30,7 +32,71 @@ Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept {
     mem_set(ast, 0, sizeof(Ast));
     ast->arena = arena;
     ast->syms = syms;
-    ast->main_sprite = kNone;
+    ast->main_sprite = id_none();
+    ast->prec[0] = AstOpPrec{Tok::Star, 120, 121, ExprOp::Mul};
+    ast->prec[1] = AstOpPrec{Tok::Slash, 120, 121, ExprOp::Div};
+    ast->prec[2] = AstOpPrec{Tok::Percent, 120, 121, ExprOp::Mod};
+    ast->prec[3] = AstOpPrec{Tok::Plus, 110, 111, ExprOp::Add};
+    ast->prec[4] = AstOpPrec{Tok::Minus, 110, 111, ExprOp::Sub};
+    ast->prec[5] = AstOpPrec{Tok::Shl, 100, 101, ExprOp::Shl};
+    ast->prec[6] = AstOpPrec{Tok::Shr, 100, 101, ExprOp::Shr};
+    ast->prec[7] = AstOpPrec{Tok::Lt, 90, 91, ExprOp::Lt};
+    ast->prec[8] = AstOpPrec{Tok::Gt, 90, 91, ExprOp::Gt};
+    ast->prec[9] = AstOpPrec{Tok::Le, 90, 91, ExprOp::Le};
+    ast->prec[10] = AstOpPrec{Tok::Ge, 90, 91, ExprOp::Ge};
+    ast->prec[11] = AstOpPrec{Tok::Eq, 80, 81, ExprOp::Eq};
+    ast->prec[12] = AstOpPrec{Tok::EqEq, 80, 81, ExprOp::Eq};
+    ast->prec[13] = AstOpPrec{Tok::Ne, 80, 81, ExprOp::Ne};
+    ast->prec[14] = AstOpPrec{Tok::Amp, 70, 71, ExprOp::BitAnd};
+    ast->prec[15] = AstOpPrec{Tok::Caret, 60, 61, ExprOp::BitXor};
+    ast->prec[16] = AstOpPrec{Tok::Pipe, 50, 51, ExprOp::BitOr};
+    ast->prec[17] = AstOpPrec{Tok::AndAnd, 40, 41, ExprOp::LogAnd};
+    ast->prec[18] = AstOpPrec{Tok::OrOr, 30, 31, ExprOp::LogOr};
+    ast->prec_count = 19;
+    ast->keyword[0] = AstKeyword{"routine", Tok::Routine};
+    ast->keyword[1] = AstKeyword{"sprite", Tok::Sprite};
+    ast->keyword[2] = AstKeyword{"stream", Tok::Stream};
+    ast->keyword[3] = AstKeyword{"var", Tok::Var};
+    ast->keyword[4] = AstKeyword{"let", Tok::Let};
+    ast->keyword[5] = AstKeyword{"if", Tok::If};
+    ast->keyword[6] = AstKeyword{"then", Tok::Then};
+    ast->keyword[7] = AstKeyword{"else", Tok::Else};
+    ast->keyword[8] = AstKeyword{"tail", Tok::Tail};
+    ast->keyword[9] = AstKeyword{"alloc", Tok::Alloc};
+    ast->keyword[10] = AstKeyword{"class", Tok::Class};
+    ast->keyword[11] = AstKeyword{"return", Tok::Return};
+    ast->keyword[12] = AstKeyword{"halt", Tok::Halt};
+    ast->keyword[13] = AstKeyword{"true", Tok::True};
+    ast->keyword[14] = AstKeyword{"false", Tok::False};
+    ast->keyword[15] = AstKeyword{"int", Tok::KwInt};
+    ast->keyword[16] = AstKeyword{"i64", Tok::KwI64};
+    ast->keyword[17] = AstKeyword{"i8", Tok::KwI8};
+    ast->keyword[18] = AstKeyword{"i16", Tok::KwI16};
+    ast->keyword[19] = AstKeyword{"i32", Tok::KwI32};
+    ast->keyword[20] = AstKeyword{"u8", Tok::KwU8};
+    ast->keyword[21] = AstKeyword{"u16", Tok::KwU16};
+    ast->keyword[22] = AstKeyword{"u32", Tok::KwU32};
+    ast->keyword[23] = AstKeyword{"u64", Tok::KwU64};
+    ast->keyword[24] = AstKeyword{"f16", Tok::KwF16};
+    ast->keyword[25] = AstKeyword{"f32", Tok::KwF32};
+    ast->keyword[26] = AstKeyword{"f64", Tok::KwF64};
+    ast->keyword[27] = AstKeyword{"bool", Tok::KwBool};
+    ast->keyword[28] = AstKeyword{"addr", Tok::KwAddr};
+    ast->keyword[29] = AstKeyword{"label", Tok::Label};
+    ast->keyword[30] = AstKeyword{"jmp", Tok::Jmp};
+    ast->keyword[31] = AstKeyword{"br", Tok::Br};
+    ast->keyword[32] = AstKeyword{"phi", Tok::Phi};
+    ast->keyword[33] = AstKeyword{"load", Tok::Load};
+    ast->keyword[34] = AstKeyword{"store", Tok::Store};
+    ast->keyword[35] = AstKeyword{"static", Tok::Static};
+    ast->keyword[36] = AstKeyword{"dynamic", Tok::Dynamic};
+    ast->keyword[37] = AstKeyword{"sizeof", Tok::Sizeof};
+    ast->keyword[38] = AstKeyword{"buffer", Tok::Buffer};
+    ast->keyword[39] = AstKeyword{"free", Tok::Free};
+    ast->keyword[40] = AstKeyword{"realloc", Tok::Realloc};
+    ast->keyword[41] = AstKeyword{"lazy", Tok::Lazy};
+    ast->keyword[42] = AstKeyword{"fixed", Tok::Fixed};
+    ast->keyword_count = 43;
     return Status::Ok;
 }
 
@@ -76,50 +142,50 @@ static Status ensure_arg(Ast* ast) noexcept {
     return Status::Ok;
 }
 
-U32 ast_add_local(Ast* ast, SymId name) noexcept {
-    U32 id = ast_add_expr(ast, ExprOp::Local, 0);
-    if (id != kNone) ast->expr_name[id] = name;
+AstExprId ast_add_local(Ast* ast, SymId name) noexcept {
+    AstExprId id = ast_add_expr(ast, ExprOp::Local, 0);
+    if (!ast_expr_none(id)) ast->expr_name[AstStore::expr(id)] = name;
     return id;
 }
 
-U32 ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept {
-    if (ensure_expr(ast) != Status::Ok) return kNone;
+AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept {
+    if (ensure_expr(ast) != Status::Ok) return AstExprId{};
     U32 id = ast->expr_count++;
     ast->expr_op[id] = static_cast<U8>(op);
     ast->expr_payload[id] = payload;
-    ast->expr_name[id] = kNoSym;
-    ast->expr_a[id] = kNone;
-    ast->expr_b[id] = kNone;
+    ast->expr_name[id] = SymId{0xffffffffu};
+    ast->expr_a[id] = id_none();
+    ast->expr_b[id] = id_none();
     ast->expr_type[id] = static_cast<U8>(AstType::Int);
     if (op == ExprOp::Bool) ast->expr_kind[id] = static_cast<U8>(AstValKind::Bool);
     else if (op == ExprOp::Float) ast->expr_kind[id] = static_cast<U8>(AstValKind::F64);
     else ast->expr_kind[id] = static_cast<U8>(AstValKind::Int);
     if (op == ExprOp::Bool) ast->expr_type[id] = static_cast<U8>(AstType::Bool);
     if (op == ExprOp::Float) ast->expr_type[id] = static_cast<U8>(AstType::F64);
-    return id;
+    return AstStore::make_expr(id);
 }
 
-U32 ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
-    if (ensure_stmt(ast) != Status::Ok) return kNone;
+AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
+    if (ensure_stmt(ast) != Status::Ok) return AstStmtId{};
     U32 id = ast->stmt_count++;
     ast->stmt_op[id] = static_cast<U8>(op);
-    ast->stmt_dst[id] = kNoSym;
-    ast->stmt_slot[id] = kNone;
-    ast->stmt_a[id] = kNone;
-    ast->stmt_b[id] = kNone;
-    ast->stmt_c[id] = kNone;
-    ast->stmt_sym[id] = kNoSym;
-    ast->stmt_next[id] = kNone;
+    ast->stmt_dst[id] = SymId{0xffffffffu};
+    ast->stmt_slot[id] = id_none();
+    ast->stmt_a[id] = id_none();
+    ast->stmt_b[id] = id_none();
+    ast->stmt_c[id] = id_none();
+    ast->stmt_sym[id] = SymId{0xffffffffu};
+    ast->stmt_next[id] = id_none();
     ast->stmt_arg_begin[id] = 0;
     ast->stmt_arg_count[id] = 0;
     ast->stmt_type[id] = static_cast<U8>(AstType::Int);
     ast->stmt_bt[id] = static_cast<U8>(AstBindTime::Infer);
-    return id;
+    return AstStore::make_stmt(id);
 }
 
-Status ast_add_arg(Ast* ast, U32 expr, SymId pred) noexcept {
+Status ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept {
     if (ensure_arg(ast) != Status::Ok) return Status::Full;
-    ast->arg_expr[ast->arg_count] = expr;
+    ast->arg_expr[ast->arg_count] = AstStore::expr(expr);
     ast->arg_pred[ast->arg_count] = pred;
     ast->arg_count += 1;
     return Status::Ok;
@@ -223,7 +289,7 @@ static Bool slot_instance_ok(Ast* ast, U32 slot, U32 instance, const NameTab* ta
         return false;
     }
     U8 type = 0;
-    U32 cls = kNone;
+    U32 cls = id_none();
     SymId name = ast->expr_name[instance];
     if (!name_get(tab, name, &type) || type != static_cast<U8>(AstType::Frame) || !name_get_class(tab, name, &cls)) {
         ast_error(error, "sprite variable must name a frame instance");
@@ -242,7 +308,7 @@ static Status type_expr(Ast* ast, U32 expr, const NameTab* tab, ParseError* erro
     if (stack == nullptr || seen == nullptr) return Status::Full;
     mem_set(seen, 0, ast->expr_count);
     U32 sp = 0;
-    if (expr != kNone) stack[sp++] = expr;
+    if (expr != id_none()) stack[sp++] = expr;
     while (sp != 0) {
         U32 at = stack[sp - 1u];
         if (at >= ast->expr_count) {
@@ -327,7 +393,7 @@ static Status type_expr(Ast* ast, U32 expr, const NameTab* tab, ParseError* erro
                     ast->expr_op[at] = want == static_cast<U8>(AstType::Bool) ? static_cast<U8>(ExprOp::Bool) : (ast_type_is_float(want) ? static_cast<U8>(ExprOp::Float) : static_cast<U8>(ExprOp::Int));
                     ast->expr_payload[at] = out.data;
                     ast->expr_kind[at] = out.kind;
-                    ast->expr_a[at] = kNone;
+                    ast->expr_a[at] = id_none();
                 }
             }
             ast->expr_type[at] = want;
@@ -377,17 +443,17 @@ static U32 unit_stmt_end(const Ast* ast, U32 entry) noexcept {
     
     for (U32 r = 0; r < ast->routine_count; ++r) {
         U32 other = ast->routine_entry[r];
-        if (other != kNone && other > entry && other < end) end = other;
+        if (other != id_none() && other > entry && other < end) end = other;
     }
     for (U32 s = 0; s < ast->sprite_count; ++s) {
         U32 other = ast->sprite_entry[s];
-        if (other != kNone && other > entry && other < end) end = other;
+        if (other != id_none() && other > entry && other < end) end = other;
     }
     return end;
 }
 
 static Bool find_label(const Ast* ast, U32 entry, SymId name) noexcept {
-    if (entry == kNone) return false;
+    if (entry == id_none()) return false;
     U32 end = unit_stmt_end(ast, entry);
     for (U32 i = entry; i < end; ++i) {
         if (ast->stmt_op[i] == static_cast<U8>(AstStmtOp::Label) && sym_eq(ast->stmt_dst[i], name)) return true;
@@ -396,12 +462,12 @@ static Bool find_label(const Ast* ast, U32 entry, SymId name) noexcept {
 }
 
 static U32 find_label_stmt(const Ast* ast, U32 entry, SymId name) noexcept {
-    if (entry == kNone) return kNone;
+    if (entry == id_none()) return id_none();
     U32 end = unit_stmt_end(ast, entry);
     for (U32 i = entry; i < end; ++i) {
         if (ast->stmt_op[i] == static_cast<U8>(AstStmtOp::Label) && sym_eq(ast->stmt_dst[i], name)) return i;
     }
-    return kNone;
+    return id_none();
 }
 
 static Bool push_stmt(U32* stack, U32* sp, U32 cap, U8* seen, U32 stmt, U32 stmt_count) noexcept {
@@ -412,8 +478,10 @@ static Bool push_stmt(U32* stack, U32* sp, U32 cap, U8* seen, U32 stmt, U32 stmt
     return true;
 }
 
-Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
-    if (ast == nullptr || ast->syms == nullptr) return Status::BadArg;
+Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = &st->ast;
+    if (ast->syms == nullptr) return Status::BadArg;
     
     for (U32 unit = 0; unit < ast->routine_count + ast->sprite_count; ++unit) {
         Bool sprite = unit >= ast->routine_count;
@@ -430,7 +498,7 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
         for (U32 p = 0; p < param_count; ++p) {
             tab.name[tab.count] = ast->param_name[param_begin + p];
             tab.type[tab.count] = ast->param_type[param_begin + p];
-            tab.cls[tab.count] = ast->param_type[param_begin + p] == static_cast<U8>(AstType::Frame) ? ast->param_class[param_begin + p] : kNone;
+            tab.cls[tab.count] = ast->param_type[param_begin + p] == static_cast<U8>(AstType::Frame) ? ast->param_class[param_begin + p] : id_none();
             tab.count += 1;
         }
         U32 walk_cap = ast->stmt_count + 1u;
@@ -439,7 +507,7 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
         if (unit_seen == nullptr || unit_stack == nullptr) return Status::Full;
         mem_set(unit_seen, 0, ast->stmt_count);
         U32 unit_sp = 0;
-        if (entry != kNone) {
+        if (entry != id_none()) {
             unit_seen[entry] = 1;
             unit_stack[unit_sp++] = entry;
         }
@@ -450,10 +518,10 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
             if (!sym_none(ast->stmt_dst[s]) && sop != static_cast<U8>(AstStmtOp::Label) && sop != static_cast<U8>(AstStmtOp::Store)) {
                 tab.name[tab.count] = ast->stmt_dst[s];
                 tab.type[tab.count] = ast->stmt_type[s];
-                tab.cls[tab.count] = kNone;
+                tab.cls[tab.count] = id_none();
                 if (ast->stmt_type[s] == static_cast<U8>(AstType::Frame) && !sym_none(ast->stmt_sym[s])) {
-                    U32 cls = ast_find_class(ast, ast->stmt_sym[s]);
-                    if (cls != kNone) tab.cls[tab.count] = cls;
+                    AstClassId cls = ast_find_class(ast, ast->stmt_sym[s]);
+                    if (!ast_class_none(cls)) tab.cls[tab.count] = AstStore::cls(cls);
                 }
                 tab.count += 1;
             }
@@ -466,14 +534,14 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
                 if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, find_label_stmt(ast, entry, ast->stmt_sym[s]), ast->stmt_count)) return Status::Full;
                 if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, find_label_stmt(ast, entry, ast->stmt_dst[s]), ast->stmt_count)) return Status::Full;
             }
-            if (ast->stmt_next[s] != kNone && !push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, ast->stmt_next[s], ast->stmt_count)) return Status::Full;
+            if (ast->stmt_next[s] != id_none() && !push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, ast->stmt_next[s], ast->stmt_count)) return Status::Full;
         }
         U32* stack = static_cast<U32*>(arena_alloc(ast->arena, sizeof(U32) * walk_cap, 4));
         U8* seen = static_cast<U8*>(arena_alloc(ast->arena, walk_cap, 1));
         if (stack == nullptr || seen == nullptr) return Status::Full;
         mem_set(seen, 0, ast->stmt_count);
         U32 sp = 0;
-        if (entry != kNone) {
+        if (entry != id_none()) {
             seen[entry] = 1;
             stack[sp++] = entry;
         }
@@ -529,23 +597,23 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Call)) {
-                if (ast_find_sprite(ast, ast->stmt_sym[pc]) != kNone) {
+                if (!ast_sprite_none(ast_find_sprite(ast, ast->stmt_sym[pc]))) {
                     ast_error(error, "sprite calls must use tail");
                     return Status::Parse;
                 }
-                U32 routine = ast_find_routine(ast, ast->stmt_sym[pc]);
-                if (routine == kNone || ast->stmt_arg_count[pc] != ast->routine_param_count[routine]) {
+                AstRoutineId routine = ast_find_routine(ast, ast->stmt_sym[pc]);
+                if (ast_routine_none(routine) || ast->stmt_arg_count[pc] != ast->routine_param_count[AstStore::routine(routine)]) {
                     ast_error(error, "routine call does not match its arguments");
                     return Status::Parse;
                 }
                 for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                    U8 want = ast->param_type[ast->routine_param_begin[routine] + a];
+                    U8 want = ast->param_type[ast->routine_param_begin[AstStore::routine(routine)] + a];
                     if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], want, 0)) {
                         ast_error(error, "argument type does not match");
                         return Status::Parse;
                     }
                 }
-                if (ast->stmt_type[pc] != ast->routine_result[routine]) {
+                if (ast->stmt_type[pc] != ast->routine_result[AstStore::routine(routine)]) {
                     ast_error(error, "routine result does not match the local type");
                     return Status::Parse;
                 }
@@ -557,19 +625,19 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
                     }
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Tail)) {
-                U32 callee = ast_find_sprite(ast, ast->stmt_sym[pc]);
-                if (callee == kNone) {
+                AstSpriteId callee = ast_find_sprite(ast, ast->stmt_sym[pc]);
+                if (ast_sprite_none(callee)) {
                     U8 target = 0;
                     if (!name_get(&tab, ast->stmt_sym[pc], &target) || target != static_cast<U8>(AstType::Frame)) {
                         ast_error(error, "sprite call does not match its arguments");
                         return Status::Parse;
                     }
-                } else if (ast->stmt_arg_count[pc] != ast->sprite_param_count[callee]) {
+                } else if (ast->stmt_arg_count[pc] != ast->sprite_param_count[AstStore::sprite(callee)]) {
                     ast_error(error, "sprite call does not match its arguments");
                     return Status::Parse;
                 } else {
                     for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                        U8 want = ast->param_type[ast->sprite_param_begin[callee] + a];
+                        U8 want = ast->param_type[ast->sprite_param_begin[AstStore::sprite(callee)] + a];
                         if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], want, 0)) {
                             ast_error(error, "argument type does not match");
                             return Status::Parse;
@@ -634,7 +702,7 @@ Status ast_typecheck(Ast* ast, ParseError* error) noexcept {
                 if (!push_stmt(stack, &sp, walk_cap, seen, find_label_stmt(ast, entry, ast->stmt_sym[pc]), ast->stmt_count)) return Status::Full;
                 if (!push_stmt(stack, &sp, walk_cap, seen, find_label_stmt(ast, entry, ast->stmt_dst[pc]), ast->stmt_count)) return Status::Full;
             }
-            if (ast->stmt_next[pc] != kNone && !push_stmt(stack, &sp, walk_cap, seen, ast->stmt_next[pc], ast->stmt_count)) return Status::Full;
+            if (ast->stmt_next[pc] != id_none() && !push_stmt(stack, &sp, walk_cap, seen, ast->stmt_next[pc], ast->stmt_count)) return Status::Full;
         }
     }
     for (U32 lit = 0; lit < ast->expr_count; ++lit) {
@@ -677,15 +745,15 @@ static Status ensure_routines(Ast* ast) noexcept {
     return Status::Ok;
 }
 
-U32 ast_add_routine(Ast* ast, SymId name) noexcept {
-    if (ensure_routines(ast) != Status::Ok) return kNone;
+AstRoutineId ast_add_routine(Ast* ast, SymId name) noexcept {
+    if (ensure_routines(ast) != Status::Ok) return AstRoutineId{};
     U32 id = ast->routine_count++;
     ast->routine_name[id] = name;
     ast->routine_param_begin[id] = ast->param_count;
     ast->routine_param_count[id] = 0;
-    ast->routine_entry[id] = kNone;
+    ast->routine_entry[id] = id_none();
     ast->routine_result[id] = static_cast<U8>(AstType::Int);
-    return id;
+    return AstStore::make_routine(id);
 }
 
 static Status ensure_sprites(Ast* ast) noexcept {
@@ -703,18 +771,18 @@ static Status ensure_sprites(Ast* ast) noexcept {
     return Status::Ok;
 }
 
-U32 ast_add_sprite(Ast* ast, SymId name) noexcept {
-    if (ensure_sprites(ast) != Status::Ok) return kNone;
+AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept {
+    if (ensure_sprites(ast) != Status::Ok) return AstSpriteId{};
     U32 id = ast->sprite_count++;
     ast->sprite_name[id] = name;
     ast->sprite_param_begin[id] = ast->param_count;
     ast->sprite_param_count[id] = 0;
     ast->sprite_slot_begin[id] = ast->slot_count;
     ast->sprite_slot_count[id] = 0;
-    ast->sprite_entry[id] = kNone;
-    ast->sprite_class[id] = kNone;
-    ast->sprite_class_name[id] = kNoSym;
-    return id;
+    ast->sprite_entry[id] = id_none();
+    ast->sprite_class[id] = id_none();
+    ast->sprite_class_name[id] = SymId{0xffffffffu};
+    return AstStore::make_sprite(id);
 }
 
 static Status ensure_classes(Ast* ast) noexcept {
@@ -726,12 +794,12 @@ static Status ensure_classes(Ast* ast) noexcept {
     return Status::Ok;
 }
 
-U32 ast_add_class(Ast* ast, SymId name) noexcept {
-    if (ensure_classes(ast) != Status::Ok) return kNone;
+AstClassId ast_add_class(Ast* ast, SymId name) noexcept {
+    if (ensure_classes(ast) != Status::Ok) return AstClassId{};
     U32 id = ast->class_count++;
     ast->class_name[id] = name;
     ast->class_slot_count[id] = 0;
-    return id;
+    return AstStore::make_class(id);
 }
 
 static Status ensure_bufs(Ast* ast) noexcept {
@@ -745,14 +813,14 @@ static Status ensure_bufs(Ast* ast) noexcept {
     return Status::Ok;
 }
 
-U32 ast_add_buf(Ast* ast, SymId name) noexcept {
-    if (ensure_bufs(ast) != Status::Ok) return kNone;
+AstBufId ast_add_buf(Ast* ast, SymId name) noexcept {
+    if (ensure_bufs(ast) != Status::Ok) return AstBufId{};
     U32 id = ast->buf_count++;
     ast->buf_name[id] = name;
     ast->buf_bt[id] = static_cast<U8>(AstBindTime::Infer);
     ast->buf_kind[id] = static_cast<U8>(AstBufKind::Explicit);
     ast->buf_size[id] = 0;
-    return id;
+    return AstStore::make_buf(id);
 }
 
 Status ast_add_param(Ast* ast, SymId name) noexcept {
@@ -767,8 +835,8 @@ Status ast_add_param(Ast* ast, SymId name) noexcept {
     }
     ast->param_name[ast->param_count] = name;
     ast->param_type[ast->param_count] = static_cast<U8>(AstType::Int);
-    ast->param_class[ast->param_count] = kNone;
-    ast->param_class_name[ast->param_count] = kNoSym;
+    ast->param_class[ast->param_count] = id_none();
+    ast->param_class_name[ast->param_count] = SymId{0xffffffffu};
     ast->param_bt[ast->param_count] = static_cast<U8>(AstBindTime::Infer);
     ast->param_count += 1;
     return Status::Ok;
@@ -788,10 +856,10 @@ Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
         if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_init_kind), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return Status::Full;
         ast->slot_cap = cap;
     }
-    ast->slot_sprite[ast->slot_count] = kNone;
+    ast->slot_sprite[ast->slot_count] = id_none();
     ast->slot_owner_name[ast->slot_count] = sprite;
     ast->slot_name[ast->slot_count] = var_name;
-    ast->slot_class[ast->slot_count] = kNone;
+    ast->slot_class[ast->slot_count] = id_none();
     ast->slot_offset[ast->slot_count] = 0;
     ast->slot_type[ast->slot_count] = static_cast<U8>(AstType::Int);
     ast->slot_bt[ast->slot_count] = static_cast<U8>(AstBindTime::Infer);
@@ -816,45 +884,45 @@ Status ast_layout_classes(Ast* ast) noexcept {
     return Status::Ok;
 }
 
-U32 ast_find_routine(const Ast* ast, SymId name) noexcept {
+AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->routine_count; ++i) {
-        if (ast->routine_name[i] == name) return i;
+        if (ast->routine_name[i] == name) return AstStore::make_routine(i);
     }
-    return kNone;
+    return AstRoutineId{};
 }
 
-U32 ast_find_sprite(const Ast* ast, SymId name) noexcept {
+AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->sprite_count; ++i) {
-        if (ast->sprite_name[i] == name) return i;
+        if (ast->sprite_name[i] == name) return AstStore::make_sprite(i);
     }
-    return kNone;
+    return AstSpriteId{};
 }
 
-U32 ast_find_class(const Ast* ast, SymId name) noexcept {
+AstClassId ast_find_class(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->class_count; ++i) {
-        if (ast->class_name[i] == name) return i;
+        if (ast->class_name[i] == name) return AstStore::make_class(i);
     }
-    return kNone;
+    return AstClassId{};
 }
 
-U32 ast_find_buf(const Ast* ast, SymId name) noexcept {
+AstBufId ast_find_buf(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->buf_count; ++i) {
-        if (ast->buf_name[i] == name) return i;
+        if (ast->buf_name[i] == name) return AstStore::make_buf(i);
     }
-    return kNone;
+    return AstBufId{};
 }
 
-U32 ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept {
+AstSlotId ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept {
     for (U32 i = 0; i < ast->slot_count; ++i) {
         if (ast->slot_name[i] != var_name) continue;
         U32 owner = ast->slot_sprite[i];
         if (ast->slots_indexed) {
-            if (owner < ast->sprite_count && ast->sprite_name[owner] == sprite_name) return i;
+            if (owner < ast->sprite_count && ast->sprite_name[owner] == sprite_name) return AstStore::make_slot(i);
         } else if (sym_eq(ast->slot_owner_name[i], sprite_name)) {
-            return i;
+            return AstStore::make_slot(i);
         }
     }
-    return kNone;
+    return AstSlotId{};
 }
 
 } // namespace pe

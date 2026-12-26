@@ -1,9 +1,9 @@
 CXX := clang++
 CXXFLAGS := -Wall -Wextra -std=c++2c -fno-exceptions -fno-rtti -g -O1
-CPPFLAGS := -Iinclude -DPE_DEBUG=1 $(shell pkgconf gtest --cflags 2>/dev/null)
+CPPFLAGS := -Iinclude -Isrc -DPE_DEBUG=1 $(shell pkgconf gtest --cflags 2>/dev/null)
 LDFLAGS := $(shell pkgconf gtest --libs 2>/dev/null)
 
-SRCS := src/mem.cpp src/avl.cpp src/piece.cpp src/num.cpp src/ast_num.cpp src/sym.cpp src/ir.cpp src/scope.cpp src/ast.cpp src/frontend.cpp src/ir_gen.cpp src/parse.cpp src/bta.cpp src/print.cpp src/step.cpp src/cesk.cpp src/peval.cpp src/mix.cpp src/api.cpp
+SRCS := src/mem.cpp src/env.cpp src/piece.cpp src/num.cpp src/ast_num.cpp src/sym.cpp src/ir.cpp src/ir_access.cpp src/scope.cpp src/scope_access.cpp src/ast.cpp src/ast_access.cpp src/frontend.cpp src/ir_gen.cpp src/parse.cpp src/bta.cpp src/print.cpp src/step.cpp src/cesk.cpp src/peval.cpp src/mix.cpp src/api.cpp
 OBJS := $(SRCS:.cpp=.o)
 HDRS := $(wildcard include/pe/*.hpp)
 

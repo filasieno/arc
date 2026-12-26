@@ -32,8 +32,8 @@ enum class Status : I32 {
     Limit = -15,
 };
 
-constexpr U32 kNone = 0xffffffffu;
-constexpr U32 kMaxSteps = 10000000u;
-constexpr U32 kMaxPeSteps = 1000000u;
+constexpr U32 id_none() noexcept { return 0xffffffffu; }
+constexpr U32 max_steps() noexcept { return 10000000u; }
+constexpr U32 max_pe_steps() noexcept { return 1000000u; }
 
 } // namespace pe
