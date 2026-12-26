@@ -21,7 +21,7 @@ struct ArcState {
     U32 source_root;
     U32 saved_source_root;
     ParseError error;
-    Ast ast;
+    AstState ast;
     ScopeGraph scopes;
     Program program;
     Program residual;

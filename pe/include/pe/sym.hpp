@@ -21,9 +21,9 @@ struct SymTab {
     U32* id_hash;
     U32 sym_count;
     U32 sym_cap;
+    U32 prefix;
 };
 
-inline constexpr SymId kNoSym{0xffffffffu};
 inline Bool operator==(SymId a, SymId b) noexcept { return a.off == b.off; }
 inline Bool operator!=(SymId a, SymId b) noexcept { return a.off != b.off; }
 

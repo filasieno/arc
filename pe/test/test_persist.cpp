@@ -10,9 +10,9 @@ TEST(Env, InsertKeepsPreviousRoot) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::Env env{};
     ASSERT_EQ(pe::env_init(&env, &arena), pe::Status::Ok);
-    pe::EnvRoot root0 = pe::kNoEnv;
-    pe::EnvRoot root1 = pe::kNoEnv;
-    pe::EnvRoot root2 = pe::kNoEnv;
+    pe::EnvRoot root0 = pe::EnvRoot{0xffffffffu};
+    pe::EnvRoot root1 = pe::EnvRoot{0xffffffffu};
+    pe::EnvRoot root2 = pe::EnvRoot{0xffffffffu};
     ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key(1), pe::store_addr(10), &root1), pe::Status::Ok);
     ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key(2), pe::store_addr(20), &root2), pe::Status::Ok);
     EXPECT_EQ(pe::env_find(&env, root1, pe::env_key(1)).idx, 10u);
@@ -38,7 +38,7 @@ TEST(Piece, GrowthZerosNewCells) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
-    pe::U32 root = pe::kNone;
+    pe::U32 root = pe::id_none();
     for (pe::U32 i = 0; i < 20; ++i) {
         pe::U32 addr = 0;
         ASSERT_EQ(pe::piece_push(&table, root, pe::Cell{static_cast<pe::I64>(i + 1), 1}, &root, &addr), pe::Status::Ok);
@@ -101,10 +101,10 @@ TEST(Piece, WriteKeepsPreviousVersion) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
-    pe::U32 root0 = pe::kNone;
+    pe::U32 root0 = pe::id_none();
     pe::U32 addr = 0;
     ASSERT_EQ(pe::piece_push(&table, root0, pe::Cell{7, 0}, &root0, &addr), pe::Status::Ok);
-    pe::U32 root1 = pe::kNone;
+    pe::U32 root1 = pe::id_none();
     ASSERT_EQ(pe::piece_set(&table, root0, addr, pe::Cell{9, 0}, &root1), pe::Status::Ok);
     pe::Cell old_cell{};
     pe::Cell new_cell{};

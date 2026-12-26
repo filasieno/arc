@@ -10,39 +10,84 @@ namespace pe {
 struct ScopeGraph;
 
 struct AstExprId {
+private:
     U32 idx;
+    constexpr explicit AstExprId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstExprId() : idx(id_none()) {}
 };
 
 struct AstStmtId {
+private:
     U32 idx;
+    constexpr explicit AstStmtId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstStmtId() : idx(id_none()) {}
 };
 
 struct AstRoutineId {
+private:
     U32 idx;
+    constexpr explicit AstRoutineId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstRoutineId() : idx(id_none()) {}
 };
 
 struct AstSpriteId {
+private:
     U32 idx;
+    constexpr explicit AstSpriteId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstSpriteId() : idx(id_none()) {}
 };
 
 struct AstClassId {
+private:
     U32 idx;
+    constexpr explicit AstClassId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstClassId() : idx(id_none()) {}
 };
 
 struct AstBufId {
+private:
     U32 idx;
+    constexpr explicit AstBufId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstBufId() : idx(id_none()) {}
 };
 
 struct AstParamId {
+private:
     U32 idx;
+    constexpr explicit AstParamId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstParamId() : idx(id_none()) {}
 };
 
 struct AstSlotId {
+private:
     U32 idx;
+    constexpr explicit AstSlotId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstSlotId() : idx(id_none()) {}
 };
 
 struct AstArgId {
+private:
     U32 idx;
+    constexpr explicit AstArgId(U32 v) : idx(v) {}
+    friend struct AstStore;
+public:
+    constexpr AstArgId() : idx(id_none()) {}
 };
 
 enum class ExprOp : U8 { Int = 0, Float = 1, Bool = 2, Local = 3, Slot = 4, Add = 5, Sub = 6, Mul = 7, Eq = 8, Lt = 9, Div = 10, Mod = 11, Ne = 12, Gt = 13, Le = 14, Ge = 15, Shl = 16, Shr = 17, BitAnd = 18, BitXor = 19, BitOr = 20, LogAnd = 21, LogOr = 22, Neg = 23, Not = 24, BitNot = 25, Pos = 26, Select = 27, Cast = 28, Sizeof = 29, Comma = 30, Buf = 31 };
@@ -120,7 +165,28 @@ enum class AstBindTime : U8 { Infer = 0, Static = 1, Dynamic = 2 };
 
 enum class AstBufKind : U8 { Explicit = 0, Lazy = 1, Fixed = 2 };
 
-struct Ast {
+enum class Tok : U8 {
+    End = 0, Ident, Int, Float, LParen, RParen, LBrace, RBrace, Comma, Semi, Eq, Plus, Minus, Star, Lt, Dot,
+    Slash, Percent, Bang, Tilde, Amp, Pipe, Caret, EqEq, Ne, Le, Ge, Gt, Shl, Shr, AndAnd, OrOr, Question,
+    Routine, Sprite, Stream, Var, Let, If, Then, Else, Tail, Return, Halt, Frame, Alloc, Class,
+    KwInt, KwBool, KwAddr, KwI8, KwI16, KwI32, KwI64, KwU8, KwU16, KwU32, KwU64, KwF16, KwF32, KwF64,
+    True, False, Label, Jmp, Br, Phi, Load, Store, Static, Dynamic, Colon, Sizeof,
+    Buffer, Free, Realloc, Lazy, Fixed
+};
+
+struct AstOpPrec {
+    Tok tok;
+    U8 left_bp;
+    U8 right_bp;
+    ExprOp op;
+};
+
+struct AstKeyword {
+    const Char* text;
+    Tok tok;
+};
+
+struct AstState {
     Arena* arena;
     SymTab* syms;
     ScopeGraph* names;
@@ -207,219 +273,216 @@ struct Ast {
     U8* slot_bt;
     I64* slot_init_data;
     U8* slot_init_kind;
+
+    AstOpPrec prec[20];
+    U32 prec_count;
+    AstKeyword keyword[48];
+    U32 keyword_count;
 };
 
-Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept;
-AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept;
-AstExprId ast_add_local(Ast* ast, SymId name) noexcept;
-AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept;
-Status ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept;
-AstRoutineId ast_add_routine(Ast* ast, SymId name) noexcept;
-AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept;
-AstClassId ast_add_class(Ast* ast, SymId name) noexcept;
-AstBufId ast_add_buf(Ast* ast, SymId name) noexcept;
-Status ast_add_param(Ast* ast, SymId name) noexcept;
-Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept;
-Status ast_layout_classes(Ast* ast) noexcept;
-AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept;
-AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept;
-AstClassId ast_find_class(const Ast* ast, SymId name) noexcept;
-AstBufId ast_find_buf(const Ast* ast, SymId name) noexcept;
-AstSlotId ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept;
-Status ast_typecheck(Ast* ast, ParseError* error) noexcept;
-inline constexpr AstExprId kNoAstExpr{kNone};
-inline constexpr AstStmtId kNoAstStmt{kNone};
-inline constexpr AstRoutineId kNoAstRoutine{kNone};
-inline constexpr AstSpriteId kNoAstSprite{kNone};
-inline constexpr AstClassId kNoAstClass{kNone};
-inline constexpr AstBufId kNoAstBuf{kNone};
-inline constexpr AstParamId kNoAstParam{kNone};
-inline constexpr AstSlotId kNoAstSlot{kNone};
-inline constexpr AstArgId kNoAstArg{kNone};
-inline Bool ast_expr_none(AstExprId id) noexcept { return id.idx == kNone; }
-inline Bool ast_stmt_none(AstStmtId id) noexcept { return id.idx == kNone; }
-inline Bool ast_routine_none(AstRoutineId id) noexcept { return id.idx == kNone; }
-inline Bool ast_sprite_none(AstSpriteId id) noexcept { return id.idx == kNone; }
-inline Bool ast_class_none(AstClassId id) noexcept { return id.idx == kNone; }
-inline Bool ast_buf_none(AstBufId id) noexcept { return id.idx == kNone; }
-inline Bool ast_slot_none(AstSlotId id) noexcept { return id.idx == kNone; }
-inline Bool operator==(AstExprId a, AstExprId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstExprId a, AstExprId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstStmtId a, AstStmtId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstStmtId a, AstStmtId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstRoutineId a, AstRoutineId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstRoutineId a, AstRoutineId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstSpriteId a, AstSpriteId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstSpriteId a, AstSpriteId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstClassId a, AstClassId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstClassId a, AstClassId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstBufId a, AstBufId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstBufId a, AstBufId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstSlotId a, AstSlotId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstSlotId a, AstSlotId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstParamId a, AstParamId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstParamId a, AstParamId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(AstArgId a, AstArgId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(AstArgId a, AstArgId b) noexcept { return a.idx != b.idx; }
-inline AstExprId ast_expr_id(U32 idx) noexcept { return AstExprId{idx}; }
-inline AstStmtId ast_stmt_id(U32 idx) noexcept { return AstStmtId{idx}; }
-inline AstRoutineId ast_routine_id(U32 idx) noexcept { return AstRoutineId{idx}; }
-inline AstSpriteId ast_sprite_id(U32 idx) noexcept { return AstSpriteId{idx}; }
-inline AstClassId ast_class_id(U32 idx) noexcept { return AstClassId{idx}; }
-inline AstBufId ast_buf_id(U32 idx) noexcept { return AstBufId{idx}; }
-inline AstSlotId ast_slot_id(U32 idx) noexcept { return AstSlotId{idx}; }
-inline AstParamId ast_param_id(U32 idx) noexcept { return AstParamId{idx}; }
-inline AstArgId ast_arg_id(U32 idx) noexcept { return AstArgId{idx}; }
-inline Bool ast_expr_live(const Ast* ast, AstExprId id) noexcept { return ast != nullptr && id.idx < ast->expr_count; }
-inline Bool ast_stmt_live(const Ast* ast, AstStmtId id) noexcept { return ast != nullptr && id.idx < ast->stmt_count; }
-inline Bool ast_routine_live(const Ast* ast, AstRoutineId id) noexcept { return ast != nullptr && id.idx < ast->routine_count; }
-inline Bool ast_sprite_live(const Ast* ast, AstSpriteId id) noexcept { return ast != nullptr && id.idx < ast->sprite_count; }
-inline Bool ast_routine_over_cap(AstRoutineId id) noexcept { return id.idx >= 256u; }
-inline Bool ast_sprite_over_cap(AstSpriteId id) noexcept { return id.idx >= 256u; }
-inline Bool ast_class_live(const Ast* ast, AstClassId id) noexcept { return ast != nullptr && id.idx < ast->class_count; }
-inline Bool ast_buf_live(const Ast* ast, AstBufId id) noexcept { return ast != nullptr && id.idx < ast->buf_count; }
-inline Bool ast_param_live(const Ast* ast, AstParamId id) noexcept { return ast != nullptr && id.idx < ast->param_count; }
-inline Bool ast_slot_live(const Ast* ast, AstSlotId id) noexcept { return ast != nullptr && id.idx < ast->slot_count; }
-inline Bool ast_arg_live(const Ast* ast, AstArgId id) noexcept { return ast != nullptr && id.idx < ast->arg_count; }
-inline AstExprId ast_expr_first() noexcept { return AstExprId{0}; }
-inline AstStmtId ast_stmt_first() noexcept { return AstStmtId{0}; }
-inline AstRoutineId ast_routine_first() noexcept { return AstRoutineId{0}; }
-inline AstSpriteId ast_sprite_first() noexcept { return AstSpriteId{0}; }
-inline AstClassId ast_class_first() noexcept { return AstClassId{0}; }
-inline AstBufId ast_buf_first() noexcept { return AstBufId{0}; }
-inline AstParamId ast_param_first() noexcept { return AstParamId{0}; }
-inline AstSlotId ast_slot_first() noexcept { return AstSlotId{0}; }
-inline AstArgId ast_arg_first() noexcept { return AstArgId{0}; }
-inline AstExprId ast_expr_succ(AstExprId id) noexcept { return AstExprId{id.idx + 1u}; }
-inline AstStmtId ast_stmt_succ(AstStmtId id) noexcept { return AstStmtId{id.idx + 1u}; }
-inline AstRoutineId ast_routine_succ(AstRoutineId id) noexcept { return AstRoutineId{id.idx + 1u}; }
-inline AstSpriteId ast_sprite_succ(AstSpriteId id) noexcept { return AstSpriteId{id.idx + 1u}; }
-inline AstClassId ast_class_succ(AstClassId id) noexcept { return AstClassId{id.idx + 1u}; }
-inline AstBufId ast_buf_succ(AstBufId id) noexcept { return AstBufId{id.idx + 1u}; }
-inline AstParamId ast_param_succ(AstParamId id) noexcept { return AstParamId{id.idx + 1u}; }
-inline AstSlotId ast_slot_succ(AstSlotId id) noexcept { return AstSlotId{id.idx + 1u}; }
-inline AstArgId ast_arg_succ(AstArgId id) noexcept { return AstArgId{id.idx + 1u}; }
-inline AstParamId ast_last_param(const Ast* ast) noexcept { return ast == nullptr || ast->param_count == 0 ? kNoAstParam : AstParamId{ast->param_count - 1u}; }
-inline AstSlotId ast_last_slot(const Ast* ast) noexcept { return ast == nullptr || ast->slot_count == 0 ? kNoAstSlot : AstSlotId{ast->slot_count - 1u}; }
-inline U8 ast_expr_op(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_op[id.idx] : 0; }
-inline U8 ast_expr_kind(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_kind[id.idx] : 0; }
-inline U8 ast_expr_type(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_type[id.idx] : 0; }
-inline I64 ast_expr_payload(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_payload[id.idx] : 0; }
-inline SymId ast_expr_name(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_name[id.idx] : kNoSym; }
-inline AstExprId ast_expr_a(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstExprId{ast->expr_a[id.idx]} : kNoAstExpr; }
-inline AstExprId ast_expr_b(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstExprId{ast->expr_b[id.idx]} : kNoAstExpr; }
-inline AstExprId ast_expr_select_alt(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstExprId{static_cast<U32>(ast->expr_payload[id.idx])} : kNoAstExpr; }
-inline AstSlotId ast_expr_slot(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstSlotId{static_cast<U32>(ast->expr_payload[id.idx])} : kNoAstSlot; }
-inline AstBufId ast_expr_buf(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstBufId{static_cast<U32>(ast->expr_payload[id.idx])} : kNoAstBuf; }
-inline Void ast_set_expr_kind(Ast* ast, AstExprId id, U8 kind) noexcept { if (ast_expr_live(ast, id)) ast->expr_kind[id.idx] = kind; }
-inline Void ast_set_expr_type(Ast* ast, AstExprId id, U8 type) noexcept { if (ast_expr_live(ast, id)) ast->expr_type[id.idx] = type; }
-inline Void ast_set_expr_payload(Ast* ast, AstExprId id, I64 payload) noexcept { if (ast_expr_live(ast, id)) ast->expr_payload[id.idx] = payload; }
-inline Void ast_set_expr_name(Ast* ast, AstExprId id, SymId name) noexcept { if (ast_expr_live(ast, id)) ast->expr_name[id.idx] = name; }
-inline Void ast_set_expr_a(Ast* ast, AstExprId id, AstExprId a) noexcept { if (ast_expr_live(ast, id)) ast->expr_a[id.idx] = a.idx; }
-inline Void ast_set_expr_b(Ast* ast, AstExprId id, AstExprId b) noexcept { if (ast_expr_live(ast, id)) ast->expr_b[id.idx] = b.idx; }
-inline Void ast_set_expr_select_alt(Ast* ast, AstExprId id, AstExprId alt) noexcept { if (ast_expr_live(ast, id)) ast->expr_payload[id.idx] = static_cast<I64>(alt.idx); }
-inline Void ast_set_expr_slot(Ast* ast, AstExprId id, AstSlotId slot) noexcept { if (ast_expr_live(ast, id)) ast->expr_payload[id.idx] = static_cast<I64>(slot.idx); }
-inline Void ast_set_expr_buf(Ast* ast, AstExprId id, AstBufId buf) noexcept { if (ast_expr_live(ast, id)) ast->expr_payload[id.idx] = static_cast<I64>(buf.idx); }
-inline U8 ast_stmt_op(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_op[id.idx] : 0; }
-inline SymId ast_stmt_dst(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_dst[id.idx] : kNoSym; }
-inline AstSlotId ast_stmt_slot(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstSlotId{ast->stmt_slot[id.idx]} : kNoAstSlot; }
-inline AstExprId ast_stmt_a_expr(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstExprId{ast->stmt_a[id.idx]} : kNoAstExpr; }
-inline AstExprId ast_stmt_b_expr(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstExprId{ast->stmt_b[id.idx]} : kNoAstExpr; }
-inline AstExprId ast_stmt_c_expr(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstExprId{ast->stmt_c[id.idx]} : kNoAstExpr; }
-inline AstStmtId ast_stmt_b_stmt(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStmtId{ast->stmt_b[id.idx]} : kNoAstStmt; }
-inline AstStmtId ast_stmt_c_stmt(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStmtId{ast->stmt_c[id.idx]} : kNoAstStmt; }
-inline AstBufId ast_stmt_c_buf(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstBufId{ast->stmt_c[id.idx]} : kNoAstBuf; }
-inline AstClassId ast_stmt_c_class(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstClassId{ast->stmt_c[id.idx]} : kNoAstClass; }
-inline SymId ast_stmt_sym(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_sym[id.idx] : kNoSym; }
-inline AstStmtId ast_stmt_next(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStmtId{ast->stmt_next[id.idx]} : kNoAstStmt; }
-inline AstArgId ast_stmt_arg_begin(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstArgId{ast->stmt_arg_begin[id.idx]} : kNoAstArg; }
-inline U32 ast_stmt_arg_count(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_arg_count[id.idx] : 0; }
-inline U8 ast_stmt_type(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_type[id.idx] : 0; }
-inline U8 ast_stmt_bt(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_bt[id.idx] : 0; }
-inline Void ast_set_stmt_dst(Ast* ast, AstStmtId id, SymId dst) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_dst[id.idx] = dst; }
-inline Void ast_set_stmt_slot(Ast* ast, AstStmtId id, AstSlotId slot) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_slot[id.idx] = slot.idx; }
-inline Void ast_set_stmt_a_expr(Ast* ast, AstStmtId id, AstExprId expr) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_a[id.idx] = expr.idx; }
-inline Void ast_set_stmt_b_expr(Ast* ast, AstStmtId id, AstExprId expr) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_b[id.idx] = expr.idx; }
-inline Void ast_set_stmt_c_expr(Ast* ast, AstStmtId id, AstExprId expr) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_c[id.idx] = expr.idx; }
-inline Void ast_set_stmt_b_stmt(Ast* ast, AstStmtId id, AstStmtId next) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_b[id.idx] = next.idx; }
-inline Void ast_set_stmt_c_stmt(Ast* ast, AstStmtId id, AstStmtId next) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_c[id.idx] = next.idx; }
-inline Void ast_set_stmt_c_buf(Ast* ast, AstStmtId id, AstBufId buf) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_c[id.idx] = buf.idx; }
-inline Void ast_set_stmt_c_class(Ast* ast, AstStmtId id, AstClassId cls) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_c[id.idx] = cls.idx; }
-inline Void ast_set_stmt_sym(Ast* ast, AstStmtId id, SymId name) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_sym[id.idx] = name; }
-inline Void ast_set_stmt_next(Ast* ast, AstStmtId id, AstStmtId next) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_next[id.idx] = next.idx; }
-inline Void ast_set_stmt_arg_begin(Ast* ast, AstStmtId id, AstArgId begin) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_arg_begin[id.idx] = begin.idx; }
-inline Void ast_set_stmt_arg_count(Ast* ast, AstStmtId id, U32 count) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_arg_count[id.idx] = count; }
-inline Void ast_set_stmt_type(Ast* ast, AstStmtId id, U8 type) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_type[id.idx] = type; }
-inline Void ast_set_stmt_bt(Ast* ast, AstStmtId id, U8 bt) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_bt[id.idx] = bt; }
-inline AstExprId ast_arg_expr(const Ast* ast, AstArgId id) noexcept { return ast_arg_live(ast, id) ? AstExprId{ast->arg_expr[id.idx]} : kNoAstExpr; }
-inline SymId ast_arg_pred(const Ast* ast, AstArgId id) noexcept { return ast_arg_live(ast, id) ? ast->arg_pred[id.idx] : kNoSym; }
-inline AstArgId ast_arg_at(AstArgId begin, U32 i) noexcept { return AstArgId{begin.idx + i}; }
-inline SymId ast_routine_name(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? ast->routine_name[id.idx] : kNoSym; }
-inline AstParamId ast_routine_param_begin(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? AstParamId{ast->routine_param_begin[id.idx]} : kNoAstParam; }
-inline U32 ast_routine_param_count(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? ast->routine_param_count[id.idx] : 0; }
-inline AstStmtId ast_routine_entry(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? AstStmtId{ast->routine_entry[id.idx]} : kNoAstStmt; }
-inline U8 ast_routine_result(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? ast->routine_result[id.idx] : 0; }
-inline Void ast_set_routine_result(Ast* ast, AstRoutineId id, U8 result) noexcept { if (ast_routine_live(ast, id)) ast->routine_result[id.idx] = result; }
-inline Void ast_set_routine_param_begin(Ast* ast, AstRoutineId id, AstParamId begin) noexcept { if (ast_routine_live(ast, id)) ast->routine_param_begin[id.idx] = begin.idx; }
-inline Void ast_set_routine_entry(Ast* ast, AstRoutineId id, AstStmtId entry) noexcept { if (ast_routine_live(ast, id)) ast->routine_entry[id.idx] = entry.idx; }
-inline SymId ast_sprite_name(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_name[id.idx] : kNoSym; }
-inline AstParamId ast_sprite_param_begin(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstParamId{ast->sprite_param_begin[id.idx]} : kNoAstParam; }
-inline U32 ast_sprite_param_count(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_param_count[id.idx] : 0; }
-inline AstSlotId ast_sprite_slot_begin(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstSlotId{ast->sprite_slot_begin[id.idx]} : kNoAstSlot; }
-inline U32 ast_sprite_slot_count(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_slot_count[id.idx] : 0; }
-inline AstStmtId ast_sprite_entry(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstStmtId{ast->sprite_entry[id.idx]} : kNoAstStmt; }
-inline AstClassId ast_sprite_class(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstClassId{ast->sprite_class[id.idx]} : kNoAstClass; }
-inline SymId ast_sprite_class_name(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_class_name[id.idx] : kNoSym; }
-inline AstSpriteId ast_main_sprite(const Ast* ast) noexcept { return ast == nullptr ? kNoAstSprite : AstSpriteId{ast->main_sprite}; }
-inline Void ast_set_sprite_class_name(Ast* ast, AstSpriteId id, SymId name) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_class_name[id.idx] = name; }
-inline Void ast_set_sprite_param_begin(Ast* ast, AstSpriteId id, AstParamId begin) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_param_begin[id.idx] = begin.idx; }
-inline Void ast_add_sprite_param(Ast* ast, AstSpriteId id) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_param_count[id.idx] += 1; }
-inline Void ast_add_routine_param(Ast* ast, AstRoutineId id) noexcept { if (ast_routine_live(ast, id)) ast->routine_param_count[id.idx] += 1; }
-inline Void ast_set_sprite_entry(Ast* ast, AstSpriteId id, AstStmtId entry) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_entry[id.idx] = entry.idx; }
-inline Void ast_set_sprite_class(Ast* ast, AstSpriteId id, AstClassId cls) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_class[id.idx] = cls.idx; }
-inline Void ast_set_sprite_slot_begin(Ast* ast, AstSpriteId id, AstSlotId begin) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_slot_begin[id.idx] = begin.idx; }
-inline Void ast_set_sprite_slot_count(Ast* ast, AstSpriteId id, U32 count) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_slot_count[id.idx] = count; }
-inline Void ast_add_sprite_slot(Ast* ast, AstSpriteId id) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_slot_count[id.idx] += 1; }
-inline Void ast_set_main_sprite(Ast* ast, AstSpriteId id) noexcept { if (ast != nullptr) ast->main_sprite = id.idx; }
-inline SymId ast_class_name(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_name[id.idx] : kNoSym; }
-inline U32 ast_class_slot_count(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_slot_count[id.idx] : 0; }
-inline SymId ast_buf_name(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_name[id.idx] : kNoSym; }
-inline U8 ast_buf_bt(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_bt[id.idx] : 0; }
-inline U8 ast_buf_kind(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_kind[id.idx] : 0; }
-inline U32 ast_buf_size(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_size[id.idx] : 0; }
-inline Void ast_set_buf_bt(Ast* ast, AstBufId id, U8 bt) noexcept { if (ast_buf_live(ast, id)) ast->buf_bt[id.idx] = bt; }
-inline Void ast_set_buf_kind(Ast* ast, AstBufId id, U8 kind) noexcept { if (ast_buf_live(ast, id)) ast->buf_kind[id.idx] = kind; }
-inline Void ast_set_buf_size(Ast* ast, AstBufId id, U32 size) noexcept { if (ast_buf_live(ast, id)) ast->buf_size[id.idx] = size; }
-inline SymId ast_param_name(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_name[id.idx] : kNoSym; }
-inline U8 ast_param_type(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_type[id.idx] : 0; }
-inline AstClassId ast_param_class(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? AstClassId{ast->param_class[id.idx]} : kNoAstClass; }
-inline SymId ast_param_class_name(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_class_name[id.idx] : kNoSym; }
-inline U8 ast_param_bt(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_bt[id.idx] : 0; }
-inline AstParamId ast_param_at(AstParamId begin, U32 i) noexcept { return AstParamId{begin.idx + i}; }
-inline Void ast_set_param_type(Ast* ast, AstParamId id, U8 type) noexcept { if (ast_param_live(ast, id)) ast->param_type[id.idx] = type; }
-inline Void ast_set_param_class(Ast* ast, AstParamId id, AstClassId cls) noexcept { if (ast_param_live(ast, id)) ast->param_class[id.idx] = cls.idx; }
-inline Void ast_set_param_class_name(Ast* ast, AstParamId id, SymId name) noexcept { if (ast_param_live(ast, id)) ast->param_class_name[id.idx] = name; }
-inline Void ast_set_param_bt(Ast* ast, AstParamId id, U8 bt) noexcept { if (ast_param_live(ast, id)) ast->param_bt[id.idx] = bt; }
-inline AstSpriteId ast_slot_sprite(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? AstSpriteId{ast->slot_sprite[id.idx]} : kNoAstSprite; }
-inline SymId ast_slot_owner_name(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_owner_name[id.idx] : kNoSym; }
-inline SymId ast_slot_name(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_name[id.idx] : kNoSym; }
-inline AstClassId ast_slot_class(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? AstClassId{ast->slot_class[id.idx]} : kNoAstClass; }
-inline U32 ast_slot_offset(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_offset[id.idx] : 0; }
-inline U8 ast_slot_type(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_type[id.idx] : 0; }
-inline U8 ast_slot_bt(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_bt[id.idx] : 0; }
-inline I64 ast_slot_init_data(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_init_data[id.idx] : 0; }
-inline U8 ast_slot_init_kind(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_init_kind[id.idx] : 0; }
-inline Void ast_set_slot_sprite(Ast* ast, AstSlotId id, AstSpriteId sprite) noexcept { if (ast_slot_live(ast, id)) ast->slot_sprite[id.idx] = sprite.idx; }
-inline Void ast_set_slot_type(Ast* ast, AstSlotId id, U8 type) noexcept { if (ast_slot_live(ast, id)) ast->slot_type[id.idx] = type; }
-inline Void ast_set_slot_bt(Ast* ast, AstSlotId id, U8 bt) noexcept { if (ast_slot_live(ast, id)) ast->slot_bt[id.idx] = bt; }
-inline Void ast_set_slot_init_data(Ast* ast, AstSlotId id, I64 data) noexcept { if (ast_slot_live(ast, id)) ast->slot_init_data[id.idx] = data; }
-inline Void ast_set_slot_init_kind(Ast* ast, AstSlotId id, U8 kind) noexcept { if (ast_slot_live(ast, id)) ast->slot_init_kind[id.idx] = kind; }
-inline AstArgId ast_arg_end(const Ast* ast) noexcept { return ast == nullptr ? kNoAstArg : AstArgId{ast->arg_count}; }
-inline AstParamId ast_param_end(const Ast* ast) noexcept { return ast == nullptr ? kNoAstParam : AstParamId{ast->param_count}; }
-inline AstStmtId ast_stmt_end_id(const Ast* ast) noexcept { return ast == nullptr ? kNoAstStmt : AstStmtId{ast->stmt_count}; }
-inline Void ast_stmt_mark(U8* seen, AstStmtId id) noexcept { if (seen != nullptr && !ast_stmt_none(id)) seen[id.idx] = 1; }
-inline Bool ast_stmt_marked(const U8* seen, AstStmtId id) noexcept { return seen != nullptr && !ast_stmt_none(id) && seen[id.idx] != 0; }
-inline Void ast_expr_mark(U8* seen, AstExprId id) noexcept { if (seen != nullptr && !ast_expr_none(id)) seen[id.idx] = 1; }
-inline Bool ast_expr_marked(const U8* seen, AstExprId id) noexcept { return seen != nullptr && !ast_expr_none(id) && seen[id.idx] != 0; }
+Status ast_init(AstState* ast, Arena* arena, SymTab* syms) noexcept;
+AstExprId ast_add_expr(AstState* ast, ExprOp op, I64 payload) noexcept;
+AstExprId ast_add_local(AstState* ast, SymId name) noexcept;
+AstStmtId ast_add_stmt(AstState* ast, AstStmtOp op) noexcept;
+Status ast_add_arg(AstState* ast, AstExprId expr, SymId pred) noexcept;
+AstRoutineId ast_add_routine(AstState* ast, SymId name) noexcept;
+AstSpriteId ast_add_sprite(AstState* ast, SymId name) noexcept;
+AstClassId ast_add_class(AstState* ast, SymId name) noexcept;
+AstBufId ast_add_buf(AstState* ast, SymId name) noexcept;
+Status ast_add_param(AstState* ast, SymId name) noexcept;
+Status ast_add_slot(AstState* ast, SymId sprite, SymId var_name) noexcept;
+Status ast_layout_classes(AstState* ast) noexcept;
+AstRoutineId ast_find_routine(const AstState* ast, SymId name) noexcept;
+AstSpriteId ast_find_sprite(const AstState* ast, SymId name) noexcept;
+AstClassId ast_find_class(const AstState* ast, SymId name) noexcept;
+AstBufId ast_find_buf(const AstState* ast, SymId name) noexcept;
+AstSlotId ast_find_slot(const AstState* ast, SymId sprite_name, SymId var_name) noexcept;
+Status ast_typecheck(AstState* ast, ParseError* error) noexcept;
+Bool ast_expr_none(AstExprId id) noexcept;
+Bool ast_stmt_none(AstStmtId id) noexcept;
+Bool ast_routine_none(AstRoutineId id) noexcept;
+Bool ast_sprite_none(AstSpriteId id) noexcept;
+Bool ast_class_none(AstClassId id) noexcept;
+Bool ast_buf_none(AstBufId id) noexcept;
+Bool ast_slot_none(AstSlotId id) noexcept;
+Bool operator==(AstExprId a, AstExprId b) noexcept;
+Bool operator!=(AstExprId a, AstExprId b) noexcept;
+Bool operator==(AstStmtId a, AstStmtId b) noexcept;
+Bool operator!=(AstStmtId a, AstStmtId b) noexcept;
+Bool operator==(AstRoutineId a, AstRoutineId b) noexcept;
+Bool operator!=(AstRoutineId a, AstRoutineId b) noexcept;
+Bool operator==(AstSpriteId a, AstSpriteId b) noexcept;
+Bool operator!=(AstSpriteId a, AstSpriteId b) noexcept;
+Bool operator==(AstClassId a, AstClassId b) noexcept;
+Bool operator!=(AstClassId a, AstClassId b) noexcept;
+Bool operator==(AstBufId a, AstBufId b) noexcept;
+Bool operator!=(AstBufId a, AstBufId b) noexcept;
+Bool operator==(AstSlotId a, AstSlotId b) noexcept;
+Bool operator!=(AstSlotId a, AstSlotId b) noexcept;
+Bool operator==(AstParamId a, AstParamId b) noexcept;
+Bool operator!=(AstParamId a, AstParamId b) noexcept;
+Bool operator==(AstArgId a, AstArgId b) noexcept;
+Bool operator!=(AstArgId a, AstArgId b) noexcept;
+Bool ast_expr_live(const AstState* ast, AstExprId id) noexcept;
+Bool ast_stmt_live(const AstState* ast, AstStmtId id) noexcept;
+Bool ast_routine_live(const AstState* ast, AstRoutineId id) noexcept;
+Bool ast_sprite_live(const AstState* ast, AstSpriteId id) noexcept;
+Bool ast_class_live(const AstState* ast, AstClassId id) noexcept;
+Bool ast_buf_live(const AstState* ast, AstBufId id) noexcept;
+Bool ast_param_live(const AstState* ast, AstParamId id) noexcept;
+Bool ast_slot_live(const AstState* ast, AstSlotId id) noexcept;
+Bool ast_arg_live(const AstState* ast, AstArgId id) noexcept;
+AstParamId ast_last_param(const AstState* ast) noexcept;
+AstSlotId ast_last_slot(const AstState* ast) noexcept;
+U8 ast_expr_op(const AstState* ast, AstExprId id) noexcept;
+U8 ast_expr_kind(const AstState* ast, AstExprId id) noexcept;
+U8 ast_expr_type(const AstState* ast, AstExprId id) noexcept;
+I64 ast_expr_payload(const AstState* ast, AstExprId id) noexcept;
+SymId ast_expr_name(const AstState* ast, AstExprId id) noexcept;
+AstExprId ast_expr_a(const AstState* ast, AstExprId id) noexcept;
+AstExprId ast_expr_b(const AstState* ast, AstExprId id) noexcept;
+AstExprId ast_expr_select_alt(const AstState* ast, AstExprId id) noexcept;
+AstSlotId ast_expr_slot(const AstState* ast, AstExprId id) noexcept;
+AstBufId ast_expr_buf(const AstState* ast, AstExprId id) noexcept;
+Void ast_set_expr_kind(AstState* ast, AstExprId id, U8 kind) noexcept;
+Void ast_set_expr_type(AstState* ast, AstExprId id, U8 type) noexcept;
+Void ast_set_expr_payload(AstState* ast, AstExprId id, I64 payload) noexcept;
+Void ast_set_expr_name(AstState* ast, AstExprId id, SymId name) noexcept;
+Void ast_set_expr_a(AstState* ast, AstExprId id, AstExprId a) noexcept;
+Void ast_set_expr_b(AstState* ast, AstExprId id, AstExprId b) noexcept;
+Void ast_set_expr_select_alt(AstState* ast, AstExprId id, AstExprId alt) noexcept;
+Void ast_set_expr_slot(AstState* ast, AstExprId id, AstSlotId slot) noexcept;
+Void ast_set_expr_buf(AstState* ast, AstExprId id, AstBufId buf) noexcept;
+U8 ast_stmt_op(const AstState* ast, AstStmtId id) noexcept;
+SymId ast_stmt_dst(const AstState* ast, AstStmtId id) noexcept;
+AstSlotId ast_stmt_slot(const AstState* ast, AstStmtId id) noexcept;
+AstExprId ast_stmt_a_expr(const AstState* ast, AstStmtId id) noexcept;
+AstExprId ast_stmt_b_expr(const AstState* ast, AstStmtId id) noexcept;
+AstExprId ast_stmt_c_expr(const AstState* ast, AstStmtId id) noexcept;
+AstStmtId ast_stmt_b_stmt(const AstState* ast, AstStmtId id) noexcept;
+AstStmtId ast_stmt_c_stmt(const AstState* ast, AstStmtId id) noexcept;
+AstBufId ast_stmt_c_buf(const AstState* ast, AstStmtId id) noexcept;
+AstClassId ast_stmt_c_class(const AstState* ast, AstStmtId id) noexcept;
+SymId ast_stmt_sym(const AstState* ast, AstStmtId id) noexcept;
+AstStmtId ast_stmt_next(const AstState* ast, AstStmtId id) noexcept;
+AstArgId ast_stmt_arg_begin(const AstState* ast, AstStmtId id) noexcept;
+U32 ast_stmt_arg_count(const AstState* ast, AstStmtId id) noexcept;
+U8 ast_stmt_type(const AstState* ast, AstStmtId id) noexcept;
+U8 ast_stmt_bt(const AstState* ast, AstStmtId id) noexcept;
+Void ast_set_stmt_dst(AstState* ast, AstStmtId id, SymId dst) noexcept;
+Void ast_set_stmt_slot(AstState* ast, AstStmtId id, AstSlotId slot) noexcept;
+Void ast_set_stmt_a_expr(AstState* ast, AstStmtId id, AstExprId expr) noexcept;
+Void ast_set_stmt_b_expr(AstState* ast, AstStmtId id, AstExprId expr) noexcept;
+Void ast_set_stmt_c_expr(AstState* ast, AstStmtId id, AstExprId expr) noexcept;
+Void ast_set_stmt_b_stmt(AstState* ast, AstStmtId id, AstStmtId next) noexcept;
+Void ast_set_stmt_c_stmt(AstState* ast, AstStmtId id, AstStmtId next) noexcept;
+Void ast_set_stmt_c_buf(AstState* ast, AstStmtId id, AstBufId buf) noexcept;
+Void ast_set_stmt_c_class(AstState* ast, AstStmtId id, AstClassId cls) noexcept;
+Void ast_set_stmt_sym(AstState* ast, AstStmtId id, SymId name) noexcept;
+Void ast_set_stmt_next(AstState* ast, AstStmtId id, AstStmtId next) noexcept;
+Void ast_set_stmt_arg_begin(AstState* ast, AstStmtId id, AstArgId begin) noexcept;
+Void ast_set_stmt_arg_count(AstState* ast, AstStmtId id, U32 count) noexcept;
+Void ast_set_stmt_type(AstState* ast, AstStmtId id, U8 type) noexcept;
+Void ast_set_stmt_bt(AstState* ast, AstStmtId id, U8 bt) noexcept;
+AstExprId ast_arg_expr(const AstState* ast, AstArgId id) noexcept;
+SymId ast_arg_pred(const AstState* ast, AstArgId id) noexcept;
+SymId ast_routine_name(const AstState* ast, AstRoutineId id) noexcept;
+AstParamId ast_routine_param_begin(const AstState* ast, AstRoutineId id) noexcept;
+U32 ast_routine_param_count(const AstState* ast, AstRoutineId id) noexcept;
+AstStmtId ast_routine_entry(const AstState* ast, AstRoutineId id) noexcept;
+U8 ast_routine_result(const AstState* ast, AstRoutineId id) noexcept;
+Void ast_set_routine_result(AstState* ast, AstRoutineId id, U8 result) noexcept;
+Void ast_set_routine_param_begin(AstState* ast, AstRoutineId id, AstParamId begin) noexcept;
+Void ast_set_routine_entry(AstState* ast, AstRoutineId id, AstStmtId entry) noexcept;
+SymId ast_sprite_name(const AstState* ast, AstSpriteId id) noexcept;
+AstParamId ast_sprite_param_begin(const AstState* ast, AstSpriteId id) noexcept;
+U32 ast_sprite_param_count(const AstState* ast, AstSpriteId id) noexcept;
+AstSlotId ast_sprite_slot_begin(const AstState* ast, AstSpriteId id) noexcept;
+U32 ast_sprite_slot_count(const AstState* ast, AstSpriteId id) noexcept;
+AstStmtId ast_sprite_entry(const AstState* ast, AstSpriteId id) noexcept;
+AstClassId ast_sprite_class(const AstState* ast, AstSpriteId id) noexcept;
+SymId ast_sprite_class_name(const AstState* ast, AstSpriteId id) noexcept;
+AstSpriteId ast_main_sprite(const AstState* ast) noexcept;
+Void ast_set_sprite_class_name(AstState* ast, AstSpriteId id, SymId name) noexcept;
+Void ast_set_sprite_param_begin(AstState* ast, AstSpriteId id, AstParamId begin) noexcept;
+Void ast_add_sprite_param(AstState* ast, AstSpriteId id) noexcept;
+Void ast_add_routine_param(AstState* ast, AstRoutineId id) noexcept;
+Void ast_set_sprite_entry(AstState* ast, AstSpriteId id, AstStmtId entry) noexcept;
+Void ast_set_sprite_class(AstState* ast, AstSpriteId id, AstClassId cls) noexcept;
+Void ast_set_sprite_slot_begin(AstState* ast, AstSpriteId id, AstSlotId begin) noexcept;
+Void ast_set_sprite_slot_count(AstState* ast, AstSpriteId id, U32 count) noexcept;
+Void ast_add_sprite_slot(AstState* ast, AstSpriteId id) noexcept;
+Void ast_set_main_sprite(AstState* ast, AstSpriteId id) noexcept;
+SymId ast_class_name(const AstState* ast, AstClassId id) noexcept;
+U32 ast_class_slot_count(const AstState* ast, AstClassId id) noexcept;
+SymId ast_buf_name(const AstState* ast, AstBufId id) noexcept;
+U8 ast_buf_bt(const AstState* ast, AstBufId id) noexcept;
+U8 ast_buf_kind(const AstState* ast, AstBufId id) noexcept;
+U32 ast_buf_size(const AstState* ast, AstBufId id) noexcept;
+Void ast_set_buf_bt(AstState* ast, AstBufId id, U8 bt) noexcept;
+Void ast_set_buf_kind(AstState* ast, AstBufId id, U8 kind) noexcept;
+Void ast_set_buf_size(AstState* ast, AstBufId id, U32 size) noexcept;
+SymId ast_param_name(const AstState* ast, AstParamId id) noexcept;
+U8 ast_param_type(const AstState* ast, AstParamId id) noexcept;
+AstClassId ast_param_class(const AstState* ast, AstParamId id) noexcept;
+SymId ast_param_class_name(const AstState* ast, AstParamId id) noexcept;
+U8 ast_param_bt(const AstState* ast, AstParamId id) noexcept;
+Void ast_set_param_type(AstState* ast, AstParamId id, U8 type) noexcept;
+Void ast_set_param_class(AstState* ast, AstParamId id, AstClassId cls) noexcept;
+Void ast_set_param_class_name(AstState* ast, AstParamId id, SymId name) noexcept;
+Void ast_set_param_bt(AstState* ast, AstParamId id, U8 bt) noexcept;
+AstSpriteId ast_slot_sprite(const AstState* ast, AstSlotId id) noexcept;
+SymId ast_slot_owner_name(const AstState* ast, AstSlotId id) noexcept;
+SymId ast_slot_name(const AstState* ast, AstSlotId id) noexcept;
+AstClassId ast_slot_class(const AstState* ast, AstSlotId id) noexcept;
+U32 ast_slot_offset(const AstState* ast, AstSlotId id) noexcept;
+U8 ast_slot_type(const AstState* ast, AstSlotId id) noexcept;
+U8 ast_slot_bt(const AstState* ast, AstSlotId id) noexcept;
+I64 ast_slot_init_data(const AstState* ast, AstSlotId id) noexcept;
+U8 ast_slot_init_kind(const AstState* ast, AstSlotId id) noexcept;
+Void ast_set_slot_sprite(AstState* ast, AstSlotId id, AstSpriteId sprite) noexcept;
+Void ast_set_slot_type(AstState* ast, AstSlotId id, U8 type) noexcept;
+Void ast_set_slot_bt(AstState* ast, AstSlotId id, U8 bt) noexcept;
+Void ast_set_slot_init_data(AstState* ast, AstSlotId id, I64 data) noexcept;
+Void ast_set_slot_init_kind(AstState* ast, AstSlotId id, U8 kind) noexcept;
+AstArgId ast_arg_end(const AstState* ast) noexcept;
+AstParamId ast_param_end(const AstState* ast) noexcept;
+Void ast_stmt_mark(U8* seen, AstStmtId id) noexcept;
+Bool ast_stmt_marked(const U8* seen, AstStmtId id) noexcept;
+Void ast_expr_mark(U8* seen, AstExprId id) noexcept;
+Bool ast_expr_marked(const U8* seen, AstExprId id) noexcept;
+AstExprId ast_expr_first(const AstState* ast) noexcept;
+AstStmtId ast_stmt_first(const AstState* ast) noexcept;
+AstRoutineId ast_routine_first(const AstState* ast) noexcept;
+AstSpriteId ast_sprite_first(const AstState* ast) noexcept;
+AstClassId ast_class_first(const AstState* ast) noexcept;
+AstBufId ast_buf_first(const AstState* ast) noexcept;
+AstParamId ast_param_first(const AstState* ast) noexcept;
+AstSlotId ast_slot_first(const AstState* ast) noexcept;
+AstArgId ast_arg_first(const AstState* ast) noexcept;
+AstExprId ast_next_expr(const AstState* ast, AstExprId id) noexcept;
+AstStmtId ast_next_stmt(const AstState* ast, AstStmtId id) noexcept;
+AstRoutineId ast_next_routine(const AstState* ast, AstRoutineId id) noexcept;
+AstSpriteId ast_next_sprite(const AstState* ast, AstSpriteId id) noexcept;
+AstClassId ast_next_class(const AstState* ast, AstClassId id) noexcept;
+AstBufId ast_next_buf(const AstState* ast, AstBufId id) noexcept;
+AstParamId ast_next_param(const AstState* ast, AstParamId id) noexcept;
+AstSlotId ast_next_slot(const AstState* ast, AstSlotId id) noexcept;
+AstArgId ast_next_arg(const AstState* ast, AstArgId id) noexcept;
+AstParamId ast_routine_param_first(const AstState* ast, AstRoutineId routine) noexcept;
+AstParamId ast_sprite_param_first(const AstState* ast, AstSpriteId sprite) noexcept;
+AstParamId ast_routine_param_next(const AstState* ast, AstRoutineId routine, AstParamId id) noexcept;
+AstParamId ast_sprite_param_next(const AstState* ast, AstSpriteId sprite, AstParamId id) noexcept;
+AstArgId ast_stmt_arg_first(const AstState* ast, AstStmtId stmt) noexcept;
+AstArgId ast_stmt_arg_next(const AstState* ast, AstStmtId stmt, AstArgId id) noexcept;
+Bool ast_routine_too_many(const AstState* ast) noexcept;
+Bool ast_sprite_too_many(const AstState* ast) noexcept;
+Bool ast_param_none(AstParamId id) noexcept;
+Bool ast_arg_none(AstArgId id) noexcept;
+AstStmtId ast_stmt_cursor(const AstState* ast) noexcept;
+Void ast_expr_store(Void* table, U32 bytes, AstExprId id, const Void* value) noexcept;
+Void ast_expr_load(const Void* table, U32 bytes, AstExprId id, Void* value) noexcept;
+Void ast_stmt_store(Void* table, U32 bytes, AstStmtId id, const Void* value) noexcept;
+Void ast_stmt_load(const Void* table, U32 bytes, AstStmtId id, Void* value) noexcept;
 
 } // namespace pe

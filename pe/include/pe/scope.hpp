@@ -15,27 +15,63 @@ enum class DeclKind : U8 { Param = 0, Local = 1, Slot = 2, Class = 3, Routine = 
 enum class EdgeLabel : U8 { Parent = 0 };
 
 struct ScopeId {
+private:
     U32 idx;
+    constexpr explicit ScopeId(U32 v) : idx(v) {}
+    friend struct ScopeStore;
+    friend struct AstStore;
+public:
+    constexpr ScopeId() : idx(id_none()) {}
 };
 
 struct DefId {
+private:
     U32 idx;
+    constexpr explicit DefId(U32 v) : idx(v) {}
+    friend struct ScopeStore;
+    friend struct AstStore;
+public:
+    constexpr DefId() : idx(id_none()) {}
 };
 
 struct UseId {
+private:
     U32 idx;
+    constexpr explicit UseId(U32 v) : idx(v) {}
+    friend struct ScopeStore;
+    friend struct AstStore;
+public:
+    constexpr UseId() : idx(id_none()) {}
 };
 
 struct EdgeId {
+private:
     U32 idx;
+    constexpr explicit EdgeId(U32 v) : idx(v) {}
+    friend struct ScopeStore;
+    friend struct AstStore;
+public:
+    constexpr EdgeId() : idx(id_none()) {}
 };
 
 struct UnitId {
+private:
     U32 idx;
+    constexpr explicit UnitId(U32 v) : idx(v) {}
+    friend struct ScopeStore;
+    friend struct AstStore;
+public:
+    constexpr UnitId() : idx(id_none()) {}
 };
 
 struct DefTarget {
+private:
     U32 idx;
+    constexpr explicit DefTarget(U32 v) : idx(v) {}
+    friend struct ScopeStore;
+    friend struct AstStore;
+public:
+    constexpr DefTarget() : idx(id_none()) {}
 };
 
 struct ScopeGraph {
@@ -77,50 +113,42 @@ struct ScopeGraph {
 };
 
 Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
-Status scope_build(Ast* ast, ParseError* error) noexcept;
-DefId scope_resolve(const Ast* ast, ScopeId scope, SymId name, NameNs ns) noexcept;
-Bool scope_name_type(const Ast* ast, ScopeId scope, SymId name, U8* type) noexcept;
-Bool scope_name_class(const Ast* ast, ScopeId scope, SymId name, AstClassId* cls) noexcept;
-ScopeId scope_unit(const Ast* ast, U8 unit_kind, UnitId unit) noexcept;
-inline constexpr ScopeId kNoScope{kNone};
-inline constexpr DefId kNoDef{kNone};
-inline constexpr UseId kNoUse{kNone};
-inline constexpr EdgeId kNoEdge{kNone};
-inline constexpr UnitId kNoUnit{kNone};
-inline constexpr DefTarget kNoDefTarget{kNone};
-inline Bool scope_none(ScopeId id) noexcept { return id.idx == kNone; }
-inline Bool def_none(DefId id) noexcept { return id.idx == kNone; }
-inline Bool use_none(UseId id) noexcept { return id.idx == kNone; }
-inline Bool edge_none(EdgeId id) noexcept { return id.idx == kNone; }
-inline Bool unit_none(UnitId id) noexcept { return id.idx == kNone; }
-inline Bool operator==(ScopeId a, ScopeId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(ScopeId a, ScopeId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(DefId a, DefId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(DefId a, DefId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(UseId a, UseId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(UseId a, UseId b) noexcept { return a.idx != b.idx; }
-inline ScopeId scope_id(U32 idx) noexcept { return ScopeId{idx}; }
-inline DefId def_id(U32 idx) noexcept { return DefId{idx}; }
-inline UseId use_id(U32 idx) noexcept { return UseId{idx}; }
-inline EdgeId edge_id(U32 idx) noexcept { return EdgeId{idx}; }
-inline UnitId unit_id(U32 idx) noexcept { return UnitId{idx}; }
-inline DefTarget def_target(U32 idx) noexcept { return DefTarget{idx}; }
-inline DefTarget def_target_stmt(AstStmtId id) noexcept { return DefTarget{id.idx}; }
-inline DefTarget def_target_param(AstParamId id) noexcept { return DefTarget{id.idx}; }
-inline DefTarget def_target_slot(AstSlotId id) noexcept { return DefTarget{id.idx}; }
-inline DefTarget def_target_class(AstClassId id) noexcept { return DefTarget{id.idx}; }
-inline DefTarget def_target_routine(AstRoutineId id) noexcept { return DefTarget{id.idx}; }
-inline DefTarget def_target_sprite(AstSpriteId id) noexcept { return DefTarget{id.idx}; }
-inline DefTarget def_target_buf(AstBufId id) noexcept { return DefTarget{id.idx}; }
-inline AstStmtId def_target_as_stmt(DefTarget t) noexcept { return AstStmtId{t.idx}; }
-inline AstParamId def_target_as_param(DefTarget t) noexcept { return AstParamId{t.idx}; }
-inline AstSlotId def_target_as_slot(DefTarget t) noexcept { return AstSlotId{t.idx}; }
-inline AstClassId def_target_as_class(DefTarget t) noexcept { return AstClassId{t.idx}; }
-inline UnitId unit_from_routine(AstRoutineId id) noexcept { return UnitId{id.idx}; }
-inline UnitId unit_from_sprite(AstSpriteId id) noexcept { return UnitId{id.idx}; }
-inline AstRoutineId unit_as_routine(UnitId id) noexcept { return AstRoutineId{id.idx}; }
-inline AstSpriteId unit_as_sprite(UnitId id) noexcept { return AstSpriteId{id.idx}; }
-inline Bool scope_live(const ScopeGraph* graph, ScopeId id) noexcept { return graph != nullptr && id.idx < graph->scope_count; }
-inline Bool def_live(const ScopeGraph* graph, DefId id) noexcept { return graph != nullptr && id.idx < graph->decl_count; }
+Status scope_build(AstState* ast, ParseError* error) noexcept;
+DefId scope_resolve(const AstState* ast, ScopeId scope, SymId name, NameNs ns) noexcept;
+Bool scope_name_type(const AstState* ast, ScopeId scope, SymId name, U8* type) noexcept;
+Bool scope_name_class(const AstState* ast, ScopeId scope, SymId name, AstClassId* cls) noexcept;
+ScopeId scope_unit(const AstState* ast, U8 unit_kind, UnitId unit) noexcept;
+Bool scope_none(ScopeId id) noexcept;
+Bool def_none(DefId id) noexcept;
+Bool use_none(UseId id) noexcept;
+Bool edge_none(EdgeId id) noexcept;
+Bool unit_none(UnitId id) noexcept;
+Bool operator==(ScopeId a, ScopeId b) noexcept;
+Bool operator!=(ScopeId a, ScopeId b) noexcept;
+Bool operator==(DefId a, DefId b) noexcept;
+Bool operator!=(DefId a, DefId b) noexcept;
+Bool operator==(UseId a, UseId b) noexcept;
+Bool operator!=(UseId a, UseId b) noexcept;
+DefTarget def_target_stmt(AstStmtId id) noexcept;
+DefTarget def_target_param(AstParamId id) noexcept;
+DefTarget def_target_slot(AstSlotId id) noexcept;
+DefTarget def_target_class(AstClassId id) noexcept;
+DefTarget def_target_routine(AstRoutineId id) noexcept;
+DefTarget def_target_sprite(AstSpriteId id) noexcept;
+DefTarget def_target_buf(AstBufId id) noexcept;
+AstStmtId def_target_as_stmt(DefTarget t) noexcept;
+AstParamId def_target_as_param(DefTarget t) noexcept;
+AstSlotId def_target_as_slot(DefTarget t) noexcept;
+AstClassId def_target_as_class(DefTarget t) noexcept;
+UnitId unit_from_routine(AstRoutineId id) noexcept;
+UnitId unit_from_sprite(AstSpriteId id) noexcept;
+AstRoutineId unit_as_routine(UnitId id) noexcept;
+AstSpriteId unit_as_sprite(UnitId id) noexcept;
+Bool scope_live(const ScopeGraph* graph, ScopeId id) noexcept;
+Bool def_live(const ScopeGraph* graph, DefId id) noexcept;
+ScopeId scope_first(const ScopeGraph* graph) noexcept;
+ScopeId scope_next(const ScopeGraph* graph, ScopeId id) noexcept;
+DefId def_first(const ScopeGraph* graph) noexcept;
+DefId def_next(const ScopeGraph* graph, DefId id) noexcept;
 
 } // namespace pe

@@ -41,12 +41,12 @@ static Status piece_grow_add(PieceTable* table, U32 need) noexcept {
 }
 
 static U32 piece_height(const PieceTable* table, U32 root) noexcept {
-    if (root == kNone) return 0;
+    if (root == id_none()) return 0;
     return table->nodes[root].height;
 }
 
 static U32 piece_span(const PieceTable* table, U32 root) noexcept {
-    if (root == kNone) return 0;
+    if (root == id_none()) return 0;
     return table->nodes[root].span;
 }
 
@@ -66,28 +66,28 @@ static Status piece_make(PieceTable* table, Piece piece, U32 left, U32 right, U3
 
 static Status piece_join(PieceTable* table, U32 left, Piece piece, U32 right, U32* out) noexcept {
     if (piece.len == 0) {
-        if (left == kNone) {
+        if (left == id_none()) {
             *out = right;
             return Status::Ok;
         }
-        if (right == kNone) {
+        if (right == id_none()) {
             *out = left;
             return Status::Ok;
         }
     }
-    U32 node = kNone;
+    U32 node = id_none();
     if (piece_make(table, piece, left, right, &node) != Status::Ok) return Status::Full;
     I32 bal = static_cast<I32>(piece_height(table, left)) - static_cast<I32>(piece_height(table, right));
     if (bal > 1) {
         PieceNode l = table->nodes[left];
         if (piece_height(table, l.left) >= piece_height(table, l.right)) {
-            U32 new_right = kNone;
+            U32 new_right = id_none();
             if (piece_join(table, l.right, piece, right, &new_right) != Status::Ok) return Status::Full;
             return piece_make(table, l.piece, l.left, new_right, out);
         }
         PieceNode lr = table->nodes[l.right];
-        U32 new_left = kNone;
-        U32 new_right = kNone;
+        U32 new_left = id_none();
+        U32 new_right = id_none();
         if (piece_make(table, l.piece, l.left, lr.left, &new_left) != Status::Ok) return Status::Full;
         if (piece_join(table, lr.right, piece, right, &new_right) != Status::Ok) return Status::Full;
         return piece_make(table, lr.piece, new_left, new_right, out);
@@ -95,13 +95,13 @@ static Status piece_join(PieceTable* table, U32 left, Piece piece, U32 right, U3
     if (bal < -1) {
         PieceNode r = table->nodes[right];
         if (piece_height(table, r.right) >= piece_height(table, r.left)) {
-            U32 new_left = kNone;
+            U32 new_left = id_none();
             if (piece_join(table, left, piece, r.left, &new_left) != Status::Ok) return Status::Full;
             return piece_make(table, r.piece, new_left, r.right, out);
         }
         PieceNode rl = table->nodes[r.left];
-        U32 new_left = kNone;
-        U32 new_right = kNone;
+        U32 new_left = id_none();
+        U32 new_right = id_none();
         if (piece_join(table, left, piece, rl.left, &new_left) != Status::Ok) return Status::Full;
         if (piece_make(table, r.piece, rl.right, r.right, &new_right) != Status::Ok) return Status::Full;
         return piece_make(table, rl.piece, new_left, new_right, out);
@@ -111,31 +111,31 @@ static Status piece_join(PieceTable* table, U32 left, Piece piece, U32 right, U3
 }
 
 static Status piece_concat(PieceTable* table, U32 left, U32 right, U32* out) noexcept {
-    if (left == kNone) {
+    if (left == id_none()) {
         *out = right;
         return Status::Ok;
     }
-    if (right == kNone) {
+    if (right == id_none()) {
         *out = left;
         return Status::Ok;
     }
     PieceNode r = table->nodes[right];
-    U32 joined_left = kNone;
+    U32 joined_left = id_none();
     if (piece_concat(table, left, r.left, &joined_left) != Status::Ok) return Status::Full;
     return piece_join(table, joined_left, r.piece, r.right, out);
 }
 
 static Status piece_split(PieceTable* table, U32 root, U32 addr, U32* left, U32* right) noexcept {
-    if (root == kNone) {
-        *left = kNone;
-        *right = kNone;
+    if (root == id_none()) {
+        *left = id_none();
+        *right = id_none();
         return Status::Ok;
     }
     PieceNode node = table->nodes[root];
     U32 left_span = piece_span(table, node.left);
     if (addr < left_span) {
-        U32 l = kNone;
-        U32 r = kNone;
+        U32 l = id_none();
+        U32 r = id_none();
         if (piece_split(table, node.left, addr, &l, &r) != Status::Ok) return Status::Full;
         *left = l;
         return piece_join(table, r, node.piece, node.right, right);
@@ -148,13 +148,13 @@ static Status piece_split(PieceTable* table, U32 root, U32 addr, U32* left, U32*
         after.start += off;
         after.len = node.piece.len - off;
         if (before.len == 0) *left = node.left;
-        else if (piece_join(table, node.left, before, kNone, left) != Status::Ok) return Status::Full;
+        else if (piece_join(table, node.left, before, id_none(), left) != Status::Ok) return Status::Full;
         if (after.len == 0) *right = node.right;
-        else if (piece_join(table, kNone, after, node.right, right) != Status::Ok) return Status::Full;
+        else if (piece_join(table, id_none(), after, node.right, right) != Status::Ok) return Status::Full;
         return Status::Ok;
     }
-    U32 l = kNone;
-    U32 r = kNone;
+    U32 l = id_none();
+    U32 r = id_none();
     if (piece_split(table, node.right, addr - left_span - node.piece.len, &l, &r) != Status::Ok) return Status::Full;
     if (piece_join(table, node.left, node.piece, l, left) != Status::Ok) return Status::Full;
     *right = r;
@@ -170,7 +170,7 @@ Status piece_init(PieceTable* table, Arena* arena) noexcept {
     if (table == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(table, 0, sizeof(PieceTable));
     table->arena = arena;
-    table->root = kNone;
+    table->root = id_none();
     return Status::Ok;
 }
 
@@ -178,7 +178,7 @@ U32 piece_length(const PieceTable* table, U32 root) noexcept { return piece_span
 
 Status piece_get(const PieceTable* table, U32 root, U32 addr, Cell* out) noexcept {
     if (table == nullptr || out == nullptr) return Status::BadArg;
-    while (root != kNone) {
+    while (root != id_none()) {
         PieceNode node = table->nodes[root];
         U32 left_span = piece_span(table, node.left);
         if (addr < left_span) {
@@ -207,16 +207,16 @@ static Status piece_append_cell(PieceTable* table, Cell value, Piece* piece) noe
 Status piece_set(PieceTable* table, U32 root, U32 addr, Cell value, U32* next_root) noexcept {
     if (table == nullptr || next_root == nullptr) return Status::BadArg;
     if (addr >= piece_span(table, root)) return Status::NotFound;
-    U32 left = kNone;
-    U32 rest = kNone;
-    U32 mid = kNone;
-    U32 right = kNone;
+    U32 left = id_none();
+    U32 rest = id_none();
+    U32 mid = id_none();
+    U32 right = id_none();
     if (piece_split(table, root, addr, &left, &rest) != Status::Ok) return Status::Full;
     if (piece_split(table, rest, 1, &mid, &right) != Status::Ok) return Status::Full;
     Piece piece{};
     if (piece_append_cell(table, value, &piece) != Status::Ok) return Status::Full;
-    U32 with_left = kNone;
-    if (piece_join(table, left, piece, kNone, &with_left) != Status::Ok) return Status::Full;
+    U32 with_left = id_none();
+    if (piece_join(table, left, piece, id_none(), &with_left) != Status::Ok) return Status::Full;
     return piece_concat(table, with_left, right, next_root);
 }
 
@@ -225,7 +225,7 @@ Status piece_push(PieceTable* table, U32 root, Cell value, U32* next_root, U32* 
     Piece piece{};
     if (piece_append_cell(table, value, &piece) != Status::Ok) return Status::Full;
     *addr = piece_span(table, root);
-    return piece_join(table, root, piece, kNone, next_root);
+    return piece_join(table, root, piece, id_none(), next_root);
 }
 
 Status piece_rebuild(PieceTable* table, const Cell* cells, U32 count, U32* root) noexcept {
@@ -237,16 +237,16 @@ Status piece_rebuild(PieceTable* table, const Cell* cells, U32 count, U32* root)
     table->node_count = 0;
     table->length = count;
     if (count == 0) {
-        *root = kNone;
-        table->root = kNone;
+        *root = id_none();
+        table->root = id_none();
         return Status::Ok;
     }
     Piece piece{};
     piece.buf = static_cast<U8>(PieceBuf::Orig);
     piece.start = 0;
     piece.len = count;
-    U32 next = kNone;
-    if (piece_make(table, piece, kNone, kNone, &next) != Status::Ok) return Status::Full;
+    U32 next = id_none();
+    if (piece_make(table, piece, id_none(), id_none(), &next) != Status::Ok) return Status::Full;
     table->root = next;
     *root = next;
     return Status::Ok;
@@ -264,7 +264,7 @@ Status piece_load_text(PieceTable* table, const Char* text, U32 len) noexcept {
     table->orig[start + len].kind = 0;
     table->orig_len = start + len;
     if (len == 0) {
-        table->root = kNone;
+        table->root = id_none();
         table->length = 0;
         return Status::Ok;
     }
@@ -272,8 +272,8 @@ Status piece_load_text(PieceTable* table, const Char* text, U32 len) noexcept {
     piece.buf = static_cast<U8>(PieceBuf::Orig);
     piece.start = start;
     piece.len = len;
-    U32 root = kNone;
-    if (piece_make(table, piece, kNone, kNone, &root) != Status::Ok) return Status::Full;
+    U32 root = id_none();
+    if (piece_make(table, piece, id_none(), id_none(), &root) != Status::Ok) return Status::Full;
     table->root = root;
     table->length = len;
     return Status::Ok;
@@ -286,7 +286,7 @@ Status piece_append_text(PieceTable* table, U32 root, const Char* text, U32 len,
         Cell cell{};
         cell.data = static_cast<U8>(text[i]);
         U32 addr = 0;
-        U32 next = kNone;
+        U32 next = id_none();
         if (piece_push(table, cur, cell, &next, &addr) != Status::Ok) return Status::Full;
         cur = next;
     }

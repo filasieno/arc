@@ -89,7 +89,7 @@ TEST(Peval, DynamicLoopResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::kNone;
+    dyn.atom = pe::id_none();
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{3, 0}};
@@ -117,7 +117,7 @@ TEST(Peval, DynamicRoutineBranchResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::kNone;
+    dyn.atom = pe::id_none();
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value zero[1] = {{0, 0}};
@@ -265,7 +265,7 @@ TEST(Peval, StaticBindSurvivesFrameEntry) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::kNone);
+    ASSERT_NE(slot, pe::id_none());
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 5;
@@ -332,7 +332,7 @@ TEST(Peval, PrintedResidualKeepsFrameSlotBind) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::kNone);
+    ASSERT_NE(slot, pe::id_none());
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 5;
@@ -472,7 +472,7 @@ TEST(Peval, FreshAllocIgnoresMainFrameBind) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::kNone);
+    ASSERT_NE(slot, pe::id_none());
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 8;
@@ -596,7 +596,7 @@ TEST(Peval, ResidualMainRemainsSprite) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    EXPECT_NE(residual.main_sprite, pe::kNone);
+    EXPECT_NE(residual.main_sprite, pe::id_none());
     EXPECT_LT(residual.main_sprite, residual.sprite_count);
     pe::arc_close(&state);
 }

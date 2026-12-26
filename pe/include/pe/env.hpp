@@ -36,10 +36,8 @@ StoreAddr env_find(const Env* env, EnvRoot root, EnvKey key) noexcept;
 Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* next_root) noexcept;
 U32 env_count(const Env* env) noexcept;
 EnvNode env_node(const Env* env, EnvRoot root) noexcept;
-inline constexpr EnvRoot kNoEnv{kNone};
-inline constexpr StoreAddr kNoAddr{kNone};
-inline Bool env_none(EnvRoot id) noexcept { return id.idx == kNone; }
-inline Bool store_addr_none(StoreAddr id) noexcept { return id.idx == kNone; }
+inline Bool env_none(EnvRoot id) noexcept { return id.idx == id_none(); }
+inline Bool store_addr_none(StoreAddr id) noexcept { return id.idx == id_none(); }
 inline Bool operator==(EnvRoot a, EnvRoot b) noexcept { return a.idx == b.idx; }
 inline Bool operator!=(EnvRoot a, EnvRoot b) noexcept { return a.idx != b.idx; }
 inline Bool operator==(EnvKey a, EnvKey b) noexcept { return a.bits == b.bits; }

@@ -459,8 +459,8 @@ TEST(Parse, ClassFieldsComeFromTargetSprites) {
     EXPECT_EQ(state.program.class_count, 2u);
     pe::U32 stream = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "stream", 6)).idx;
     pe::U32 pipe = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "pipe", 4)).idx;
-    ASSERT_NE(stream, pe::kNone);
-    ASSERT_NE(pipe, pe::kNone);
+    ASSERT_NE(stream, pe::id_none());
+    ASSERT_NE(pipe, pe::id_none());
     EXPECT_EQ(state.program.class_slot_count[stream], 1u);
     EXPECT_EQ(state.program.class_slot_count[pipe], 2u);
     pe::arc_close(&state);

@@ -2,8 +2,6 @@
 
 namespace pe {
 
-static const U32 kPrefix = 8u;
-
 static Status grow_bytes(Arena* arena, Void** ptr, U32 elem, U32 old_cap, U32 new_cap) noexcept {
     Void* next = arena_alloc(arena, static_cast<Size>(elem) * new_cap, 8);
     if (next == nullptr) return Status::Full;
@@ -35,7 +33,7 @@ static Void store_u32(Char* buf, U32 off, U32 v) noexcept { mem_copy(buf + off, 
 
 Bool sym_eq(SymId a, SymId b) noexcept { return a.off == b.off; }
 
-Bool sym_none(SymId id) noexcept { return id.off == kNone; }
+Bool sym_none(SymId id) noexcept { return id.off == id_none(); }
 
 SymId sym_from_off(U32 off) noexcept { return SymId{off}; }
 
@@ -48,7 +46,8 @@ Status sym_init(SymTab* tab, Arena* arena) noexcept {
     tab->buf_cap = 256;
     tab->buf = static_cast<Char*>(arena_alloc(arena, tab->buf_cap, 1));
     if (tab->buf == nullptr) return Status::Full;
-    tab->buf_len = kPrefix;
+    tab->prefix = 8u;
+    tab->buf_len = tab->prefix;
     return Status::Ok;
 }
 
@@ -75,12 +74,12 @@ static Status ensure_ids(SymTab* tab) noexcept {
 
 static U32 map_probe(const SymTab* tab, U32 hash, const Char* text, U32 len, Bool* hit) noexcept {
     *hit = false;
-    if (tab->map_cap == 0) return kNone;
+    if (tab->map_cap == 0) return id_none();
     U32 mask = tab->map_cap - 1u;
     U32 slot = hash & mask;
     for (U32 n = 0; n < tab->map_cap; ++n) {
         U32 dense = tab->map[slot];
-        if (dense == kNone) return slot;
+        if (dense == id_none()) return slot;
         SymId id = tab->id[dense];
         if (tab->id_hash[dense] == hash && sym_len(tab, id) == len && mem_eq(sym_text(tab, id), len, text, len)) {
             *hit = true;
@@ -88,14 +87,14 @@ static U32 map_probe(const SymTab* tab, U32 hash, const Char* text, U32 len, Boo
         }
         slot = (slot + 1u) & mask;
     }
-    return kNone;
+    return id_none();
 }
 
 static Status map_grow(SymTab* tab) noexcept {
     U32 cap = tab->map_cap == 0 ? 16u : tab->map_cap * 2u;
     U32* next = static_cast<U32*>(arena_alloc(tab->arena, sizeof(U32) * cap, 4));
     if (next == nullptr) return Status::Full;
-    for (U32 i = 0; i < cap; ++i) next[i] = kNone;
+    for (U32 i = 0; i < cap; ++i) next[i] = id_none();
     tab->map = next;
     tab->map_cap = cap;
     tab->map_count = 0;
@@ -103,21 +102,21 @@ static Status map_grow(SymTab* tab) noexcept {
     for (U32 dense = 0; dense < tab->sym_count; ++dense) {
         U32 hash = tab->id_hash[dense];
         U32 slot = hash & mask;
-        while (tab->map[slot] != kNone) slot = (slot + 1u) & mask;
+        while (tab->map[slot] != id_none()) slot = (slot + 1u) & mask;
         tab->map[slot] = dense;
-        store_u32(tab->buf, tab->id[dense].off - kPrefix, slot);
+        store_u32(tab->buf, tab->id[dense].off - tab->prefix, slot);
         tab->map_count += 1;
     }
     return Status::Ok;
 }
 
 const Char* sym_text(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || id.off == kNone || id.off < kPrefix || id.off >= tab->buf_len) return "";
+    if (tab == nullptr || id.off == id_none() || id.off < tab->prefix || id.off >= tab->buf_len) return "";
     return tab->buf + id.off;
 }
 
 U32 sym_len(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || id.off == kNone || id.off < kPrefix || id.off >= tab->buf_len) return 0;
+    if (tab == nullptr || id.off == id_none() || id.off < tab->prefix || id.off >= tab->buf_len) return 0;
     return load_u32(tab->buf, id.off - 4u);
 }
 
@@ -127,43 +126,43 @@ Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept {
 }
 
 U32 sym_index(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || id.off == kNone || id.off < kPrefix || id.off >= tab->buf_len) return kNone;
-    U32 slot = load_u32(tab->buf, id.off - kPrefix);
-    if (slot >= tab->map_cap) return kNone;
+    if (tab == nullptr || id.off == id_none() || id.off < tab->prefix || id.off >= tab->buf_len) return id_none();
+    U32 slot = load_u32(tab->buf, id.off - tab->prefix);
+    if (slot >= tab->map_cap) return id_none();
     U32 dense = tab->map[slot];
-    if (dense >= tab->sym_count || tab->id[dense].off != id.off) return kNone;
+    if (dense >= tab->sym_count || tab->id[dense].off != id.off) return id_none();
     return dense;
 }
 
 SymId sym_find(const SymTab* tab, const Char* text, U32 len) noexcept {
-    if (tab == nullptr || text == nullptr) return kNoSym;
-    if (tab->map_cap == 0) return kNoSym;
+    if (tab == nullptr || text == nullptr) return SymId{0xffffffffu};
+    if (tab->map_cap == 0) return SymId{0xffffffffu};
     Bool hit = false;
     U32 slot = map_probe(tab, hash_bytes(text, len), text, len, &hit);
-    if (!hit || slot == kNone) return kNoSym;
+    if (!hit || slot == id_none()) return SymId{0xffffffffu};
     return tab->id[tab->map[slot]];
 }
 
 SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept {
-    if (tab == nullptr || text == nullptr) return kNoSym;
+    if (tab == nullptr || text == nullptr) return SymId{0xffffffffu};
     SymId found = sym_find(tab, text, len);
-    if (found.off != kNone) return found;
+    if (found.off != id_none()) return found;
     if (tab->map_cap == 0 || (tab->map_count + 1u) * 10u >= tab->map_cap * 7u) {
-        if (map_grow(tab) != Status::Ok) return kNoSym;
+        if (map_grow(tab) != Status::Ok) return SymId{0xffffffffu};
     }
-    if (ensure_ids(tab) != Status::Ok) return kNoSym;
-    if (ensure_buf(tab, kPrefix + len) != Status::Ok) return kNoSym;
+    if (ensure_ids(tab) != Status::Ok) return SymId{0xffffffffu};
+    if (ensure_buf(tab, tab->prefix + len) != Status::Ok) return SymId{0xffffffffu};
     U32 hash = hash_bytes(text, len);
     Bool hit = false;
     U32 slot = map_probe(tab, hash, text, len, &hit);
-    if (slot == kNone || hit) return hit ? found : kNoSym;
+    if (slot == id_none() || hit) return hit ? found : SymId{0xffffffffu};
     U32 rec = tab->buf_len;
     store_u32(tab->buf, rec, slot);
     store_u32(tab->buf, rec + 4u, len);
-    mem_copy(tab->buf + rec + kPrefix, text, len);
-    tab->buf_len += kPrefix + len;
+    mem_copy(tab->buf + rec + tab->prefix, text, len);
+    tab->buf_len += tab->prefix + len;
     U32 dense = tab->sym_count++;
-    tab->id[dense] = SymId{rec + kPrefix};
+    tab->id[dense] = SymId{rec + tab->prefix};
     tab->id_hash[dense] = hash;
     tab->map[slot] = dense;
     tab->map_count += 1;

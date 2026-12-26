@@ -40,14 +40,14 @@ static I32 env_balance(const Env* env, EnvRoot root) noexcept {
 
 static Status env_rotate_right(Env* env, EnvRoot root, EnvRoot* out) noexcept {
     EnvRoot left = env->nodes[root.idx].left;
-    EnvRoot new_right = kNoEnv;
+    EnvRoot new_right = EnvRoot{0xffffffffu};
     if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, env->nodes[left.idx].right, env->nodes[root.idx].right, &new_right) != Status::Ok) return Status::Full;
     return env_make(env, env->nodes[left.idx].key, env->nodes[left.idx].addr, env->nodes[left.idx].left, new_right, out);
 }
 
 static Status env_rotate_left(Env* env, EnvRoot root, EnvRoot* out) noexcept {
     EnvRoot right = env->nodes[root.idx].right;
-    EnvRoot new_left = kNoEnv;
+    EnvRoot new_left = EnvRoot{0xffffffffu};
     if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, env->nodes[root.idx].left, env->nodes[right.idx].left, &new_left) != Status::Ok) return Status::Full;
     return env_make(env, env->nodes[right.idx].key, env->nodes[right.idx].addr, new_left, env->nodes[right.idx].right, out);
 }
@@ -57,9 +57,9 @@ static Status env_rebalance(Env* env, EnvRoot root, EnvRoot* out) noexcept {
     if (bal > 1) {
         EnvRoot left = env->nodes[root.idx].left;
         if (env_balance(env, left) < 0) {
-            EnvRoot rotated = kNoEnv;
+            EnvRoot rotated = EnvRoot{0xffffffffu};
             if (env_rotate_left(env, left, &rotated) != Status::Ok) return Status::Full;
-            EnvRoot rebuilt = kNoEnv;
+            EnvRoot rebuilt = EnvRoot{0xffffffffu};
             if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, rotated, env->nodes[root.idx].right, &rebuilt) != Status::Ok) return Status::Full;
             return env_rotate_right(env, rebuilt, out);
         }
@@ -68,9 +68,9 @@ static Status env_rebalance(Env* env, EnvRoot root, EnvRoot* out) noexcept {
     if (bal < -1) {
         EnvRoot right = env->nodes[root.idx].right;
         if (env_balance(env, right) > 0) {
-            EnvRoot rotated = kNoEnv;
+            EnvRoot rotated = EnvRoot{0xffffffffu};
             if (env_rotate_right(env, right, &rotated) != Status::Ok) return Status::Full;
-            EnvRoot rebuilt = kNoEnv;
+            EnvRoot rebuilt = EnvRoot{0xffffffffu};
             if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, env->nodes[root.idx].left, rotated, &rebuilt) != Status::Ok) return Status::Full;
             return env_rotate_left(env, rebuilt, out);
         }
@@ -95,12 +95,12 @@ StoreAddr env_find(const Env* env, EnvRoot root, EnvKey key) noexcept {
         if (key == node->key) return node->addr;
         root = key < node->key ? node->left : node->right;
     }
-    return kNoAddr;
+    return StoreAddr{0xffffffffu};
 }
 
 Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* next_root) noexcept {
     if (env == nullptr || next_root == nullptr) return Status::BadArg;
-    if (env_none(root)) return env_make(env, key, addr, kNoEnv, kNoEnv, next_root);
+    if (env_none(root)) return env_make(env, key, addr, EnvRoot{0xffffffffu}, EnvRoot{0xffffffffu}, next_root);
     const EnvNode node = env->nodes[root.idx];
     EnvRoot left = node.left;
     EnvRoot right = node.right;
@@ -111,7 +111,7 @@ Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* n
     } else {
         if (env_insert(env, node.right, key, addr, &right) != Status::Ok) return Status::Full;
     }
-    EnvRoot rebuilt = kNoEnv;
+    EnvRoot rebuilt = EnvRoot{0xffffffffu};
     if (env_make(env, node.key, stored, left, right, &rebuilt) != Status::Ok) return Status::Full;
     return env_rebalance(env, rebuilt, next_root);
 }
@@ -121,9 +121,9 @@ U32 env_count(const Env* env) noexcept { return env == nullptr ? 0 : env->count;
 EnvNode env_node(const Env* env, EnvRoot root) noexcept {
     EnvNode empty{};
     empty.key = env_key(0);
-    empty.addr = kNoAddr;
-    empty.left = kNoEnv;
-    empty.right = kNoEnv;
+    empty.addr = StoreAddr{0xffffffffu};
+    empty.left = EnvRoot{0xffffffffu};
+    empty.right = EnvRoot{0xffffffffu};
     empty.height = 0;
     if (env == nullptr || env_none(root) || root.idx >= env->count) return empty;
     return env->nodes[root.idx];

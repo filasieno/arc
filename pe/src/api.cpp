@@ -24,8 +24,8 @@ Status arc_open(ArcState* st) noexcept {
     mem_set(st, 0, sizeof(ArcState));
     Status created = arena_create(&st->arena, 1u << 20);
     if (created != Status::Ok) return created;
-    st->source_root = kNone;
-    st->saved_source_root = kNone;
+    st->source_root = id_none();
+    st->saved_source_root = id_none();
     if (piece_init(&st->source, &st->arena) != Status::Ok) return Status::Full;
     if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
     if (sym_init(&st->residual_syms, &st->arena) != Status::Ok) return Status::Full;

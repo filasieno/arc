@@ -104,39 +104,84 @@ enum StmtFlag : U32 {
 };
 
 struct IrAtomId {
+private:
     U32 idx;
+    constexpr explicit IrAtomId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrAtomId() : idx(id_none()) {}
 };
 
 struct IrStmtId {
+private:
     U32 idx;
+    constexpr explicit IrStmtId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrStmtId() : idx(id_none()) {}
 };
 
 struct IrRoutineId {
+private:
     U32 idx;
+    constexpr explicit IrRoutineId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrRoutineId() : idx(id_none()) {}
 };
 
 struct IrSpriteId {
+private:
     U32 idx;
+    constexpr explicit IrSpriteId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrSpriteId() : idx(id_none()) {}
 };
 
 struct IrClassId {
+private:
     U32 idx;
+    constexpr explicit IrClassId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrClassId() : idx(id_none()) {}
 };
 
 struct IrBufId {
+private:
     U32 idx;
+    constexpr explicit IrBufId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrBufId() : idx(id_none()) {}
 };
 
 struct IrParamId {
+private:
     U32 idx;
+    constexpr explicit IrParamId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrParamId() : idx(id_none()) {}
 };
 
 struct IrSlotId {
+private:
     U32 idx;
+    constexpr explicit IrSlotId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrSlotId() : idx(id_none()) {}
 };
 
 struct IrArgId {
+private:
     U32 idx;
+    constexpr explicit IrArgId(U32 v) : idx(v) {}
+    friend struct IrStore;
+public:
+    constexpr IrArgId() : idx(id_none()) {}
 };
 
 struct Atom {
@@ -233,7 +278,7 @@ struct Program {
 };
 
 struct Bind {
-    U32 slot;
+    IrSlotId slot;
     I64 value;
     U8 kind;
     U8 is_static;
@@ -275,204 +320,195 @@ Status program_set_br(Program* program, IrStmtId br, SymId then_name, SymId else
 
 Status program_validate(const Program* program) noexcept;
 Status program_check(Program* program) noexcept;
-inline constexpr IrAtomId kNoIrAtom{kNone};
-inline constexpr IrStmtId kNoIrStmt{kNone};
-inline constexpr IrRoutineId kNoIrRoutine{kNone};
-inline constexpr IrSpriteId kNoIrSprite{kNone};
-inline constexpr IrClassId kNoIrClass{kNone};
-inline constexpr IrBufId kNoIrBuf{kNone};
-inline constexpr IrParamId kNoIrParam{kNone};
-inline constexpr IrSlotId kNoIrSlot{kNone};
-inline constexpr IrArgId kNoIrArg{kNone};
-inline Bool ir_atom_none(IrAtomId id) noexcept { return id.idx == kNone; }
-inline Bool ir_stmt_none(IrStmtId id) noexcept { return id.idx == kNone; }
-inline Bool ir_routine_none(IrRoutineId id) noexcept { return id.idx == kNone; }
-inline Bool ir_sprite_none(IrSpriteId id) noexcept { return id.idx == kNone; }
-inline Bool ir_class_none(IrClassId id) noexcept { return id.idx == kNone; }
-inline Bool ir_buf_none(IrBufId id) noexcept { return id.idx == kNone; }
-inline Bool ir_param_none(IrParamId id) noexcept { return id.idx == kNone; }
-inline Bool ir_slot_none(IrSlotId id) noexcept { return id.idx == kNone; }
-inline Bool operator==(IrAtomId a, IrAtomId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrAtomId a, IrAtomId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrStmtId a, IrStmtId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrStmtId a, IrStmtId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrRoutineId a, IrRoutineId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrRoutineId a, IrRoutineId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrSpriteId a, IrSpriteId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrSpriteId a, IrSpriteId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrClassId a, IrClassId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrClassId a, IrClassId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrBufId a, IrBufId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrBufId a, IrBufId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrParamId a, IrParamId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrParamId a, IrParamId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrSlotId a, IrSlotId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrSlotId a, IrSlotId b) noexcept { return a.idx != b.idx; }
-inline Bool operator==(IrArgId a, IrArgId b) noexcept { return a.idx == b.idx; }
-inline Bool operator!=(IrArgId a, IrArgId b) noexcept { return a.idx != b.idx; }
-inline Bool ir_arg_none(IrArgId id) noexcept { return id.idx == kNone; }
-inline IrAtomId ir_atom_id(U32 idx) noexcept { return IrAtomId{idx}; }
-inline IrStmtId ir_stmt_id(U32 idx) noexcept { return IrStmtId{idx}; }
-inline IrRoutineId ir_routine_id(U32 idx) noexcept { return IrRoutineId{idx}; }
-inline IrSpriteId ir_sprite_id(U32 idx) noexcept { return IrSpriteId{idx}; }
-inline IrClassId ir_class_id(U32 idx) noexcept { return IrClassId{idx}; }
-inline IrBufId ir_buf_id(U32 idx) noexcept { return IrBufId{idx}; }
-inline IrParamId ir_param_id(U32 idx) noexcept { return IrParamId{idx}; }
-inline IrSlotId ir_slot_id(U32 idx) noexcept { return IrSlotId{idx}; }
-inline IrArgId ir_arg_id(U32 idx) noexcept { return IrArgId{idx}; }
-inline Bool ir_atom_live(const Program* program, IrAtomId id) noexcept { return program != nullptr && id.idx < program->atom_count; }
-inline Bool ir_stmt_live(const Program* program, IrStmtId id) noexcept { return program != nullptr && id.idx < program->stmt_count; }
-inline Bool ir_routine_live(const Program* program, IrRoutineId id) noexcept { return program != nullptr && id.idx < program->routine_count; }
-inline Bool ir_sprite_live(const Program* program, IrSpriteId id) noexcept { return program != nullptr && id.idx < program->sprite_count; }
-inline Bool ir_class_live(const Program* program, IrClassId id) noexcept { return program != nullptr && id.idx < program->class_count; }
-inline Bool ir_buf_live(const Program* program, IrBufId id) noexcept { return program != nullptr && id.idx < program->buf_count; }
-inline Bool ir_param_live(const Program* program, IrParamId id) noexcept { return program != nullptr && id.idx < program->param_count; }
-inline Bool ir_slot_live(const Program* program, IrSlotId id) noexcept { return program != nullptr && id.idx < program->slot_count; }
-inline Bool ir_arg_live(const Program* program, IrArgId id) noexcept { return program != nullptr && id.idx < program->arg_count; }
-inline IrAtomId ir_atom_first() noexcept { return IrAtomId{0}; }
-inline IrStmtId ir_stmt_first() noexcept { return IrStmtId{0}; }
-inline IrRoutineId ir_routine_first() noexcept { return IrRoutineId{0}; }
-inline IrSpriteId ir_sprite_first() noexcept { return IrSpriteId{0}; }
-inline IrClassId ir_class_first() noexcept { return IrClassId{0}; }
-inline IrBufId ir_buf_first() noexcept { return IrBufId{0}; }
-inline IrParamId ir_param_first() noexcept { return IrParamId{0}; }
-inline IrSlotId ir_slot_first() noexcept { return IrSlotId{0}; }
-inline IrArgId ir_arg_first() noexcept { return IrArgId{0}; }
-inline IrAtomId ir_atom_succ(IrAtomId id) noexcept { return IrAtomId{id.idx + 1u}; }
-inline IrStmtId ir_stmt_succ(IrStmtId id) noexcept { return IrStmtId{id.idx + 1u}; }
-inline IrRoutineId ir_routine_succ(IrRoutineId id) noexcept { return IrRoutineId{id.idx + 1u}; }
-inline IrSpriteId ir_sprite_succ(IrSpriteId id) noexcept { return IrSpriteId{id.idx + 1u}; }
-inline IrClassId ir_class_succ(IrClassId id) noexcept { return IrClassId{id.idx + 1u}; }
-inline IrBufId ir_buf_succ(IrBufId id) noexcept { return IrBufId{id.idx + 1u}; }
-inline IrParamId ir_param_succ(IrParamId id) noexcept { return IrParamId{id.idx + 1u}; }
-inline IrSlotId ir_slot_succ(IrSlotId id) noexcept { return IrSlotId{id.idx + 1u}; }
-inline IrArgId ir_arg_succ(IrArgId id) noexcept { return IrArgId{id.idx + 1u}; }
-inline IrParamId ir_last_param(const Program* program) noexcept { return program == nullptr || program->param_count == 0 ? kNoIrParam : IrParamId{program->param_count - 1u}; }
-inline IrSlotId ir_last_slot(const Program* program) noexcept { return program == nullptr || program->slot_count == 0 ? kNoIrSlot : IrSlotId{program->slot_count - 1u}; }
-inline U8 ir_atom_op(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_op[id.idx] : 0; }
-inline U8 ir_atom_kind(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_kind[id.idx] : 0; }
-inline I64 ir_atom_payload(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_payload[id.idx] : 0; }
-inline SymId ir_atom_name(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_name[id.idx] : kNoSym; }
-inline SymId ir_atom_frame(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_frame[id.idx] : kNoSym; }
-inline IrSlotId ir_atom_slot(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? IrSlotId{static_cast<U32>(program->atom_payload[id.idx])} : kNoIrSlot; }
-inline IrBufId ir_atom_buf(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? IrBufId{static_cast<U32>(program->atom_payload[id.idx])} : kNoIrBuf; }
-inline Void ir_set_atom_op(Program* program, IrAtomId id, U8 op) noexcept { if (ir_atom_live(program, id)) program->atom_op[id.idx] = op; }
-inline Void ir_set_atom_kind(Program* program, IrAtomId id, U8 kind) noexcept { if (ir_atom_live(program, id)) program->atom_kind[id.idx] = kind; }
-inline Void ir_set_atom_payload(Program* program, IrAtomId id, I64 payload) noexcept { if (ir_atom_live(program, id)) program->atom_payload[id.idx] = payload; }
-inline Void ir_set_atom_name(Program* program, IrAtomId id, SymId name) noexcept { if (ir_atom_live(program, id)) program->atom_name[id.idx] = name; }
-inline Void ir_set_atom_slot(Program* program, IrAtomId id, IrSlotId slot) noexcept { if (ir_atom_live(program, id)) program->atom_payload[id.idx] = static_cast<I64>(slot.idx); }
-inline Void ir_set_atom_buf(Program* program, IrAtomId id, IrBufId buf) noexcept { if (ir_atom_live(program, id)) program->atom_payload[id.idx] = static_cast<I64>(buf.idx); }
-inline U8 ir_stmt_op(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_op[id.idx] : 0; }
-inline SymId ir_stmt_dst(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_dst[id.idx] : kNoSym; }
-inline IrSlotId ir_stmt_slot(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrSlotId{program->stmt_slot[id.idx]} : kNoIrSlot; }
-inline IrAtomId ir_stmt_a_atom(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrAtomId{program->stmt_a[id.idx]} : kNoIrAtom; }
-inline IrAtomId ir_stmt_b_atom(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrAtomId{program->stmt_b[id.idx]} : kNoIrAtom; }
-inline IrAtomId ir_stmt_c_atom(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrAtomId{program->stmt_c[id.idx]} : kNoIrAtom; }
-inline IrStmtId ir_stmt_b_stmt(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrStmtId{program->stmt_b[id.idx]} : kNoIrStmt; }
-inline IrStmtId ir_stmt_c_stmt(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrStmtId{program->stmt_c[id.idx]} : kNoIrStmt; }
-inline IrRoutineId ir_stmt_c_routine(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrRoutineId{program->stmt_c[id.idx]} : kNoIrRoutine; }
-inline IrSpriteId ir_stmt_c_sprite(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrSpriteId{program->stmt_c[id.idx]} : kNoIrSprite; }
-inline IrClassId ir_stmt_c_class(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrClassId{program->stmt_c[id.idx]} : kNoIrClass; }
-inline IrBufId ir_stmt_c_buf(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrBufId{program->stmt_c[id.idx]} : kNoIrBuf; }
-inline U32 ir_stmt_c_size(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_c[id.idx] : 0; }
-inline SymId ir_stmt_sym(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_sym[id.idx] : kNoSym; }
-inline IrStmtId ir_stmt_next(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrStmtId{program->stmt_next[id.idx]} : kNoIrStmt; }
-inline IrArgId ir_stmt_arg_begin(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? IrArgId{program->stmt_arg_begin[id.idx]} : kNoIrArg; }
-inline U32 ir_stmt_arg_count(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_arg_count[id.idx] : 0; }
-inline U8 ir_stmt_type(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_type[id.idx] : 0; }
-inline U8 ir_stmt_bt(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_bt[id.idx] : 0; }
-inline U32 ir_stmt_flags(const Program* program, IrStmtId id) noexcept { return ir_stmt_live(program, id) ? program->stmt_flags[id.idx] : 0; }
-inline Void ir_set_stmt_op(Program* program, IrStmtId id, U8 op) noexcept { if (ir_stmt_live(program, id)) program->stmt_op[id.idx] = op; }
-inline Void ir_set_stmt_dst(Program* program, IrStmtId id, SymId dst) noexcept { if (ir_stmt_live(program, id)) program->stmt_dst[id.idx] = dst; }
-inline Void ir_set_stmt_slot(Program* program, IrStmtId id, IrSlotId slot) noexcept { if (ir_stmt_live(program, id)) program->stmt_slot[id.idx] = slot.idx; }
-inline Void ir_set_stmt_a_atom(Program* program, IrStmtId id, IrAtomId atom) noexcept { if (ir_stmt_live(program, id)) program->stmt_a[id.idx] = atom.idx; }
-inline Void ir_set_stmt_b_atom(Program* program, IrStmtId id, IrAtomId atom) noexcept { if (ir_stmt_live(program, id)) program->stmt_b[id.idx] = atom.idx; }
-inline Void ir_set_stmt_c_atom(Program* program, IrStmtId id, IrAtomId atom) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = atom.idx; }
-inline Void ir_set_stmt_b_stmt(Program* program, IrStmtId id, IrStmtId next) noexcept { if (ir_stmt_live(program, id)) program->stmt_b[id.idx] = next.idx; }
-inline Void ir_set_stmt_c_stmt(Program* program, IrStmtId id, IrStmtId next) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = next.idx; }
-inline Void ir_set_stmt_c_routine(Program* program, IrStmtId id, IrRoutineId routine) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = routine.idx; }
-inline Void ir_set_stmt_c_sprite(Program* program, IrStmtId id, IrSpriteId sprite) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = sprite.idx; }
-inline Void ir_set_stmt_c_class(Program* program, IrStmtId id, IrClassId cls) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = cls.idx; }
-inline Void ir_set_stmt_c_buf(Program* program, IrStmtId id, IrBufId buf) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = buf.idx; }
-inline Void ir_set_stmt_c_size(Program* program, IrStmtId id, U32 size) noexcept { if (ir_stmt_live(program, id)) program->stmt_c[id.idx] = size; }
-inline Void ir_set_stmt_sym(Program* program, IrStmtId id, SymId name) noexcept { if (ir_stmt_live(program, id)) program->stmt_sym[id.idx] = name; }
-inline Void ir_set_stmt_next(Program* program, IrStmtId id, IrStmtId next) noexcept { if (ir_stmt_live(program, id)) program->stmt_next[id.idx] = next.idx; }
-inline Void ir_set_stmt_arg_begin(Program* program, IrStmtId id, IrArgId begin) noexcept { if (ir_stmt_live(program, id)) program->stmt_arg_begin[id.idx] = begin.idx; }
-inline Void ir_set_stmt_arg_count(Program* program, IrStmtId id, U32 count) noexcept { if (ir_stmt_live(program, id)) program->stmt_arg_count[id.idx] = count; }
-inline Void ir_set_stmt_type(Program* program, IrStmtId id, U8 type) noexcept { if (ir_stmt_live(program, id)) program->stmt_type[id.idx] = type; }
-inline Void ir_set_stmt_bt(Program* program, IrStmtId id, U8 bt) noexcept { if (ir_stmt_live(program, id)) program->stmt_bt[id.idx] = bt; }
-inline Void ir_set_stmt_flags(Program* program, IrStmtId id, U32 flags) noexcept { if (ir_stmt_live(program, id)) program->stmt_flags[id.idx] = flags; }
-inline Void ir_or_stmt_flags(Program* program, IrStmtId id, U32 flags) noexcept { if (ir_stmt_live(program, id)) program->stmt_flags[id.idx] |= flags; }
-inline IrAtomId ir_arg_atom(const Program* program, IrArgId id) noexcept { return ir_arg_live(program, id) ? IrAtomId{program->arg_atom[id.idx]} : kNoIrAtom; }
-inline IrStmtId ir_arg_pred(const Program* program, IrArgId id) noexcept { return ir_arg_live(program, id) ? IrStmtId{program->arg_pred[id.idx]} : kNoIrStmt; }
-inline SymId ir_arg_pred_name(const Program* program, IrArgId id) noexcept { return ir_arg_live(program, id) ? program->arg_pred_name[id.idx] : kNoSym; }
-inline IrArgId ir_arg_at(IrArgId begin, U32 i) noexcept { return IrArgId{begin.idx + i}; }
-inline Void ir_set_arg_pred(Program* program, IrArgId id, IrStmtId pred) noexcept { if (ir_arg_live(program, id)) program->arg_pred[id.idx] = pred.idx; }
-inline SymId ir_routine_name(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? program->routine_name[id.idx] : kNoSym; }
-inline IrParamId ir_routine_param_begin(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? IrParamId{program->routine_param_begin[id.idx]} : kNoIrParam; }
-inline U32 ir_routine_param_count(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? program->routine_param_count[id.idx] : 0; }
-inline IrStmtId ir_routine_entry(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? IrStmtId{program->routine_entry[id.idx]} : kNoIrStmt; }
-inline U8 ir_routine_result(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? program->routine_result[id.idx] : 0; }
-inline Void ir_set_routine_entry(Program* program, IrRoutineId id, IrStmtId entry) noexcept { if (ir_routine_live(program, id)) program->routine_entry[id.idx] = entry.idx; }
-inline Void ir_set_routine_result(Program* program, IrRoutineId id, U8 result) noexcept { if (ir_routine_live(program, id)) program->routine_result[id.idx] = result; }
-inline Void ir_set_routine_param_begin(Program* program, IrRoutineId id, IrParamId begin) noexcept { if (ir_routine_live(program, id)) program->routine_param_begin[id.idx] = begin.idx; }
-inline Void ir_set_routine_param_count(Program* program, IrRoutineId id, U32 count) noexcept { if (ir_routine_live(program, id)) program->routine_param_count[id.idx] = count; }
-inline SymId ir_sprite_name(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? program->sprite_name[id.idx] : kNoSym; }
-inline IrParamId ir_sprite_param_begin(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? IrParamId{program->sprite_param_begin[id.idx]} : kNoIrParam; }
-inline U32 ir_sprite_param_count(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? program->sprite_param_count[id.idx] : 0; }
-inline IrSlotId ir_sprite_slot_begin(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? IrSlotId{program->sprite_slot_begin[id.idx]} : kNoIrSlot; }
-inline U32 ir_sprite_slot_count(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? program->sprite_slot_count[id.idx] : 0; }
-inline IrStmtId ir_sprite_entry(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? IrStmtId{program->sprite_entry[id.idx]} : kNoIrStmt; }
-inline IrSpriteId ir_sprite_origin(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? IrSpriteId{program->sprite_origin[id.idx]} : kNoIrSprite; }
-inline IrClassId ir_sprite_class(const Program* program, IrSpriteId id) noexcept { return ir_sprite_live(program, id) ? IrClassId{program->sprite_class[id.idx]} : kNoIrClass; }
-inline IrSpriteId ir_main_sprite(const Program* program) noexcept { return program == nullptr ? kNoIrSprite : IrSpriteId{program->main_sprite}; }
-inline Void ir_set_sprite_entry(Program* program, IrSpriteId id, IrStmtId entry) noexcept { if (ir_sprite_live(program, id)) program->sprite_entry[id.idx] = entry.idx; }
-inline Void ir_set_sprite_origin(Program* program, IrSpriteId id, IrSpriteId origin) noexcept { if (ir_sprite_live(program, id)) program->sprite_origin[id.idx] = origin.idx; }
-inline Void ir_set_sprite_class(Program* program, IrSpriteId id, IrClassId cls) noexcept { if (ir_sprite_live(program, id)) program->sprite_class[id.idx] = cls.idx; }
-inline Void ir_set_sprite_param_begin(Program* program, IrSpriteId id, IrParamId begin) noexcept { if (ir_sprite_live(program, id)) program->sprite_param_begin[id.idx] = begin.idx; }
-inline Void ir_set_sprite_param_count(Program* program, IrSpriteId id, U32 count) noexcept { if (ir_sprite_live(program, id)) program->sprite_param_count[id.idx] = count; }
-inline Void ir_set_sprite_slot_begin(Program* program, IrSpriteId id, IrSlotId begin) noexcept { if (ir_sprite_live(program, id)) program->sprite_slot_begin[id.idx] = begin.idx; }
-inline Void ir_set_sprite_slot_count(Program* program, IrSpriteId id, U32 count) noexcept { if (ir_sprite_live(program, id)) program->sprite_slot_count[id.idx] = count; }
-inline Void ir_set_main_sprite(Program* program, IrSpriteId id) noexcept { if (program != nullptr) program->main_sprite = id.idx; }
-inline SymId ir_class_name(const Program* program, IrClassId id) noexcept { return ir_class_live(program, id) ? program->class_name[id.idx] : kNoSym; }
-inline U32 ir_class_slot_count(const Program* program, IrClassId id) noexcept { return ir_class_live(program, id) ? program->class_slot_count[id.idx] : 0; }
-inline SymId ir_buf_name(const Program* program, IrBufId id) noexcept { return ir_buf_live(program, id) ? program->buf_name[id.idx] : kNoSym; }
-inline U8 ir_buf_bt(const Program* program, IrBufId id) noexcept { return ir_buf_live(program, id) ? program->buf_bt[id.idx] : 0; }
-inline U8 ir_buf_kind(const Program* program, IrBufId id) noexcept { return ir_buf_live(program, id) ? program->buf_kind[id.idx] : 0; }
-inline U32 ir_buf_size(const Program* program, IrBufId id) noexcept { return ir_buf_live(program, id) ? program->buf_size[id.idx] : 0; }
-inline Void ir_set_buf_bt(Program* program, IrBufId id, U8 bt) noexcept { if (ir_buf_live(program, id)) program->buf_bt[id.idx] = bt; }
-inline Void ir_set_buf_kind(Program* program, IrBufId id, U8 kind) noexcept { if (ir_buf_live(program, id)) program->buf_kind[id.idx] = kind; }
-inline Void ir_set_buf_size(Program* program, IrBufId id, U32 size) noexcept { if (ir_buf_live(program, id)) program->buf_size[id.idx] = size; }
-inline Void ir_set_class_slot_count(Program* program, IrClassId id, U32 count) noexcept { if (ir_class_live(program, id)) program->class_slot_count[id.idx] = count; }
-inline Void ir_set_slot_sprite(Program* program, IrSlotId id, IrSpriteId sprite) noexcept { if (ir_slot_live(program, id)) program->slot_sprite[id.idx] = sprite.idx; }
-inline Void ir_set_slot_owner_name(Program* program, IrSlotId id, SymId name) noexcept { if (ir_slot_live(program, id)) program->slot_owner_name[id.idx] = name; }
-inline Void ir_set_slot_class(Program* program, IrSlotId id, IrClassId cls) noexcept { if (ir_slot_live(program, id)) program->slot_class[id.idx] = cls.idx; }
-inline Void ir_set_slot_offset(Program* program, IrSlotId id, U32 offset) noexcept { if (ir_slot_live(program, id)) program->slot_offset[id.idx] = offset; }
-inline SymId ir_param_name(const Program* program, IrParamId id) noexcept { return ir_param_live(program, id) ? program->param_name[id.idx] : kNoSym; }
-inline U8 ir_param_type(const Program* program, IrParamId id) noexcept { return ir_param_live(program, id) ? program->param_type[id.idx] : 0; }
-inline IrClassId ir_param_class(const Program* program, IrParamId id) noexcept { return ir_param_live(program, id) ? IrClassId{program->param_class[id.idx]} : kNoIrClass; }
-inline U8 ir_param_bt(const Program* program, IrParamId id) noexcept { return ir_param_live(program, id) ? program->param_bt[id.idx] : 0; }
-inline IrParamId ir_param_at(IrParamId begin, U32 i) noexcept { return IrParamId{begin.idx + i}; }
-inline Void ir_set_param_type(Program* program, IrParamId id, U8 type) noexcept { if (ir_param_live(program, id)) program->param_type[id.idx] = type; }
-inline Void ir_set_param_class(Program* program, IrParamId id, IrClassId cls) noexcept { if (ir_param_live(program, id)) program->param_class[id.idx] = cls.idx; }
-inline Void ir_set_param_bt(Program* program, IrParamId id, U8 bt) noexcept { if (ir_param_live(program, id)) program->param_bt[id.idx] = bt; }
-inline IrSpriteId ir_slot_sprite(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? IrSpriteId{program->slot_sprite[id.idx]} : kNoIrSprite; }
-inline SymId ir_slot_owner_name(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_owner_name[id.idx] : kNoSym; }
-inline SymId ir_slot_name(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_name[id.idx] : kNoSym; }
-inline IrClassId ir_slot_class(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? IrClassId{program->slot_class[id.idx]} : kNoIrClass; }
-inline U32 ir_slot_offset(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_offset[id.idx] : 0; }
-inline U8 ir_slot_type(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_type[id.idx] : 0; }
-inline U8 ir_slot_bt(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_bt[id.idx] : 0; }
-inline I64 ir_slot_init_data(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_init_data[id.idx] : 0; }
-inline U8 ir_slot_init_kind(const Program* program, IrSlotId id) noexcept { return ir_slot_live(program, id) ? program->slot_init_kind[id.idx] : 0; }
-inline Void ir_set_slot_type(Program* program, IrSlotId id, U8 type) noexcept { if (ir_slot_live(program, id)) program->slot_type[id.idx] = type; }
-inline Void ir_set_slot_bt(Program* program, IrSlotId id, U8 bt) noexcept { if (ir_slot_live(program, id)) program->slot_bt[id.idx] = bt; }
-inline Void ir_set_slot_init_data(Program* program, IrSlotId id, I64 data) noexcept { if (ir_slot_live(program, id)) program->slot_init_data[id.idx] = data; }
-inline Void ir_set_slot_init_kind(Program* program, IrSlotId id, U8 kind) noexcept { if (ir_slot_live(program, id)) program->slot_init_kind[id.idx] = kind; }
-inline IrArgId ir_arg_end(const Program* program) noexcept { return program == nullptr ? kNoIrArg : IrArgId{program->arg_count}; }
-inline IrParamId ir_param_end(const Program* program) noexcept { return program == nullptr ? kNoIrParam : IrParamId{program->param_count}; }
-inline Void ir_stmt_mark(U8* seen, IrStmtId id) noexcept { if (seen != nullptr && !ir_stmt_none(id)) seen[id.idx] = 1; }
-inline Bool ir_stmt_marked(const U8* seen, IrStmtId id) noexcept { return seen != nullptr && !ir_stmt_none(id) && seen[id.idx] != 0; }
-inline Void ir_atom_mark(U8* seen, IrAtomId id) noexcept { if (seen != nullptr && !ir_atom_none(id)) seen[id.idx] = 1; }
-inline Bool ir_atom_marked(const U8* seen, IrAtomId id) noexcept { return seen != nullptr && !ir_atom_none(id) && seen[id.idx] != 0; }
+Bool ir_atom_none(IrAtomId id) noexcept;
+Bool ir_stmt_none(IrStmtId id) noexcept;
+Bool ir_routine_none(IrRoutineId id) noexcept;
+Bool ir_sprite_none(IrSpriteId id) noexcept;
+Bool ir_class_none(IrClassId id) noexcept;
+Bool ir_buf_none(IrBufId id) noexcept;
+Bool ir_param_none(IrParamId id) noexcept;
+Bool ir_slot_none(IrSlotId id) noexcept;
+Bool operator==(IrAtomId a, IrAtomId b) noexcept;
+Bool operator!=(IrAtomId a, IrAtomId b) noexcept;
+Bool operator==(IrStmtId a, IrStmtId b) noexcept;
+Bool operator!=(IrStmtId a, IrStmtId b) noexcept;
+Bool operator==(IrRoutineId a, IrRoutineId b) noexcept;
+Bool operator!=(IrRoutineId a, IrRoutineId b) noexcept;
+Bool operator==(IrSpriteId a, IrSpriteId b) noexcept;
+Bool operator!=(IrSpriteId a, IrSpriteId b) noexcept;
+Bool operator==(IrClassId a, IrClassId b) noexcept;
+Bool operator!=(IrClassId a, IrClassId b) noexcept;
+Bool operator==(IrBufId a, IrBufId b) noexcept;
+Bool operator!=(IrBufId a, IrBufId b) noexcept;
+Bool operator==(IrParamId a, IrParamId b) noexcept;
+Bool operator!=(IrParamId a, IrParamId b) noexcept;
+Bool operator==(IrSlotId a, IrSlotId b) noexcept;
+Bool operator!=(IrSlotId a, IrSlotId b) noexcept;
+Bool operator==(IrArgId a, IrArgId b) noexcept;
+Bool operator!=(IrArgId a, IrArgId b) noexcept;
+Bool ir_arg_none(IrArgId id) noexcept;
+Bool ir_atom_live(const Program* program, IrAtomId id) noexcept;
+Bool ir_stmt_live(const Program* program, IrStmtId id) noexcept;
+Bool ir_routine_live(const Program* program, IrRoutineId id) noexcept;
+Bool ir_sprite_live(const Program* program, IrSpriteId id) noexcept;
+Bool ir_class_live(const Program* program, IrClassId id) noexcept;
+Bool ir_buf_live(const Program* program, IrBufId id) noexcept;
+Bool ir_param_live(const Program* program, IrParamId id) noexcept;
+Bool ir_slot_live(const Program* program, IrSlotId id) noexcept;
+Bool ir_arg_live(const Program* program, IrArgId id) noexcept;
+IrParamId ir_last_param(const Program* program) noexcept;
+IrSlotId ir_last_slot(const Program* program) noexcept;
+U8 ir_atom_op(const Program* program, IrAtomId id) noexcept;
+U8 ir_atom_kind(const Program* program, IrAtomId id) noexcept;
+I64 ir_atom_payload(const Program* program, IrAtomId id) noexcept;
+SymId ir_atom_name(const Program* program, IrAtomId id) noexcept;
+SymId ir_atom_frame(const Program* program, IrAtomId id) noexcept;
+IrSlotId ir_atom_slot(const Program* program, IrAtomId id) noexcept;
+IrBufId ir_atom_buf(const Program* program, IrAtomId id) noexcept;
+Void ir_set_atom_op(Program* program, IrAtomId id, U8 op) noexcept;
+Void ir_set_atom_kind(Program* program, IrAtomId id, U8 kind) noexcept;
+Void ir_set_atom_payload(Program* program, IrAtomId id, I64 payload) noexcept;
+Void ir_set_atom_name(Program* program, IrAtomId id, SymId name) noexcept;
+Void ir_set_atom_slot(Program* program, IrAtomId id, IrSlotId slot) noexcept;
+Void ir_set_atom_buf(Program* program, IrAtomId id, IrBufId buf) noexcept;
+U8 ir_stmt_op(const Program* program, IrStmtId id) noexcept;
+SymId ir_stmt_dst(const Program* program, IrStmtId id) noexcept;
+IrSlotId ir_stmt_slot(const Program* program, IrStmtId id) noexcept;
+IrAtomId ir_stmt_a_atom(const Program* program, IrStmtId id) noexcept;
+IrAtomId ir_stmt_b_atom(const Program* program, IrStmtId id) noexcept;
+IrAtomId ir_stmt_c_atom(const Program* program, IrStmtId id) noexcept;
+IrStmtId ir_stmt_b_stmt(const Program* program, IrStmtId id) noexcept;
+IrStmtId ir_stmt_c_stmt(const Program* program, IrStmtId id) noexcept;
+IrRoutineId ir_stmt_c_routine(const Program* program, IrStmtId id) noexcept;
+IrSpriteId ir_stmt_c_sprite(const Program* program, IrStmtId id) noexcept;
+IrClassId ir_stmt_c_class(const Program* program, IrStmtId id) noexcept;
+IrBufId ir_stmt_c_buf(const Program* program, IrStmtId id) noexcept;
+U32 ir_stmt_c_size(const Program* program, IrStmtId id) noexcept;
+SymId ir_stmt_sym(const Program* program, IrStmtId id) noexcept;
+IrStmtId ir_stmt_next(const Program* program, IrStmtId id) noexcept;
+IrArgId ir_stmt_arg_begin(const Program* program, IrStmtId id) noexcept;
+U32 ir_stmt_arg_count(const Program* program, IrStmtId id) noexcept;
+U8 ir_stmt_type(const Program* program, IrStmtId id) noexcept;
+U8 ir_stmt_bt(const Program* program, IrStmtId id) noexcept;
+U32 ir_stmt_flags(const Program* program, IrStmtId id) noexcept;
+Void ir_set_stmt_op(Program* program, IrStmtId id, U8 op) noexcept;
+Void ir_set_stmt_dst(Program* program, IrStmtId id, SymId dst) noexcept;
+Void ir_set_stmt_slot(Program* program, IrStmtId id, IrSlotId slot) noexcept;
+Void ir_set_stmt_a_atom(Program* program, IrStmtId id, IrAtomId atom) noexcept;
+Void ir_set_stmt_b_atom(Program* program, IrStmtId id, IrAtomId atom) noexcept;
+Void ir_set_stmt_c_atom(Program* program, IrStmtId id, IrAtomId atom) noexcept;
+Void ir_set_stmt_b_stmt(Program* program, IrStmtId id, IrStmtId next) noexcept;
+Void ir_set_stmt_c_stmt(Program* program, IrStmtId id, IrStmtId next) noexcept;
+Void ir_set_stmt_c_routine(Program* program, IrStmtId id, IrRoutineId routine) noexcept;
+Void ir_set_stmt_c_sprite(Program* program, IrStmtId id, IrSpriteId sprite) noexcept;
+Void ir_set_stmt_c_class(Program* program, IrStmtId id, IrClassId cls) noexcept;
+Void ir_set_stmt_c_buf(Program* program, IrStmtId id, IrBufId buf) noexcept;
+Void ir_set_stmt_c_size(Program* program, IrStmtId id, U32 size) noexcept;
+Void ir_set_stmt_sym(Program* program, IrStmtId id, SymId name) noexcept;
+Void ir_set_stmt_next(Program* program, IrStmtId id, IrStmtId next) noexcept;
+Void ir_set_stmt_arg_begin(Program* program, IrStmtId id, IrArgId begin) noexcept;
+Void ir_set_stmt_arg_count(Program* program, IrStmtId id, U32 count) noexcept;
+Void ir_set_stmt_type(Program* program, IrStmtId id, U8 type) noexcept;
+Void ir_set_stmt_bt(Program* program, IrStmtId id, U8 bt) noexcept;
+Void ir_set_stmt_flags(Program* program, IrStmtId id, U32 flags) noexcept;
+Void ir_or_stmt_flags(Program* program, IrStmtId id, U32 flags) noexcept;
+IrAtomId ir_arg_atom(const Program* program, IrArgId id) noexcept;
+IrStmtId ir_arg_pred(const Program* program, IrArgId id) noexcept;
+SymId ir_arg_pred_name(const Program* program, IrArgId id) noexcept;
+Void ir_set_arg_pred(Program* program, IrArgId id, IrStmtId pred) noexcept;
+SymId ir_routine_name(const Program* program, IrRoutineId id) noexcept;
+IrParamId ir_routine_param_begin(const Program* program, IrRoutineId id) noexcept;
+U32 ir_routine_param_count(const Program* program, IrRoutineId id) noexcept;
+IrStmtId ir_routine_entry(const Program* program, IrRoutineId id) noexcept;
+U8 ir_routine_result(const Program* program, IrRoutineId id) noexcept;
+Void ir_set_routine_entry(Program* program, IrRoutineId id, IrStmtId entry) noexcept;
+Void ir_set_routine_result(Program* program, IrRoutineId id, U8 result) noexcept;
+Void ir_set_routine_param_begin(Program* program, IrRoutineId id, IrParamId begin) noexcept;
+Void ir_set_routine_param_count(Program* program, IrRoutineId id, U32 count) noexcept;
+SymId ir_sprite_name(const Program* program, IrSpriteId id) noexcept;
+IrParamId ir_sprite_param_begin(const Program* program, IrSpriteId id) noexcept;
+U32 ir_sprite_param_count(const Program* program, IrSpriteId id) noexcept;
+IrSlotId ir_sprite_slot_begin(const Program* program, IrSpriteId id) noexcept;
+U32 ir_sprite_slot_count(const Program* program, IrSpriteId id) noexcept;
+IrStmtId ir_sprite_entry(const Program* program, IrSpriteId id) noexcept;
+IrSpriteId ir_sprite_origin(const Program* program, IrSpriteId id) noexcept;
+IrClassId ir_sprite_class(const Program* program, IrSpriteId id) noexcept;
+IrSpriteId ir_main_sprite(const Program* program) noexcept;
+Void ir_set_sprite_entry(Program* program, IrSpriteId id, IrStmtId entry) noexcept;
+Void ir_set_sprite_origin(Program* program, IrSpriteId id, IrSpriteId origin) noexcept;
+Void ir_set_sprite_class(Program* program, IrSpriteId id, IrClassId cls) noexcept;
+Void ir_set_sprite_param_begin(Program* program, IrSpriteId id, IrParamId begin) noexcept;
+Void ir_set_sprite_param_count(Program* program, IrSpriteId id, U32 count) noexcept;
+Void ir_set_sprite_slot_begin(Program* program, IrSpriteId id, IrSlotId begin) noexcept;
+Void ir_set_sprite_slot_count(Program* program, IrSpriteId id, U32 count) noexcept;
+Void ir_set_main_sprite(Program* program, IrSpriteId id) noexcept;
+SymId ir_class_name(const Program* program, IrClassId id) noexcept;
+U32 ir_class_slot_count(const Program* program, IrClassId id) noexcept;
+SymId ir_buf_name(const Program* program, IrBufId id) noexcept;
+U8 ir_buf_bt(const Program* program, IrBufId id) noexcept;
+U8 ir_buf_kind(const Program* program, IrBufId id) noexcept;
+U32 ir_buf_size(const Program* program, IrBufId id) noexcept;
+Void ir_set_buf_bt(Program* program, IrBufId id, U8 bt) noexcept;
+Void ir_set_buf_kind(Program* program, IrBufId id, U8 kind) noexcept;
+Void ir_set_buf_size(Program* program, IrBufId id, U32 size) noexcept;
+Void ir_set_class_slot_count(Program* program, IrClassId id, U32 count) noexcept;
+Void ir_set_slot_sprite(Program* program, IrSlotId id, IrSpriteId sprite) noexcept;
+Void ir_set_slot_owner_name(Program* program, IrSlotId id, SymId name) noexcept;
+Void ir_set_slot_class(Program* program, IrSlotId id, IrClassId cls) noexcept;
+Void ir_set_slot_offset(Program* program, IrSlotId id, U32 offset) noexcept;
+SymId ir_param_name(const Program* program, IrParamId id) noexcept;
+U8 ir_param_type(const Program* program, IrParamId id) noexcept;
+IrClassId ir_param_class(const Program* program, IrParamId id) noexcept;
+U8 ir_param_bt(const Program* program, IrParamId id) noexcept;
+Void ir_set_param_type(Program* program, IrParamId id, U8 type) noexcept;
+Void ir_set_param_class(Program* program, IrParamId id, IrClassId cls) noexcept;
+Void ir_set_param_bt(Program* program, IrParamId id, U8 bt) noexcept;
+IrSpriteId ir_slot_sprite(const Program* program, IrSlotId id) noexcept;
+SymId ir_slot_owner_name(const Program* program, IrSlotId id) noexcept;
+SymId ir_slot_name(const Program* program, IrSlotId id) noexcept;
+IrClassId ir_slot_class(const Program* program, IrSlotId id) noexcept;
+U32 ir_slot_offset(const Program* program, IrSlotId id) noexcept;
+U8 ir_slot_type(const Program* program, IrSlotId id) noexcept;
+U8 ir_slot_bt(const Program* program, IrSlotId id) noexcept;
+I64 ir_slot_init_data(const Program* program, IrSlotId id) noexcept;
+U8 ir_slot_init_kind(const Program* program, IrSlotId id) noexcept;
+Void ir_set_slot_type(Program* program, IrSlotId id, U8 type) noexcept;
+Void ir_set_slot_bt(Program* program, IrSlotId id, U8 bt) noexcept;
+Void ir_set_slot_init_data(Program* program, IrSlotId id, I64 data) noexcept;
+Void ir_set_slot_init_kind(Program* program, IrSlotId id, U8 kind) noexcept;
+IrArgId ir_arg_end(const Program* program) noexcept;
+IrParamId ir_param_end(const Program* program) noexcept;
+Void ir_stmt_mark(U8* seen, IrStmtId id) noexcept;
+Bool ir_stmt_marked(const U8* seen, IrStmtId id) noexcept;
+Void ir_atom_mark(U8* seen, IrAtomId id) noexcept;
+Bool ir_atom_marked(const U8* seen, IrAtomId id) noexcept;
+IrAtomId ir_atom_first(const Program* program) noexcept;
+IrStmtId ir_stmt_first(const Program* program) noexcept;
+IrRoutineId ir_routine_first(const Program* program) noexcept;
+IrSpriteId ir_sprite_first(const Program* program) noexcept;
+IrClassId ir_class_first(const Program* program) noexcept;
+IrBufId ir_buf_first(const Program* program) noexcept;
+IrParamId ir_param_first(const Program* program) noexcept;
+IrSlotId ir_slot_first(const Program* program) noexcept;
+IrArgId ir_arg_first(const Program* program) noexcept;
+IrAtomId ir_next_atom(const Program* program, IrAtomId id) noexcept;
+IrStmtId ir_next_stmt(const Program* program, IrStmtId id) noexcept;
+IrRoutineId ir_next_routine(const Program* program, IrRoutineId id) noexcept;
+IrSpriteId ir_next_sprite(const Program* program, IrSpriteId id) noexcept;
+IrClassId ir_next_class(const Program* program, IrClassId id) noexcept;
+IrBufId ir_next_buf(const Program* program, IrBufId id) noexcept;
+IrParamId ir_next_param(const Program* program, IrParamId id) noexcept;
+IrSlotId ir_next_slot(const Program* program, IrSlotId id) noexcept;
+IrArgId ir_next_arg(const Program* program, IrArgId id) noexcept;
+IrParamId ir_routine_param_first(const Program* program, IrRoutineId routine) noexcept;
+IrParamId ir_sprite_param_first(const Program* program, IrSpriteId sprite) noexcept;
+IrParamId ir_routine_param_next(const Program* program, IrRoutineId routine, IrParamId id) noexcept;
+IrParamId ir_sprite_param_next(const Program* program, IrSpriteId sprite, IrParamId id) noexcept;
+IrArgId ir_stmt_arg_first(const Program* program, IrStmtId stmt) noexcept;
+IrArgId ir_stmt_arg_next(const Program* program, IrStmtId stmt, IrArgId id) noexcept;
+IrArgId ir_stmt_arg_second(const Program* program, IrStmtId stmt) noexcept;
+IrParamId ir_param_cursor(const Program* program) noexcept;
+IrSlotId ir_slot_cursor(const Program* program) noexcept;
+IrArgId ir_arg_cursor(const Program* program) noexcept;
+
 } // namespace pe

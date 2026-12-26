@@ -1,4 +1,5 @@
 #include "pe/scope.hpp"
+#include "scope_store.hpp"
 
 namespace pe {
 
@@ -35,7 +36,7 @@ Status scope_init(ScopeGraph* graph, Arena* arena) noexcept {
     if (graph == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(graph, 0, sizeof(ScopeGraph));
     graph->arena = arena;
-    graph->root = kNoScope;
+    graph->root = ScopeId{};
     return Status::Ok;
 }
 
@@ -86,65 +87,65 @@ static Status ensure_refs(ScopeGraph* graph) noexcept {
 }
 
 static ScopeId add_scope(ScopeGraph* graph, ScopeId parent, ScopeKind kind, UnitId unit) noexcept {
-    if (ensure_scopes(graph) != Status::Ok) return kNoScope;
-    ScopeId id = scope_id(graph->scope_count++);
-    graph->scope_parent[id.idx] = parent;
-    graph->scope_kind[id.idx] = static_cast<U8>(kind);
-    graph->scope_unit[id.idx] = unit;
-    graph->scope_decl[id.idx] = kNoDef;
+    if (ensure_scopes(graph) != Status::Ok) return ScopeId{};
+    ScopeId id = ScopeStore::make_scope(graph->scope_count++);
+    graph->scope_parent[ScopeStore::scope(id)] = parent;
+    graph->scope_kind[ScopeStore::scope(id)] = static_cast<U8>(kind);
+    graph->scope_unit[ScopeStore::scope(id)] = unit;
+    graph->scope_decl[ScopeStore::scope(id)] = DefId{};
     if (!scope_none(parent)) {
-        if (ensure_edges(graph) != Status::Ok) return kNoScope;
-        EdgeId edge = edge_id(graph->edge_count++);
-        graph->edge_from[edge.idx] = id;
-        graph->edge_to[edge.idx] = parent;
-        graph->edge_label[edge.idx] = static_cast<U8>(EdgeLabel::Parent);
+        if (ensure_edges(graph) != Status::Ok) return ScopeId{};
+        EdgeId edge = ScopeStore::make_edge(graph->edge_count++);
+        graph->edge_from[ScopeStore::edge(edge)] = id;
+        graph->edge_to[ScopeStore::edge(edge)] = parent;
+        graph->edge_label[ScopeStore::edge(edge)] = static_cast<U8>(EdgeLabel::Parent);
     }
     return id;
 }
 
 static DefId scope_decl_in(const ScopeGraph* graph, ScopeId scope, SymId name, U8 ns) noexcept {
-    if (scope.idx >= graph->scope_count) return kNoDef;
-    for (DefId decl = graph->scope_decl[scope.idx]; !def_none(decl); decl = graph->decl_next[decl.idx]) {
-        if (graph->decl_name[decl.idx] == name && graph->decl_ns[decl.idx] == ns) return decl;
+    if (!scope_live(graph, scope)) return DefId{};
+    for (DefId decl = graph->scope_decl[ScopeStore::scope(scope)]; !def_none(decl); decl = graph->decl_next[ScopeStore::def(decl)]) {
+        if (graph->decl_name[ScopeStore::def(decl)] == name && graph->decl_ns[ScopeStore::def(decl)] == ns) return decl;
     }
-    return kNoDef;
+    return DefId{};
 }
 
 static DefId add_decl(ScopeGraph* graph, ScopeId scope, SymId name, NameNs ns, DeclKind kind, U8 type, DefTarget target) noexcept {
     DefId existing = scope_decl_in(graph, scope, name, static_cast<U8>(ns));
     if (!def_none(existing)) return existing;
-    if (ensure_decls(graph) != Status::Ok) return kNoDef;
-    DefId id = def_id(graph->decl_count++);
-    graph->decl_scope[id.idx] = scope;
-    graph->decl_name[id.idx] = name;
-    graph->decl_ns[id.idx] = static_cast<U8>(ns);
-    graph->decl_kind[id.idx] = static_cast<U8>(kind);
-    graph->decl_type[id.idx] = type;
-    graph->decl_target[id.idx] = target;
-    graph->decl_next[id.idx] = graph->scope_decl[scope.idx];
-    graph->scope_decl[scope.idx] = id;
+    if (ensure_decls(graph) != Status::Ok) return DefId{};
+    DefId id = ScopeStore::make_def(graph->decl_count++);
+    graph->decl_scope[ScopeStore::def(id)] = scope;
+    graph->decl_name[ScopeStore::def(id)] = name;
+    graph->decl_ns[ScopeStore::def(id)] = static_cast<U8>(ns);
+    graph->decl_kind[ScopeStore::def(id)] = static_cast<U8>(kind);
+    graph->decl_type[ScopeStore::def(id)] = type;
+    graph->decl_target[ScopeStore::def(id)] = target;
+    graph->decl_next[ScopeStore::def(id)] = graph->scope_decl[ScopeStore::scope(scope)];
+    graph->scope_decl[ScopeStore::scope(scope)] = id;
     return id;
 }
 
 static Status add_ref(ScopeGraph* graph, ScopeId scope, SymId name, NameNs ns) noexcept {
     if (ensure_refs(graph) != Status::Ok) return Status::Full;
-    UseId id = use_id(graph->ref_count++);
-    graph->ref_scope[id.idx] = scope;
-    graph->ref_name[id.idx] = name;
-    graph->ref_ns[id.idx] = static_cast<U8>(ns);
-    graph->ref_decl[id.idx] = kNoDef;
+    UseId id = ScopeStore::make_use(graph->ref_count++);
+    graph->ref_scope[ScopeStore::use(id)] = scope;
+    graph->ref_name[ScopeStore::use(id)] = name;
+    graph->ref_ns[ScopeStore::use(id)] = static_cast<U8>(ns);
+    graph->ref_decl[ScopeStore::use(id)] = DefId{};
     return Status::Ok;
 }
 
-DefId scope_resolve(const Ast* ast, ScopeId scope, SymId name, NameNs ns) noexcept {
-    if (ast == nullptr || ast->names == nullptr) return kNoDef;
+DefId scope_resolve(const AstState* ast, ScopeId scope, SymId name, NameNs ns) noexcept {
+    if (ast == nullptr || ast->names == nullptr) return DefId{};
     const ScopeGraph* graph = ast->names;
     ScopeId at = scope;
     U32 guard = 0;
-    while (!scope_none(at) && at.idx < graph->scope_count && guard++ < graph->scope_count + 1u) {
+    while (!scope_none(at) && scope_live(graph, at) && guard++ < graph->scope_count + 1u) {
         DefId decl = scope_decl_in(graph, at, name, static_cast<U8>(ns));
         if (!def_none(decl)) return decl;
-        ScopeId parent = kNoScope;
+        ScopeId parent = ScopeId{};
         for (U32 e = 0; e < graph->edge_count; ++e) {
             if (graph->edge_from[e] == at && graph->edge_label[e] == static_cast<U8>(EdgeLabel::Parent)) {
                 parent = graph->edge_to[e];
@@ -153,28 +154,28 @@ DefId scope_resolve(const Ast* ast, ScopeId scope, SymId name, NameNs ns) noexce
         }
         at = parent;
     }
-    return kNoDef;
+    return DefId{};
 }
 
-Bool scope_name_type(const Ast* ast, ScopeId scope, SymId name, U8* type) noexcept {
+Bool scope_name_type(const AstState* ast, ScopeId scope, SymId name, U8* type) noexcept {
     DefId decl = scope_resolve(ast, scope, name, NameNs::Value);
     if (def_none(decl) || ast->names == nullptr) return false;
-    DefTarget target = ast->names->decl_target[decl.idx];
+    DefTarget target = ast->names->decl_target[ScopeStore::def(decl)];
     AstStmtId local = def_target_as_stmt(target);
-    if (ast->names->decl_kind[decl.idx] == static_cast<U8>(DeclKind::Local) && ast_stmt_live(ast, local)) {
+    if (ast->names->decl_kind[ScopeStore::def(decl)] == static_cast<U8>(DeclKind::Local) && ast_stmt_live(ast, local)) {
         *type = ast_stmt_type(ast, local);
         return true;
     }
-    *type = ast->names->decl_type[decl.idx];
+    *type = ast->names->decl_type[ScopeStore::def(decl)];
     return true;
 }
 
-Bool scope_name_class(const Ast* ast, ScopeId scope, SymId name, AstClassId* cls) noexcept {
+Bool scope_name_class(const AstState* ast, ScopeId scope, SymId name, AstClassId* cls) noexcept {
     if (ast == nullptr || ast->names == nullptr || cls == nullptr) return false;
     DefId decl = scope_resolve(ast, scope, name, NameNs::Value);
     if (def_none(decl)) return false;
-    U8 kind = ast->names->decl_kind[decl.idx];
-    DefTarget target = ast->names->decl_target[decl.idx];
+    U8 kind = ast->names->decl_kind[ScopeStore::def(decl)];
+    DefTarget target = ast->names->decl_target[ScopeStore::def(decl)];
     if (kind == static_cast<U8>(DeclKind::Param)) {
         AstParamId param = def_target_as_param(target);
         if (!ast_param_live(ast, param) || ast_param_type(ast, param) != static_cast<U8>(AstType::Frame)) return false;
@@ -190,19 +191,39 @@ Bool scope_name_class(const Ast* ast, ScopeId scope, SymId name, AstClassId* cls
     return false;
 }
 
-ScopeId scope_unit(const Ast* ast, U8 unit_kind, UnitId unit) noexcept {
-    if (ast == nullptr || ast->names == nullptr) return kNoScope;
-    if (unit_kind == static_cast<U8>(AstUnitKind::Routine)) {
-        AstRoutineId routine = unit_as_routine(unit);
-        if (!ast_routine_live(ast, routine)) return kNoScope;
-        return ast->names->routine_scope[routine.idx];
+static U32 routine_slot(const AstState* ast, AstRoutineId routine) noexcept {
+    U32 slot = 0;
+    for (AstRoutineId cur = ast_routine_first(ast); !ast_routine_none(cur); cur = ast_next_routine(ast, cur)) {
+        if (cur == routine) return slot;
+        slot += 1;
     }
-    AstSpriteId sprite = unit_as_sprite(unit);
-    if (!ast_sprite_live(ast, sprite)) return kNoScope;
-    return ast->names->sprite_scope[sprite.idx];
+    return id_none();
 }
 
-static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, ParseError* error) noexcept {
+static U32 sprite_slot(const AstState* ast, AstSpriteId sprite) noexcept {
+    U32 slot = 0;
+    for (AstSpriteId cur = ast_sprite_first(ast); !ast_sprite_none(cur); cur = ast_next_sprite(ast, cur)) {
+        if (cur == sprite) return slot;
+        slot += 1;
+    }
+    return id_none();
+}
+
+ScopeId scope_unit(const AstState* ast, U8 unit_kind, UnitId unit) noexcept {
+    if (ast == nullptr || ast->names == nullptr) return ScopeId{};
+    if (unit_kind == static_cast<U8>(AstUnitKind::Routine)) {
+        AstRoutineId routine = unit_as_routine(unit);
+        U32 slot = routine_slot(ast, routine);
+        if (slot == id_none()) return ScopeId{};
+        return ast->names->routine_scope[slot];
+    }
+    AstSpriteId sprite = unit_as_sprite(unit);
+    U32 slot = sprite_slot(ast, sprite);
+    if (slot == id_none()) return ScopeId{};
+    return ast->names->sprite_scope[slot];
+}
+
+static Status declare_unit_locals(AstState* ast, AstStmtId entry, ScopeId scope, ParseError* error) noexcept {
     U8* seen = static_cast<U8*>(arena_alloc(ast->arena, ast->stmt_count + 1u, 1));
     U32 cap = ast->stmt_count + 1u;
     AstStmtId* stack = static_cast<AstStmtId*>(arena_alloc(ast->arena, sizeof(AstStmtId) * cap, 4));
@@ -221,13 +242,13 @@ static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, Pars
             if (def_none(add_decl(ast->names, scope, ast_stmt_dst(ast, pc), NameNs::Label, DeclKind::Label, 0, def_target_stmt(pc)))) return Status::Full;
         } else if (!sym_none(ast_stmt_dst(ast, pc)) && op != static_cast<U8>(AstStmtOp::Store) && op != static_cast<U8>(AstStmtOp::Br)) {
             DefId existing = scope_decl_in(ast->names, scope, ast_stmt_dst(ast, pc), static_cast<U8>(NameNs::Value));
-            if (!def_none(existing) && ast->names->decl_kind[existing.idx] != static_cast<U8>(DeclKind::Local)) {
+            if (!def_none(existing) && ast->names->decl_kind[ScopeStore::def(existing)] != static_cast<U8>(DeclKind::Local)) {
                 scope_error(error, "name already declared in this scope");
                 return Status::Parse;
             }
             if (def_none(add_decl(ast->names, scope, ast_stmt_dst(ast, pc), NameNs::Value, DeclKind::Local, ast_stmt_type(ast, pc), def_target_stmt(pc)))) return Status::Full;
         }
-        AstStmtId edges[3] = {kNoAstStmt, kNoAstStmt, kNoAstStmt};
+        AstStmtId edges[3] = {AstStmtId{}, AstStmtId{}, AstStmtId{}};
         U32 edge_n = 0;
         if (op == static_cast<U8>(AstStmtOp::If)) {
             edges[edge_n++] = ast_stmt_b_stmt(ast, pc);
@@ -250,7 +271,7 @@ static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, Pars
     return Status::Ok;
 }
 
-static Status add_expr_ref(Ast* ast, ScopeId scope, AstExprId expr) noexcept {
+static Status add_expr_ref(AstState* ast, ScopeId scope, AstExprId expr) noexcept {
     if (!ast_expr_live(ast, expr)) return Status::Ok;
     U8 op = ast_expr_op(ast, expr);
     if (op == static_cast<U8>(ExprOp::Slot)) {
@@ -277,7 +298,7 @@ static Status add_expr_ref(Ast* ast, ScopeId scope, AstExprId expr) noexcept {
     return Status::Ok;
 }
 
-static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexcept {
+static Status collect_unit_refs(AstState* ast, AstStmtId entry, ScopeId scope) noexcept {
     U8* seen = static_cast<U8*>(arena_alloc(ast->arena, ast->stmt_count + 1u, 1));
     U32 cap = ast->stmt_count + 1u;
     AstStmtId* stack = static_cast<AstStmtId*>(arena_alloc(ast->arena, sizeof(AstStmtId) * cap, 4));
@@ -304,8 +325,7 @@ static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexce
             if (ast_buf_live(ast, buf) && add_ref(ast->names, ast->names->root, ast_buf_name(ast, buf), NameNs::Buffer) != Status::Ok) return Status::Full;
             if (op != static_cast<U8>(AstStmtOp::BufFree) && add_expr_ref(ast, scope, ast_stmt_a_expr(ast, pc)) != Status::Ok) return Status::Full;
         }
-        for (U32 i = 0; i < ast_stmt_arg_count(ast, pc); ++i) {
-            AstArgId at = ast_arg_at(ast_stmt_arg_begin(ast, pc), i);
+        for (AstArgId at = ast_stmt_arg_first(ast, pc); !ast_arg_none(at); at = ast_stmt_arg_next(ast, pc, at)) {
             if (add_expr_ref(ast, scope, ast_arg_expr(ast, at)) != Status::Ok) return Status::Full;
             if (op == static_cast<U8>(AstStmtOp::Phi) && !sym_none(ast_arg_pred(ast, at))) {
                 SymId pred = ast_arg_pred(ast, at);
@@ -331,7 +351,7 @@ static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexce
             if (!sym_none(ast_stmt_sym(ast, pc)) && add_ref(ast->names, scope, ast_stmt_sym(ast, pc), NameNs::Label) != Status::Ok) return Status::Full;
             if (!sym_none(ast_stmt_dst(ast, pc)) && add_ref(ast->names, scope, ast_stmt_dst(ast, pc), NameNs::Label) != Status::Ok) return Status::Full;
         }
-        AstStmtId edges[3] = {kNoAstStmt, kNoAstStmt, kNoAstStmt};
+        AstStmtId edges[3] = {AstStmtId{}, AstStmtId{}, AstStmtId{}};
         U32 edge_n = 0;
         if (op == static_cast<U8>(AstStmtOp::If)) {
             edges[edge_n++] = ast_stmt_b_stmt(ast, pc);
@@ -348,31 +368,32 @@ static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexce
     return Status::Ok;
 }
 
-Status scope_build(Ast* ast, ParseError* error) noexcept {
+Status scope_build(AstState* ast, ParseError* error) noexcept {
     if (ast == nullptr || ast->names == nullptr) return Status::BadArg;
     ScopeGraph* graph = ast->names;
     if (scope_init(graph, ast->arena) != Status::Ok) return Status::Full;
     graph->routine_scope = static_cast<ScopeId*>(arena_alloc(ast->arena, sizeof(ScopeId) * (ast->routine_count + 1u), 4));
     graph->sprite_scope = static_cast<ScopeId*>(arena_alloc(ast->arena, sizeof(ScopeId) * (ast->sprite_count + 1u), 4));
     if (graph->routine_scope == nullptr || graph->sprite_scope == nullptr) return Status::Full;
-    graph->root = add_scope(graph, kNoScope, ScopeKind::Root, kNoUnit);
+    graph->root = add_scope(graph, ScopeId{}, ScopeKind::Root, UnitId{});
     if (scope_none(graph->root)) return Status::Full;
 
-    for (AstClassId c = ast_class_first(); ast_class_live(ast, c); c = ast_class_succ(c)) {
+    for (AstClassId c = ast_class_first(ast); !ast_class_none(c); c = ast_next_class(ast, c)) {
         if (!def_none(scope_decl_in(graph, graph->root, ast_class_name(ast, c), static_cast<U8>(NameNs::Type)))) {
             scope_error(error, "duplicate sprite class");
             return Status::Parse;
         }
         if (def_none(add_decl(graph, graph->root, ast_class_name(ast, c), NameNs::Type, DeclKind::Class, static_cast<U8>(AstType::Frame), def_target_class(c)))) return Status::Full;
     }
-    for (AstBufId b = ast_buf_first(); ast_buf_live(ast, b); b = ast_buf_succ(b)) {
+    for (AstBufId b = ast_buf_first(ast); !ast_buf_none(b); b = ast_next_buf(ast, b)) {
         if (!def_none(scope_decl_in(graph, graph->root, ast_buf_name(ast, b), static_cast<U8>(NameNs::Buffer)))) {
             scope_error(error, "duplicate buffer");
             return Status::Parse;
         }
         if (def_none(add_decl(graph, graph->root, ast_buf_name(ast, b), NameNs::Buffer, DeclKind::Buffer, static_cast<U8>(AstType::Buffer), def_target_buf(b)))) return Status::Full;
     }
-    for (AstRoutineId r = ast_routine_first(); ast_routine_live(ast, r); r = ast_routine_succ(r)) {
+    U32 routine_i = 0;
+    for (AstRoutineId r = ast_routine_first(ast); !ast_routine_none(r); r = ast_next_routine(ast, r)) {
         if (!def_none(scope_decl_in(graph, graph->root, ast_routine_name(ast, r), static_cast<U8>(NameNs::Routine))) || !def_none(scope_decl_in(graph, graph->root, ast_routine_name(ast, r), static_cast<U8>(NameNs::Sprite)))) {
             scope_error(error, "duplicate name");
             return Status::Parse;
@@ -380,13 +401,13 @@ Status scope_build(Ast* ast, ParseError* error) noexcept {
         if (def_none(add_decl(graph, graph->root, ast_routine_name(ast, r), NameNs::Routine, DeclKind::Routine, ast_routine_result(ast, r), def_target_routine(r)))) return Status::Full;
         ScopeId scope = add_scope(graph, graph->root, ScopeKind::Routine, unit_from_routine(r));
         if (scope_none(scope)) return Status::Full;
-        graph->routine_scope[r.idx] = scope;
-        for (U32 i = 0; i < ast_routine_param_count(ast, r); ++i) {
-            AstParamId at = ast_param_at(ast_routine_param_begin(ast, r), i);
+        graph->routine_scope[routine_i++] = scope;
+        for (AstParamId at = ast_routine_param_first(ast, r); !ast_param_none(at); at = ast_routine_param_next(ast, r, at)) {
             if (def_none(add_decl(graph, scope, ast_param_name(ast, at), NameNs::Value, DeclKind::Param, ast_param_type(ast, at), def_target_param(at)))) return Status::Full;
         }
     }
-    for (AstSpriteId s = ast_sprite_first(); ast_sprite_live(ast, s); s = ast_sprite_succ(s)) {
+    U32 sprite_i = 0;
+    for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
         if (!def_none(scope_decl_in(graph, graph->root, ast_sprite_name(ast, s), static_cast<U8>(NameNs::Sprite))) || !def_none(scope_decl_in(graph, graph->root, ast_sprite_name(ast, s), static_cast<U8>(NameNs::Routine)))) {
             scope_error(error, "duplicate name");
             return Status::Parse;
@@ -394,12 +415,11 @@ Status scope_build(Ast* ast, ParseError* error) noexcept {
         if (def_none(add_decl(graph, graph->root, ast_sprite_name(ast, s), NameNs::Sprite, DeclKind::Sprite, static_cast<U8>(AstType::Frame), def_target_sprite(s)))) return Status::Full;
         ScopeId scope = add_scope(graph, graph->root, ScopeKind::Sprite, unit_from_sprite(s));
         if (scope_none(scope)) return Status::Full;
-        graph->sprite_scope[s.idx] = scope;
-        for (U32 i = 0; i < ast_sprite_param_count(ast, s); ++i) {
-            AstParamId at = ast_param_at(ast_sprite_param_begin(ast, s), i);
+        graph->sprite_scope[sprite_i++] = scope;
+        for (AstParamId at = ast_sprite_param_first(ast, s); !ast_param_none(at); at = ast_sprite_param_next(ast, s, at)) {
             if (def_none(add_decl(graph, scope, ast_param_name(ast, at), NameNs::Value, DeclKind::Param, ast_param_type(ast, at), def_target_param(at)))) return Status::Full;
         }
-        for (AstSlotId i = ast_slot_first(); ast_slot_live(ast, i); i = ast_slot_succ(i)) {
+        for (AstSlotId i = ast_slot_first(ast); !ast_slot_none(i); i = ast_next_slot(ast, i)) {
             if (ast_slot_sprite(ast, i) != s) continue;
             if (def_none(add_decl(graph, scope, ast_slot_name(ast, i), NameNs::Value, DeclKind::Slot, ast_slot_type(ast, i), def_target_slot(i)))) return Status::Full;
         }
@@ -408,17 +428,21 @@ Status scope_build(Ast* ast, ParseError* error) noexcept {
         }
     }
 
-    for (AstRoutineId r = ast_routine_first(); ast_routine_live(ast, r); r = ast_routine_succ(r)) {
-        Status st = declare_unit_locals(ast, ast_routine_entry(ast, r), graph->routine_scope[r.idx], error);
+    routine_i = 0;
+    for (AstRoutineId r = ast_routine_first(ast); !ast_routine_none(r); r = ast_next_routine(ast, r)) {
+        Status st = declare_unit_locals(ast, ast_routine_entry(ast, r), graph->routine_scope[routine_i], error);
         if (st != Status::Ok) return st;
-        st = collect_unit_refs(ast, ast_routine_entry(ast, r), graph->routine_scope[r.idx]);
+        st = collect_unit_refs(ast, ast_routine_entry(ast, r), graph->routine_scope[routine_i]);
         if (st != Status::Ok) return st;
+        routine_i += 1;
     }
-    for (AstSpriteId s = ast_sprite_first(); ast_sprite_live(ast, s); s = ast_sprite_succ(s)) {
-        Status st = declare_unit_locals(ast, ast_sprite_entry(ast, s), graph->sprite_scope[s.idx], error);
+    sprite_i = 0;
+    for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
+        Status st = declare_unit_locals(ast, ast_sprite_entry(ast, s), graph->sprite_scope[sprite_i], error);
         if (st != Status::Ok) return st;
-        st = collect_unit_refs(ast, ast_sprite_entry(ast, s), graph->sprite_scope[s.idx]);
+        st = collect_unit_refs(ast, ast_sprite_entry(ast, s), graph->sprite_scope[sprite_i]);
         if (st != Status::Ok) return st;
+        sprite_i += 1;
     }
 
     for (U32 i = 0; i < graph->ref_count; ++i) {

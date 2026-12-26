@@ -53,8 +53,8 @@ struct Pe {
     U32 key_cap;
     U32 steps;
     U32 tmp_seq;
-    U32 emit_head;
-    U32 emit_tail;
+    IrStmtId emit_head;
+    IrStmtId emit_tail;
     U32 unfold_routine[32];
     U32 unfold_n;
     U32 pred_label;
@@ -65,6 +65,8 @@ struct Pe {
     U8 buf_dirty;
     U32* buf_desc;
     U32 buf_desc_n;
+    IrAtomId* store_atom;
+    U32 store_atom_n;
     U32* residual_label;
     U8* param_div;
     U8* slot_div;
@@ -131,8 +133,8 @@ struct PePendingBlock {
     U8 patch_side;
     PePoint point;
     U32* slot_map;
-    U32 emit_head;
-    U32 emit_tail;
+    IrStmtId emit_head;
+    IrStmtId emit_tail;
     U32 pred_label;
     U32 cur_label;
     U32 local_count;
@@ -233,7 +235,7 @@ static AbsVal abs_int(I64 x) noexcept {
     AbsVal v{};
     v.op = static_cast<U8>(AbsOp::StaticInt);
     v.payload = x;
-    v.atom = kNone;
+    v.atom = IrAtomId{};
     v.pad[0] = static_cast<U8>(ValKind::Int);
     return v;
 }
@@ -248,12 +250,12 @@ static AbsVal abs_bool(I64 x) noexcept {
     AbsVal v{};
     v.op = static_cast<U8>(AbsOp::StaticBool);
     v.payload = x ? 1 : 0;
-    v.atom = kNone;
+    v.atom = IrAtomId{};
     v.pad[0] = static_cast<U8>(ValKind::Bool);
     return v;
 }
 
-static AbsVal abs_dyn(U32 atom) noexcept {
+static AbsVal abs_dyn(IrAtomId atom) noexcept {
     AbsVal v{};
     v.op = static_cast<U8>(AbsOp::Dynamic);
     v.atom = atom;
@@ -261,7 +263,7 @@ static AbsVal abs_dyn(U32 atom) noexcept {
     return v;
 }
 
-static AbsVal abs_frame(U32 instance, U32 atom) noexcept {
+static AbsVal abs_frame(U32 instance, IrAtomId atom) noexcept {
     AbsVal v{};
     v.op = static_cast<U8>(AbsOp::Frame);
     v.atom = atom;
@@ -272,19 +274,19 @@ static AbsVal abs_frame(U32 instance, U32 atom) noexcept {
 static Bool abs_frame_known(AbsVal v) noexcept { return v.op == static_cast<U8>(AbsOp::Frame) && v.payload >= 0; }
 
 static SymId dst_intern(Program* dst, const Char* text, U32 len) noexcept {
-    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return kNoSym;
+    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return SymId{0xffffffffu};
     return sym_intern(dst->syms, text, len);
 }
 
 static SymId dst_find(const Program* dst, const Char* text, U32 len) noexcept {
-    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return kNoSym;
+    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return SymId{0xffffffffu};
     return sym_find(dst->syms, text, len);
 }
 
 static SymId dst_intern_src(Pe* pe, SymId src_name) noexcept {
     const Program* src = pe->src;
-    if (src == nullptr || src->syms == nullptr || sym_none(src_name)) return kNoSym;
-    if (sym_index(src->syms, src_name) == kNone) return kNoSym;
+    if (src == nullptr || src->syms == nullptr || sym_none(src_name)) return SymId{0xffffffffu};
+    if (sym_index(src->syms, src_name) == id_none()) return SymId{0xffffffffu};
     return dst_intern(pe->dst, sym_text(src->syms, src_name), sym_len(src->syms, src_name));
 }
 
@@ -305,12 +307,12 @@ static SymId fresh_tmp(Pe* pe) noexcept {
     return dst_intern(pe->dst, buf, i);
 }
 
-static Void chain_append(Pe* pe, U32 stmt) noexcept {
-    if (stmt == kNone) return;
-    if (pe->emit_head == kNone) pe->emit_head = stmt;
-    else pe->dst->stmt_next[pe->emit_tail] = stmt;
+static Void chain_append(Pe* pe, IrStmtId stmt) noexcept {
+    if (ir_stmt_none(stmt)) return;
+    if (ir_stmt_none(pe->emit_head)) pe->emit_head = stmt;
+    else ir_set_stmt_next(pe->dst, pe->emit_tail, stmt);
     pe->emit_tail = stmt;
-    while (pe->dst->stmt_next[pe->emit_tail] != kNone) pe->emit_tail = pe->dst->stmt_next[pe->emit_tail];
+    while (!ir_stmt_none(ir_stmt_next(pe->dst, pe->emit_tail))) pe->emit_tail = ir_stmt_next(pe->dst, pe->emit_tail);
 }
 
 static Status pe_push_kont(Pe* pe, PeKont kont) noexcept {
@@ -330,13 +332,15 @@ static U32 pe_slot_key(U32 slot) noexcept { return 0x40000000u + slot; }
 
 static Cell abs_cell(AbsVal v) noexcept;
 static AbsVal cell_abs(Cell cell) noexcept;
+static Void pe_note_atom(Pe* pe, U32 addr, IrAtomId atom) noexcept;
+static IrAtomId pe_atom_at(const Pe* pe, U32 addr) noexcept;
 static AbsVal pe_load_slot(Pe* pe, U32 slot, SymId frame_name) noexcept;
 static Void pe_store_addr(Pe* pe, U32 slot, AbsVal v) noexcept;
 static Void pe_refresh_slots(Pe* pe) noexcept;
 static PePoint pe_save_point(Pe* pe) noexcept;
 static Void pe_restore_point(Pe* pe, PePoint point) noexcept;
-static U32 pe_slot_atom(Pe* pe, U32 src_slot, SymId frame_name) noexcept;
-static U32 pe_dst_frame_atom(Pe* pe) noexcept;
+static IrAtomId pe_slot_atom(Pe* pe, U32 src_slot, SymId frame_name) noexcept;
+static IrAtomId pe_dst_frame_atom(Pe* pe) noexcept;
 
 static AbsVal local_get(Pe* pe, SymId name) noexcept {
     StoreAddr found = env_find(&pe->env, pe->env_root, env_key(name_key(name)));
@@ -351,6 +355,7 @@ static AbsVal local_get(Pe* pe, SymId name) noexcept {
         return abs_int(0);
     }
     AbsVal v = cell_abs(cell);
+    if (!abs_static(v)) v.atom = pe_atom_at(pe, addr);
     StoreAddr inst = env_find(&pe->env, pe->frame_local_root, env_key(name_key(name)));
     if (!store_addr_none(inst)) return abs_frame(inst.idx, v.atom);
     return v;
@@ -358,10 +363,10 @@ static AbsVal local_get(Pe* pe, SymId name) noexcept {
 
 static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     U32 addr = 0;
-    EnvRoot next = kNoEnv;
+    EnvRoot next = EnvRoot{0xffffffffu};
     AbsVal stored = val;
     if (val.op == static_cast<U8>(AbsOp::Frame)) {
-        if (stored.atom == kNone) stored.atom = program_add_local(pe->dst, dst_intern_src(pe, name)).idx;
+        if (ir_atom_none(stored.atom)) stored.atom = program_add_local(pe->dst, dst_intern_src(pe, name));
         stored.op = static_cast<U8>(AbsOp::Dynamic);
         if (env_insert(&pe->env, pe->frame_local_root, env_key(name_key(name)), store_addr(static_cast<U32>(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
             pe->status = Status::Full;
@@ -369,12 +374,13 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
         }
         pe->frame_local_root = next;
     }
-    U32 piece_next = kNone;
+    U32 piece_next = id_none();
     if (piece_push(&pe->store, pe->piece_root, abs_cell(stored), &piece_next, &addr) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
     pe->piece_root = piece_next;
+    pe_note_atom(pe, addr, stored.atom);
     if (env_insert(&pe->env, pe->env_root, env_key(name_key(name)), store_addr(addr), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
@@ -386,23 +392,23 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
 static Status pe_bind_sprite_slots(Pe* pe, U32 sprite) noexcept {
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         if (pe->src->slot_sprite[i] != sprite) continue;
-        EnvRoot next = kNoEnv;
+        EnvRoot next = EnvRoot{0xffffffffu};
         if (env_insert(&pe->env, pe->env_root, env_key(pe_slot_key(i)), store_addr(pe->frame_base + pe->src->slot_offset[i]), &next) != Status::Ok) return Status::Full;
         pe->env_root = next;
     }
     return Status::Ok;
 }
 
-static U32 residual_atom(Pe* pe, AbsVal v) noexcept {
+static IrAtomId residual_atom(Pe* pe, AbsVal v) noexcept {
     if (v.op == static_cast<U8>(AbsOp::StaticInt)) {
         AtomOp op = type_is_float(v.pad[0]) ? AtomOp::Float : AtomOp::Int;
-        U32 atom = program_add_atom(pe->dst, op, v.payload).idx;
-        program_set_atom_kind(pe->dst, ir_atom_id(atom), v.pad[0] == 0 && !type_is_float(v.pad[0]) ? static_cast<U8>(ValKind::Int) : v.pad[0]);
+        IrAtomId atom = program_add_atom(pe->dst, op, v.payload);
+        program_set_atom_kind(pe->dst, atom, v.pad[0] == 0 && !type_is_float(v.pad[0]) ? static_cast<U8>(ValKind::Int) : v.pad[0]);
         return atom;
     }
-    if (v.op == static_cast<U8>(AbsOp::StaticBool)) return program_add_atom(pe->dst, AtomOp::Bool, v.payload).idx;
-    if (v.atom != kNone) return v.atom;
-    return program_add_atom(pe->dst, AtomOp::Int, 0).idx;
+    if (v.op == static_cast<U8>(AbsOp::StaticBool)) return program_add_atom(pe->dst, AtomOp::Bool, v.payload);
+    if (!ir_atom_none(v.atom)) return v.atom;
+    return program_add_atom(pe->dst, AtomOp::Int, 0);
 }
 
 static AbsVal eval_src_atom(Pe* pe, U32 atom) noexcept {
@@ -453,7 +459,7 @@ static Status pe_buf_read_desc(Pe* pe, U32 buf, I64* base, I64* len) noexcept {
 
 static Status pe_buf_write_desc(Pe* pe, U32 buf, I64 base, I64 len) noexcept {
     if (buf >= pe->buf_desc_n) return Status::Runtime;
-    U32 next = kNone;
+    U32 next = id_none();
     Cell b{base, static_cast<U8>(AbsOp::StaticInt)};
     Cell n{len, static_cast<U8>(AbsOp::StaticInt)};
     if (piece_set(&pe->store, pe->piece_root, pe->buf_desc[buf], b, &next) != Status::Ok) return Status::Full;
@@ -473,7 +479,7 @@ static Status pe_buf_read_born(Pe* pe, U32 buf, I64* born) noexcept {
 
 static Status pe_buf_write_born(Pe* pe, U32 buf, I64 born) noexcept {
     if (buf >= pe->buf_desc_n) return Status::Runtime;
-    U32 next = kNone;
+    U32 next = id_none();
     Cell v{born, static_cast<U8>(AbsOp::StaticInt)};
     if (piece_set(&pe->store, pe->piece_root, pe->buf_desc[buf] + 2u, v, &next) != Status::Ok) return Status::Full;
     pe->piece_root = next;
@@ -484,7 +490,7 @@ static Status pe_buf_push_zeros(Pe* pe, U32 n, U32* base) noexcept {
     U32 start = piece_length(&pe->store, pe->piece_root);
     for (U32 i = 0; i < n; ++i) {
         U32 addr = 0;
-        U32 next = kNone;
+        U32 next = id_none();
         Cell zero{0, static_cast<U8>(AbsOp::StaticInt)};
         if (piece_push(&pe->store, pe->piece_root, zero, &next, &addr) != Status::Ok || addr != start + i) return Status::Full;
         pe->piece_root = next;
@@ -524,7 +530,7 @@ static Status pe_init_buffers(Pe* pe) noexcept {
     for (U32 i = 0; i < pe->buf_desc_n; ++i) {
         U32 desc = piece_length(&pe->store, pe->piece_root);
         U32 addr = 0;
-        U32 next = kNone;
+        U32 next = id_none();
         Cell unalloc{-1, static_cast<U8>(AbsOp::StaticInt)};
         Cell zero{0, static_cast<U8>(AbsOp::StaticInt)};
         if (piece_push(&pe->store, pe->piece_root, unalloc, &next, &addr) != Status::Ok || addr != desc) return Status::Full;
@@ -559,8 +565,28 @@ static Cell abs_cell(AbsVal v) noexcept {
     Cell cell{};
     cell.kind = v.op;
     if (v.op == static_cast<U8>(AbsOp::StaticInt) && v.pad[0] != static_cast<U8>(ValKind::Int)) cell.kind = static_cast<U8>(64u + v.pad[0]);
-    cell.data = abs_static(v) ? v.payload : static_cast<I64>(v.atom);
+    cell.data = abs_static(v) ? v.payload : 0;
     return cell;
+}
+
+static Void pe_note_atom(Pe* pe, U32 addr, IrAtomId atom) noexcept {
+    if (pe == nullptr) return;
+    if (addr >= pe->store_atom_n) {
+        U32 cap = pe->store_atom_n == 0 ? 8u : pe->store_atom_n;
+        while (cap <= addr) cap *= 2u;
+        IrAtomId* next = static_cast<IrAtomId*>(arena_alloc(pe->arena, sizeof(IrAtomId) * cap, 4));
+        if (next == nullptr) { pe->status = Status::Full; return; }
+        for (U32 i = 0; i < pe->store_atom_n; ++i) next[i] = pe->store_atom[i];
+        for (U32 i = pe->store_atom_n; i < cap; ++i) next[i] = IrAtomId{};
+        pe->store_atom = next;
+        pe->store_atom_n = cap;
+    }
+    pe->store_atom[addr] = atom;
+}
+
+static IrAtomId pe_atom_at(const Pe* pe, U32 addr) noexcept {
+    if (pe == nullptr || pe->store_atom == nullptr || addr >= pe->store_atom_n) return IrAtomId{};
+    return pe->store_atom[addr];
 }
 
 static AbsVal cell_abs(Cell cell) noexcept {
@@ -573,7 +599,7 @@ static AbsVal cell_abs(Cell cell) noexcept {
     }
     v.op = cell.kind;
     if (abs_static(v)) v.payload = cell.data;
-    else v.atom = static_cast<U32>(cell.data);
+    else v.atom = IrAtomId{};
     if (v.op == static_cast<U8>(AbsOp::StaticInt)) v.pad[0] = static_cast<U8>(ValKind::Int);
     if (v.op == static_cast<U8>(AbsOp::StaticBool)) v.pad[0] = static_cast<U8>(ValKind::Bool);
     return v;
@@ -604,7 +630,7 @@ static AbsVal pe_load_slot(Pe* pe, U32 slot, SymId frame_name) noexcept {
         if (pe->status != Status::Ok) return abs_int(0);
         return abs_dyn(pe_slot_atom(pe, slot, frame_name));
     }
-    U32 addr = kNone;
+    U32 addr = id_none();
     if (!pe_slot_addr_on_frame(pe, slot, frame_name, &addr)) {
         pe->status = Status::Runtime;
         return abs_int(0);
@@ -615,17 +641,19 @@ static AbsVal pe_load_slot(Pe* pe, U32 slot, SymId frame_name) noexcept {
         return abs_int(0);
     }
     AbsVal v = cell_abs(cell);
-    if (!abs_static(v) && v.atom == kNone) v.atom = pe_slot_atom(pe, slot, frame_name);
+    if (!abs_static(v)) v.atom = pe_atom_at(pe, addr);
+    if (!abs_static(v) && ir_atom_none(v.atom)) v.atom = pe_slot_atom(pe, slot, frame_name);
     return v;
 }
 
 static Void pe_store_addr(Pe* pe, U32 slot, AbsVal v) noexcept {
-    U32 next = kNone;
+    U32 next = id_none();
     if (piece_set(&pe->store, pe->piece_root, slot, abs_cell(v), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
     pe->piece_root = next;
+    pe_note_atom(pe, slot, v.atom);
 }
 
 static Void pe_store_slot(Pe* pe, U32 slot, SymId frame_name, AbsVal v) noexcept {
@@ -637,7 +665,7 @@ static Void pe_store_slot(Pe* pe, U32 slot, SymId frame_name, AbsVal v) noexcept
         if (pe->status == Status::Ok) pe->mem_dirty = 1;
         return;
     }
-    U32 addr = kNone;
+    U32 addr = id_none();
     if (!pe_slot_addr_on_frame(pe, slot, frame_name, &addr)) {
         pe->status = Status::Runtime;
         return;
@@ -667,13 +695,14 @@ static Status pe_load_addr(Pe* pe, U32 addr, AbsVal* out) noexcept {
     Status st = piece_get(&pe->store, pe->piece_root, addr, &cell);
     if (st != Status::Ok) return st;
     *out = cell_abs(cell);
+    if (!abs_static(*out)) out->atom = pe_atom_at(pe, addr);
     return Status::Ok;
 }
 
 static Void pe_refresh_slots(Pe* pe) noexcept {
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         if (pe->src->slot_class[i] != pe->frame_class) {
-            pe->slots[i] = abs_dyn(kNone);
+            pe->slots[i] = abs_dyn(IrAtomId{});
             continue;
         }
         Cell cell{};
@@ -682,6 +711,7 @@ static Void pe_refresh_slots(Pe* pe) noexcept {
             return;
         }
         pe->slots[i] = cell_abs(cell);
+        if (!abs_static(pe->slots[i])) pe->slots[i].atom = pe_atom_at(pe, pe_slot_addr(pe, i));
     }
 }
 
@@ -721,8 +751,8 @@ static Status pe_alloc_frame(Pe* pe, U32 cls, U32* instance) noexcept {
     if (pe_grow_frames(pe, pe->frame_count + 1u) != Status::Ok) return Status::Full;
     U32 base = piece_length(&pe->store, pe->piece_root);
     U32 addr = 0;
-    U32 next = kNone;
-    if (piece_push(&pe->store, pe->piece_root, abs_cell(abs_frame(0, kNone)), &next, &addr) != Status::Ok || addr != base) return Status::Full;
+    U32 next = id_none();
+    if (piece_push(&pe->store, pe->piece_root, abs_cell(abs_frame(0, IrAtomId{})), &next, &addr) != Status::Ok || addr != base) return Status::Full;
     pe->piece_root = next;
     U32 field = 0;
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
@@ -754,16 +784,16 @@ static Void pe_enter_frame(Pe* pe, U32 instance) noexcept {
 static Void pe_force_all_slots_dynamic(Pe* pe) noexcept {
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         if (pe->src->slot_class[i] != pe->frame_class) continue;
-        pe_store_addr(pe, pe_slot_addr(pe, i), abs_dyn(kNone));
-        pe->slots[i] = abs_dyn(kNone);
+        pe_store_addr(pe, pe_slot_addr(pe, i), abs_dyn(IrAtomId{}));
+        pe->slots[i] = abs_dyn(IrAtomId{});
     }
 }
 
 static Void pe_force_sprite_slots_dynamic(Pe* pe, U32 sprite) noexcept {
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         if (pe->src->slot_sprite[i] != sprite) continue;
-        pe_store_addr(pe, pe_slot_addr(pe, i), abs_dyn(kNone));
-        pe->slots[i] = abs_dyn(kNone);
+        pe_store_addr(pe, pe_slot_addr(pe, i), abs_dyn(IrAtomId{}));
+        pe->slots[i] = abs_dyn(IrAtomId{});
     }
 }
 
@@ -772,37 +802,37 @@ static U32 pe_dst_slot(Pe* pe, U32 src_slot) noexcept {
     return pe->slot_map[src_slot];
 }
 
-static U32 pe_dst_frame_atom(Pe* pe) noexcept {
+static IrAtomId pe_dst_frame_atom(Pe* pe) noexcept {
     if (pe->residual_unit >= pe->dst->sprite_count || pe->dst->sprite_param_count[pe->residual_unit] == 0) {
         pe->status = Status::Runtime;
-        return program_add_atom(pe->dst, AtomOp::Int, 0).idx;
+        return program_add_atom(pe->dst, AtomOp::Int, 0);
     }
     SymId name = pe->dst->param_name[pe->dst->sprite_param_begin[pe->residual_unit]];
-    return program_add_local(pe->dst, name).idx;
+    return program_add_local(pe->dst, name);
 }
 
-static U32 pe_slot_atom(Pe* pe, U32 src_slot, SymId frame_name) noexcept {
+static IrAtomId pe_slot_atom(Pe* pe, U32 src_slot, SymId frame_name) noexcept {
     U32 slot = pe_dst_slot(pe, src_slot);
-    if (slot == kNone) {
+    if (slot == id_none()) {
         pe->status = Status::Runtime;
-        return program_add_atom(pe->dst, AtomOp::Int, 0).idx;
+        return program_add_atom(pe->dst, AtomOp::Int, 0);
     }
-    U32 atom = program_add_atom(pe->dst, AtomOp::Slot, static_cast<I64>(slot)).idx;
-    program_set_atom_frame(pe->dst, ir_atom_id(atom), dst_intern_src(pe, frame_name));
+    IrAtomId atom = program_add_atom(pe->dst, AtomOp::Slot, static_cast<I64>(slot));
+    program_set_atom_frame(pe->dst, atom, dst_intern_src(pe, frame_name));
     return atom;
 }
 
 static AbsVal force_dyn(Pe* pe, AbsVal v) noexcept {
     if (!abs_static(v)) return v;
-    U32 atom = residual_atom(pe, v);
+    IrAtomId atom = residual_atom(pe, v);
     if (pe->pc < pe->src->stmt_count && stmt_has_flag(pe->src->stmt_flags[pe->pc], FlagLift)) {
         SymId tmp = fresh_tmp(pe);
-        U32 st = program_add_stmt(pe->dst, StmtOp::Let).idx;
-        pe->dst->stmt_dst[st] = tmp;
-        pe->dst->stmt_type[st] = v.op == static_cast<U8>(AbsOp::StaticBool) ? static_cast<U8>(Type::Bool) : (v.pad[0] == 0 ? static_cast<U8>(Type::Int) : v.pad[0]);
-        pe->dst->stmt_a[st] = atom;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Let);
+        ir_set_stmt_dst(pe->dst, st, tmp);
+        ir_set_stmt_type(pe->dst, st, v.op == static_cast<U8>(AbsOp::StaticBool) ? static_cast<U8>(Type::Bool) : (v.pad[0] == 0 ? static_cast<U8>(Type::Int) : v.pad[0]));
+        ir_set_stmt_a_atom(pe->dst, st, atom);
         chain_append(pe, st);
-        atom = program_add_local(pe->dst, tmp).idx;
+        atom = program_add_local(pe->dst, tmp);
     }
     return abs_dyn(atom);
 }
@@ -856,7 +886,7 @@ static U32 find_key(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n) noexc
     for (U32 i = 0; i < pe->key_count; ++i) {
         if (pe->keys[i].hash == h && key_eq(pe, &pe->keys[i], sprite, extras, extra_n)) return i;
     }
-    return kNone;
+    return id_none();
 }
 
 static Status add_key(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n, U32 residual_sprite) noexcept {
@@ -922,12 +952,12 @@ static Void emit_store_static_slots(Pe* pe) noexcept {
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         if (pe->src->slot_sprite[i] != pe->sprite) continue;
         if (!abs_static(pe->slots[i])) continue;
-        U32 st = program_add_stmt(pe->dst, StmtOp::Store).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Store);
         U32 dst_slot = pe_dst_slot(pe, i);
-        if (dst_slot == kNone) continue;
-        pe->dst->stmt_slot[st] = dst_slot;
-        pe->dst->stmt_a[st] = residual_atom(pe, pe->slots[i]);
-        pe->dst->stmt_b[st] = pe_dst_frame_atom(pe);
+        if (dst_slot == id_none()) continue;
+        ir_set_stmt_slot(pe->dst, st, ir_last_slot(pe->dst));
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, pe->slots[i]));
+        ir_set_stmt_b_atom(pe->dst, st, pe_dst_frame_atom(pe));
         chain_append(pe, st);
     }
 }
@@ -940,12 +970,12 @@ static Void copy_slots_to_residual(Pe* pe) noexcept {
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         SymId sprite_name = dst_intern_src(pe, pe->src->sprite_name[pe->src->slot_sprite[i]]);
         SymId var_name = dst_intern_src(pe, pe->src->slot_name[i]);
-        U32 sprite = program_find_sprite(pe->dst, sprite_name).idx;
-        if (sprite == kNone) {
+        IrSpriteId sprite = program_find_sprite(pe->dst, sprite_name);
+        if (ir_sprite_none(sprite)) {
             // Residual sprites are renamed; keep original owner sprite as a dummy owner for printing.
-            sprite = 0;
+            sprite = ir_sprite_first(pe->dst);
         }
-        program_add_slot(pe->dst, ir_sprite_id(sprite), var_name);
+        program_add_slot(pe->dst, sprite, var_name);
         (void)sprite_name;
     }
 }
@@ -1005,8 +1035,8 @@ static Status pe_enqueue_block(Pe* pe, U32 pc, U32 patch_stmt, U8 patch_side) no
     item->patch_side = patch_side;
     item->point = pe_save_point(pe);
     item->slot_map = pe->slot_map;
-    item->emit_head = kNone;
-    item->emit_tail = kNone;
+    item->emit_head = IrStmtId{};
+    item->emit_tail = IrStmtId{};
     item->pred_label = pe->pred_label;
     item->cur_label = pe->cur_label;
     item->local_count = pe->local_count;
@@ -1018,7 +1048,7 @@ static Status pe_enqueue_block(Pe* pe, U32 pc, U32 patch_stmt, U8 patch_side) no
 
 static U32 pe_reserve_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n) {
     U32 found = find_key(pe, sprite, extras, extra_n);
-    if (found != kNone) return pe->keys[found].residual_sprite;
+    if (found != id_none()) return pe->keys[found].residual_sprite;
     U32 index = 0;
     for (U32 i = 0; i < pe->key_count; ++i) {
         if (pe->keys[i].sprite == sprite) ++index;
@@ -1026,45 +1056,45 @@ static U32 pe_reserve_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra
     SymId original = dst_intern_src(pe, pe->src->sprite_name[sprite]);
     SymId name = original;
     if (pe->dst->sprite_count == 0) name = dst_intern(pe->dst, "main", 4);
-    else if (program_find_sprite(pe->dst, original).idx != kNone || program_find_routine(pe->dst, original).idx != kNone) {
+    else if (!ir_sprite_none(program_find_sprite(pe->dst, original)) || !ir_routine_none(program_find_routine(pe->dst, original))) {
         U32 suffix = index;
         do {
             name = sprite_name_for(pe, sprite, suffix++);
-        } while (program_find_sprite(pe->dst, name).idx != kNone || program_find_routine(pe->dst, name).idx != kNone);
+        } while (!ir_sprite_none(program_find_sprite(pe->dst, name)) || !ir_routine_none(program_find_routine(pe->dst, name)));
     }
-    U32 residual = program_add_sprite(pe->dst, name).idx;
-    pe->dst->sprite_origin[residual] = sprite;
-    pe->dst->sprite_class[residual] = program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->sprite_class[sprite]])).idx;
-    SymId owner_name = pe->dst->sprite_name[residual];
+    IrSpriteId residual = program_add_sprite(pe->dst, name);
+    ir_set_sprite_origin(pe->dst, residual, ir_sprite_first(pe->dst));
+    ir_set_sprite_class(pe->dst, residual, program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->sprite_class[sprite]])));
+    SymId owner_name = ir_sprite_name(pe->dst, residual);
     U32* slot_map = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (pe->src->slot_count + 1u), 4));
     if (slot_map == nullptr) {
         pe->status = Status::Full;
-        return kNone;
+        return id_none();
     }
-    for (U32 i = 0; i < pe->src->slot_count; ++i) slot_map[i] = kNone;
+    for (U32 i = 0; i < pe->src->slot_count; ++i) slot_map[i] = id_none();
     for (U32 i = 0; i < pe->src->slot_count; ++i) {
         if (pe->src->slot_sprite[i] != sprite) continue;
-        if (program_add_slot(pe->dst, ir_sprite_id(residual), dst_intern_src(pe, pe->src->slot_name[i])) != Status::Ok) {
+        if (program_add_slot(pe->dst, residual, dst_intern_src(pe, pe->src->slot_name[i])) != Status::Ok) {
             pe->status = Status::Full;
-            return kNone;
+            return id_none();
         }
-        U32 dst_slot = pe->dst->slot_count - 1u;
-        pe->dst->slot_owner_name[dst_slot] = owner_name;
-        pe->dst->slot_init_data[dst_slot] = pe->slot_boot[i];
-        pe->dst->slot_init_kind[dst_slot] = pe->slot_boot_kind[i];
-        pe->dst->slot_type[dst_slot] = pe->src->slot_type[i];
-        slot_map[i] = dst_slot;
+        IrSlotId dst_slot = ir_last_slot(pe->dst);
+        ir_set_slot_owner_name(pe->dst, dst_slot, owner_name);
+        ir_set_slot_init_data(pe->dst, dst_slot, pe->slot_boot[i]);
+        ir_set_slot_init_kind(pe->dst, dst_slot, pe->slot_boot_kind[i]);
+        ir_set_slot_type(pe->dst, dst_slot, pe->src->slot_type[i]);
+        slot_map[i] = i;
     }
     for (U32 i = 0; i < extra_n; ++i) {
         SymId pname = dst_intern_src(pe, pe->src->param_name[pe->src->sprite_param_begin[sprite] + i]);
         program_add_param(pe->dst, pname);
-        pe->dst->param_type[pe->dst->param_count - 1u] = pe->src->param_type[pe->src->sprite_param_begin[sprite] + i];
+        ir_set_param_type(pe->dst, ir_last_param(pe->dst), pe->src->param_type[pe->src->sprite_param_begin[sprite] + i]);
         if (pe->src->param_type[pe->src->sprite_param_begin[sprite] + i] == static_cast<U8>(Type::Frame)) {
-            pe->dst->param_class[pe->dst->param_count - 1u] = program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->param_class[pe->src->sprite_param_begin[sprite] + i]])).idx;
+            ir_set_param_class(pe->dst, ir_last_param(pe->dst), program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->param_class[pe->src->sprite_param_begin[sprite] + i]])));
         }
-        pe->dst->sprite_param_count[residual] += 1;
+        ir_set_sprite_param_count(pe->dst, residual, ir_sprite_param_count(pe->dst, residual) + 1u);
     }
-    if (residual != 0 && pe->sprite == sprite) {
+    if (residual != ir_sprite_first(pe->dst) && pe->sprite == sprite) {
         for (U32 i = 0; i < pe->src->slot_count; ++i) {
             if (pe->src->slot_sprite[i] != sprite) continue;
             Char buf[16];
@@ -1082,17 +1112,17 @@ static U32 pe_reserve_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra
             while (t != 0) buf[p++] = tmp[--t];
             SymId pname = dst_intern(pe->dst, buf, p);
             program_add_param(pe->dst, pname);
-            pe->dst->param_type[pe->dst->param_count - 1u] = pe->src->slot_type[i];
-            pe->dst->sprite_param_count[residual] += 1;
+            ir_set_param_type(pe->dst, ir_last_param(pe->dst), pe->src->slot_type[i]);
+            ir_set_sprite_param_count(pe->dst, residual, ir_sprite_param_count(pe->dst, residual) + 1u);
         }
     }
     if (add_key(pe, sprite, extras, extra_n, residual) != Status::Ok) {
         pe->status = Status::Full;
-        return kNone;
+        return id_none();
     }
     if (pe_enqueue_unit(pe, sprite, residual, extras, extra_n) != Status::Ok) {
         pe->status = Status::Full;
-        return kNone;
+        return id_none();
     }
     (void)slot_map;
     return residual;
@@ -1100,13 +1130,13 @@ static U32 pe_reserve_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra
 
 static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n) {
     U32 found = find_key(pe, sprite, extras, extra_n);
-    U32 residual = found != kNone ? pe->keys[found].residual_sprite : pe_reserve_sprite(pe, sprite, extras, extra_n);
-    if (residual == kNone || pe->status != Status::Ok) return kNone;
-    if (found == kNone) {
+    U32 residual = found != id_none() ? pe->keys[found].residual_sprite : pe_reserve_sprite(pe, sprite, extras, extra_n);
+    if (residual == id_none() || pe->status != Status::Ok) return id_none();
+    if (found == id_none()) {
         // Newly reserved units start from the pending queue.
         return residual;
     }
-    if (pe->dst->sprite_entry[residual] != kNone) return residual;
+    if (pe->dst->sprite_entry[residual] != id_none()) return residual;
 
     PeKont finish{};
     finish.op = static_cast<U8>(PeKontOp::SpriteFinish);
@@ -1119,8 +1149,8 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
     finish.saved_tail = pe->emit_tail;
     finish.label_copy = pe->residual_label;
     pe->sprite = sprite;
-    pe->env_root = kNoEnv;
-    pe->frame_local_root = kNoEnv;
+    pe->env_root = EnvRoot{0xffffffffu};
+    pe->frame_local_root = EnvRoot{0xffffffffu};
     pe->local_count = 0;
     U32* saved_map = pe->slot_map;
     U32 saved_residual = pe->residual_unit;
@@ -1130,15 +1160,15 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
         pe_restore_point(pe, finish.point);
         pe->sprite = finish.saved_sprite;
         pe->local_count = finish.saved_locals;
-        return kNone;
+        return id_none();
     }
-    for (U32 i = 0; i < pe->src->slot_count; ++i) pe->slot_map[i] = kNone;
+    for (U32 i = 0; i < pe->src->slot_count; ++i) pe->slot_map[i] = id_none();
     if (pe_bind_sprite_slots(pe, sprite) != Status::Ok) {
         pe->status = Status::Full;
         pe_restore_point(pe, finish.point);
         pe->sprite = finish.saved_sprite;
         pe->local_count = finish.saved_locals;
-        return kNone;
+        return id_none();
     }
 
     Bool initial_main = residual == 0 && sprite == pe->src->main_sprite;
@@ -1157,11 +1187,11 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
         SymId pname = dst_intern_src(pe, pe->src->param_name[pe->src->sprite_param_begin[sprite] + i]);
         U32 pat = pe->src->sprite_param_begin[sprite] + i;
         if (extras[i].op == static_cast<U8>(AbsOp::Frame)) {
-            U32 atom = program_add_local(pe->dst, pname).idx;
+            IrAtomId atom = program_add_local(pe->dst, pname);
             local_set(pe, pe->src->param_name[pat], abs_frame(static_cast<U32>(extras[i].payload < 0 ? 0 : extras[i].payload), atom));
         } else if (div_static_param(pe, pat) && abs_static(extras[i])) local_set(pe, pe->src->param_name[pat], extras[i]);
         else {
-            U32 atom = program_add_local(pe->dst, pname).idx;
+            IrAtomId atom = program_add_local(pe->dst, pname);
             local_set(pe, pe->src->param_name[pat], abs_dyn(atom));
         }
     }
@@ -1183,13 +1213,13 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
             }
             while (t != 0) buf[p++] = tmp[--t];
             SymId pname = dst_find(pe->dst, buf, p);
-            U32 atom = program_add_local(pe->dst, pname).idx;
+            IrAtomId atom = program_add_local(pe->dst, pname);
             local_set(pe, pname, abs_dyn(atom));
         }
     }
 
-    pe->emit_head = kNone;
-    pe->emit_tail = kNone;
+    pe->emit_head = IrStmtId{};
+    pe->emit_tail = IrStmtId{};
     if (pass_slots) {
         for (U32 i = 0; i < pe->src->slot_count; ++i) {
             if (pe->src->slot_sprite[i] != sprite) continue;
@@ -1209,22 +1239,22 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
             SymId pname = dst_find(pe->dst, buf, p);
             SymId frame_name = pe->src->param_name[pe->src->sprite_param_begin[sprite]];
             pe_store_slot(pe, i, frame_name, local_get(pe, pname));
-            U32 st = program_add_stmt(pe->dst, StmtOp::Store).idx;
-            pe->dst->stmt_slot[st] = pe->slot_map[i];
-            pe->dst->stmt_a[st] = program_add_local(pe->dst, pname).idx;
-            pe->dst->stmt_b[st] = pe_dst_frame_atom(pe);
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Store);
+            ir_set_stmt_slot(pe->dst, st, pe->slot_map[i]);
+            ir_set_stmt_a_atom(pe->dst, st, program_add_local(pe->dst, pname));
+            ir_set_stmt_b_atom(pe->dst, st, pe_dst_frame_atom(pe));
             chain_append(pe, st);
         }
     }
     emit_store_static_slots(pe);
-    pe->pred_label = kNone;
-    pe->cur_label = kNone;
+    pe->pred_label = id_none();
+    pe->cur_label = id_none();
     pe->jumped = 0;
     U32* saved_labels = pe->residual_label;
     U32* label_copy = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (pe->src->stmt_count + 1u), 4));
     if (label_copy == nullptr) {
         pe->status = Status::Full;
-        return kNone;
+        return id_none();
     }
     if (saved_labels != nullptr) {
         for (U32 i = 0; i < pe->src->stmt_count; ++i) label_copy[i] = saved_labels[i];
@@ -1233,14 +1263,14 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
         if (!abs_static(extras[i]) && extras[i].op != static_cast<U8>(AbsOp::Frame)) pe->live_dynamic = 1;
     }
     if (pe->residual_label != nullptr) {
-        for (U32 i = 0; i < pe->src->stmt_count; ++i) pe->residual_label[i] = kNone;
+        for (U32 i = 0; i < pe->src->stmt_count; ++i) pe->residual_label[i] = id_none();
     }
     finish.residual = residual;
     finish.sprite = sprite;
     finish.label_copy = label_copy;
     if (pe_push_kont(pe, finish) != Status::Ok) {
         pe->status = Status::Full;
-        return kNone;
+        return id_none();
     }
     pe->mode = 0;
     pe->pc = pe->src->sprite_entry[sprite];
@@ -1248,10 +1278,10 @@ static U32 pe_begin_sprite(Pe* pe, U32 sprite, const AbsVal* extras, U32 extra_n
 }
 
 static AbsVal emit_residual_call(Pe* pe, U32 routine, const AbsVal* args, U32 argc) noexcept {
-    U32* atoms = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (argc + 1u), 4));
+    IrAtomId* atoms = static_cast<IrAtomId*>(arena_alloc(pe->arena, sizeof(IrAtomId) * (argc + 1u), 4));
     if (atoms == nullptr) {
         pe->status = Status::Full;
-        return abs_dyn(kNone);
+        return abs_dyn(IrAtomId{});
     }
     U32 hash = hash_mix(2166136261u, routine);
     for (U32 a = 0; a < argc; ++a) {
@@ -1266,14 +1296,14 @@ static AbsVal emit_residual_call(Pe* pe, U32 routine, const AbsVal* args, U32 ar
     U32* stack = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (pe->src->stmt_count + 1u), 4));
     if (seen == nullptr || stack == nullptr) {
         pe->status = Status::Full;
-        return abs_dyn(kNone);
+        return abs_dyn(IrAtomId{});
     }
     mem_set(seen, 0, pe->src->stmt_count);
     U32 sp = 0;
     if (routine < pe->src->routine_count) stack[sp++] = pe->src->routine_entry[routine];
     while (sp != 0) {
         U32 pc = stack[--sp];
-        if (pc == kNone || pc >= pe->src->stmt_count || seen[pc]) continue;
+        if (pc == id_none() || pc >= pe->src->stmt_count || seen[pc]) continue;
         seen[pc] = 1;
         U8 op = pe->src->stmt_op[pc];
         if (op == static_cast<U8>(StmtOp::Load) || op == static_cast<U8>(StmtOp::Store) || op == static_cast<U8>(StmtOp::AddrStore) || op == static_cast<U8>(StmtOp::Alloc) || op == static_cast<U8>(StmtOp::Frame) || op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc) || op == static_cast<U8>(StmtOp::Call)) touches_mem = true;
@@ -1281,7 +1311,7 @@ static AbsVal emit_residual_call(Pe* pe, U32 routine, const AbsVal* args, U32 ar
         else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
             if (pe->src->stmt_b[pc] < pe->src->stmt_count) stack[sp++] = pe->src->stmt_b[pc];
             if (pe->src->stmt_c[pc] < pe->src->stmt_count) stack[sp++] = pe->src->stmt_c[pc];
-        } else if (pe->src->stmt_next[pc] != kNone) stack[sp++] = pe->src->stmt_next[pc];
+        } else if (pe->src->stmt_next[pc] != id_none()) stack[sp++] = pe->src->stmt_next[pc];
     }
     if (!touches_mem) {
         for (U32 i = 0; i < pe->share_n; ++i) {
@@ -1291,16 +1321,16 @@ static AbsVal emit_residual_call(Pe* pe, U32 routine, const AbsVal* args, U32 ar
             }
         }
     }
-    U32 st = program_add_stmt(pe->dst, StmtOp::Call).idx;
+    IrStmtId st = program_add_stmt(pe->dst, StmtOp::Call);
     SymId tmp = fresh_tmp(pe);
-    pe->dst->stmt_dst[st] = tmp;
-    pe->dst->stmt_c[st] = routine;
-    pe->dst->stmt_type[st] = pe->src->routine_result[routine];
-    pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
-    for (U32 a = 0; a < argc; ++a) program_add_arg(pe->dst, ir_atom_id(atoms[a]));
-    pe->dst->stmt_arg_count[st] = argc;
+    ir_set_stmt_dst(pe->dst, st, tmp);
+    ir_set_stmt_c_atom(pe->dst, st, routine);
+    ir_set_stmt_type(pe->dst, st, pe->src->routine_result[routine]);
+    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
+    for (U32 a = 0; a < argc; ++a) program_add_arg(pe->dst, atoms[a]);
+    ir_set_stmt_arg_count(pe->dst, st, argc);
     chain_append(pe, st);
-    U32 atom = program_add_local(pe->dst, tmp).idx;
+    IrAtomId atom = program_add_local(pe->dst, tmp);
     if (pe->share_n == pe->share_cap) {
         U32 cap = pe->share_cap == 0 ? 8u : pe->share_cap * 2u;
         U32* routines = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * cap, 4));
@@ -1365,10 +1395,10 @@ static Void pe_begin_routine(Pe* pe, U32 routine, const AbsVal* args, U32 argc) 
     finish.routine = routine;
     finish.extras = const_cast<AbsVal*>(args);
     finish.extra_n = argc;
-    pe->env_root = kNoEnv;
+    pe->env_root = EnvRoot{0xffffffffu};
     pe->local_count = 0;
-    pe->pred_label = kNone;
-    pe->cur_label = kNone;
+    pe->pred_label = id_none();
+    pe->cur_label = id_none();
     pe->jumped = 0;
     pe->residualize = false;
     pe->active_routine = routine;
@@ -1383,15 +1413,15 @@ static Void pe_begin_routine(Pe* pe, U32 routine, const AbsVal* args, U32 argc) 
 
 static Void pe_routine_step(Pe* pe) noexcept {
     U32 pc = pe->pc;
-    if (pc == kNone || pe->status != Status::Ok) return;
+    if (pc == id_none() || pe->status != Status::Ok) return;
     U8 op = pe->src->stmt_op[pc];
     if (op == static_cast<U8>(StmtOp::Return)) {
         pe->yielded = eval_src_atom(pe, pe->src->stmt_a[pc]);
         if (!pe_safety_static(pe, pc, pe->yielded)) {
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
-        pe->pc = kNone;
+        pe->pc = id_none();
         return;
     }
     if (op == static_cast<U8>(StmtOp::Label)) {
@@ -1410,7 +1440,7 @@ static Void pe_routine_step(Pe* pe) noexcept {
     if (op == static_cast<U8>(StmtOp::Br)) {
         AbsVal cond = eval_src_atom(pe, pe->src->stmt_a[pc]);
         if (div_static_stmt(pe, pc) && !pe_safety_static(pe, pc, cond)) {
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (div_static_stmt(pe, pc) && abs_static(cond)) {
@@ -1420,7 +1450,7 @@ static Void pe_routine_step(Pe* pe) noexcept {
             return;
         }
         pe->residualize = true;
-        pe->pc = kNone;
+        pe->pc = id_none();
         return;
     }
     if (op == static_cast<U8>(StmtOp::Phi)) {
@@ -1436,17 +1466,17 @@ static Void pe_routine_step(Pe* pe) noexcept {
         }
         if (!found) {
             pe->status = Status::Runtime;
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (!pe_safety_static(pe, pc, chosen)) {
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         local_set(pe, pe->src->stmt_dst[pc], chosen);
         if (!div_static_stmt(pe, pc)) {
             pe->residualize = true;
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         pe->pc = pe->src->stmt_next[pc];
@@ -1455,7 +1485,7 @@ static Void pe_routine_step(Pe* pe) noexcept {
     if (op == static_cast<U8>(StmtOp::If)) {
         AbsVal cond = eval_src_atom(pe, pe->src->stmt_a[pc]);
         if (div_static_stmt(pe, pc) && !pe_safety_static(pe, pc, cond)) {
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (div_static_stmt(pe, pc) && abs_static(cond)) {
@@ -1463,7 +1493,7 @@ static Void pe_routine_step(Pe* pe) noexcept {
             return;
         }
         pe->residualize = true;
-        pe->pc = kNone;
+        pe->pc = id_none();
         return;
     }
     specialize_linear_stmt(pe, pc);
@@ -1477,11 +1507,11 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
         if (!pe_safety_static(pe, pc, v)) return;
         local_set(pe, pe->src->stmt_dst[pc], v);
         if (!div_static_stmt(pe, pc)) {
-            U32 st = program_add_stmt(pe->dst, StmtOp::Let).idx;
-            pe->dst->stmt_dst[st] = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-            pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-            if (pe->src->stmt_type[pc] == static_cast<U8>(Type::Frame)) pe->dst->stmt_c[st] = program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->stmt_c[pc]])).idx;
-            pe->dst->stmt_a[st] = residual_atom(pe, v);
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Let);
+            ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, pe->src->stmt_dst[pc]));
+            ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+            if (pe->src->stmt_type[pc] == static_cast<U8>(Type::Frame)) ir_set_stmt_c_atom(pe->dst, st, program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->stmt_c[pc]])));
+            ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, v));
             chain_append(pe, st);
         }
         return;
@@ -1496,38 +1526,38 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             local_set(pe, pe->src->stmt_dst[pc], rv.kind == static_cast<U8>(ValKind::Bool) ? abs_bool(rv.data) : abs_scalar(rv.data, rv.kind));
             return;
         }
-        U32 st = program_add_stmt(pe->dst, StmtOp::Cast).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Cast);
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, a));
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, a)));
         chain_append(pe, st);
-        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name).idx));
+        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name)));
         return;
     }
     if (stmt_is_sizeof(op)) {
         I64 size = static_cast<I64>(pe->src->stmt_c[pc]);
-        if (pe->src->stmt_a[pc] != kNone) {
+        if (pe->src->stmt_a[pc] != id_none()) {
             AbsVal a = eval_src_atom(pe, pe->src->stmt_a[pc]);
             size = static_cast<I64>(type_size(a.pad[0]));
             if (!div_static_stmt(pe, pc) && !abs_static(a)) {
-                U32 st = program_add_stmt(pe->dst, StmtOp::Sizeof).idx;
+                IrStmtId st = program_add_stmt(pe->dst, StmtOp::Sizeof);
                 SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-                pe->dst->stmt_dst[st] = dst_name;
-                pe->dst->stmt_type[st] = static_cast<U8>(Type::Int);
-                pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, a));
-                pe->dst->stmt_c[st] = pe->src->stmt_c[pc];
+                ir_set_stmt_dst(pe->dst, st, dst_name);
+                ir_set_stmt_type(pe->dst, st, static_cast<U8>(Type::Int));
+                ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, a)));
+                ir_set_stmt_c_atom(pe->dst, st, pe->src->stmt_c[pc]);
                 chain_append(pe, st);
-                local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name).idx));
+                local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name)));
                 return;
             }
         }
         local_set(pe, pe->src->stmt_dst[pc], abs_int(size));
         if (!div_static_stmt(pe, pc)) {
-            U32 st = program_add_stmt(pe->dst, StmtOp::Let).idx;
-            pe->dst->stmt_dst[st] = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-            pe->dst->stmt_type[st] = static_cast<U8>(Type::Int);
-            pe->dst->stmt_a[st] = program_add_atom(pe->dst, AtomOp::Int, size).idx;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Let);
+            ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, pe->src->stmt_dst[pc]));
+            ir_set_stmt_type(pe->dst, st, static_cast<U8>(Type::Int));
+            ir_set_stmt_a_atom(pe->dst, st, program_add_atom(pe->dst, AtomOp::Int, size));
             chain_append(pe, st);
         }
         return;
@@ -1539,14 +1569,14 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             local_set(pe, pe->src->stmt_dst[pc], b);
             return;
         }
-        U32 st = program_add_stmt(pe->dst, StmtOp::Comma).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Comma);
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, a));
-        pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, b));
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, a)));
+        ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, b)));
         chain_append(pe, st);
-        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name).idx));
+        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name)));
         return;
     }
     if (stmt_is_unary(op)) {
@@ -1558,13 +1588,13 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             local_set(pe, pe->src->stmt_dst[pc], rv.kind == static_cast<U8>(ValKind::Bool) ? abs_bool(rv.data) : abs_scalar(rv.data, rv.kind));
             return;
         }
-        U32 st = program_add_stmt(pe->dst, static_cast<StmtOp>(op)).idx;
+        IrStmtId st = program_add_stmt(pe->dst, static_cast<StmtOp>(op));
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, a));
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, a)));
         chain_append(pe, st);
-        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name).idx));
+        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name)));
         return;
     }
     if (op == static_cast<U8>(StmtOp::Select)) {
@@ -1575,15 +1605,15 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             local_set(pe, pe->src->stmt_dst[pc], cond.payload != 0 ? yes : no);
             return;
         }
-        U32 st = program_add_stmt(pe->dst, StmtOp::Select).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Select);
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, cond));
-        pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, yes));
-        pe->dst->stmt_c[st] = residual_atom(pe, force_dyn(pe, no));
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, cond)));
+        ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, yes)));
+        ir_set_stmt_c_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, no)));
         chain_append(pe, st);
-        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name).idx));
+        local_set(pe, pe->src->stmt_dst[pc], abs_dyn(program_add_local(pe->dst, dst_name)));
         return;
     }
     if (stmt_is_bin(op)) {
@@ -1602,14 +1632,14 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             local_set(pe, pe->src->stmt_dst[pc], r);
             return;
         }
-        U32 st = program_add_stmt(pe->dst, static_cast<StmtOp>(op)).idx;
+        IrStmtId st = program_add_stmt(pe->dst, static_cast<StmtOp>(op));
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, a));
-        pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, b));
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, a)));
+        ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, b)));
         chain_append(pe, st);
-        U32 atom = program_add_local(pe->dst, dst_name).idx;
+        IrAtomId atom = program_add_local(pe->dst, dst_name);
         local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
         return;
     }
@@ -1620,17 +1650,17 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             pe->status = Status::Runtime;
             return;
         }
-        SymId frame_name = kNoSym;
+        SymId frame_name = SymId{0xffffffffu};
         if (pe->src->stmt_b[pc] < pe->src->atom_count && pe->src->atom_op[pe->src->stmt_b[pc]] == static_cast<U8>(AtomOp::Local)) {
             frame_name = pe->src->atom_name[pe->src->stmt_b[pc]];
         }
         if (!pe_safety_static(pe, pc, v)) return;
         pe_store_slot(pe, slot, frame_name, v);
         if (!div_static_stmt(pe, pc) || !abs_static(v)) pe->mem_dirty = 1;
-        U32 st = program_add_stmt(pe->dst, StmtOp::Store).idx;
-        pe->dst->stmt_slot[st] = pe_dst_slot(pe, slot);
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, v));
-        pe->dst->stmt_b[st] = sym_none(frame_name) ? pe_dst_frame_atom(pe) : program_add_local(pe->dst, dst_intern_src(pe, frame_name)).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Store);
+        ir_set_stmt_slot(pe->dst, st, pe_dst_slot(pe, slot));
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, v)));
+        ir_set_stmt_b_atom(pe->dst, st, sym_none(frame_name) ? pe_dst_frame_atom(pe) : program_add_local(pe->dst, dst_intern_src(pe, frame_name)));
         chain_append(pe, st);
         return;
     }
@@ -1640,13 +1670,13 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             pe->status = Status::Full;
             return;
         }
-        U32 st = program_add_stmt(pe->dst, StmtOp::Alloc).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Alloc);
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = static_cast<U8>(Type::Frame);
-        pe->dst->stmt_c[st] = program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->stmt_c[pc]])).idx;
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, static_cast<U8>(Type::Frame));
+        ir_set_stmt_c_atom(pe->dst, st, program_find_class(pe->dst, dst_intern_src(pe, pe->src->class_name[pe->src->stmt_c[pc]])));
         chain_append(pe, st);
-        U32 atom = program_add_local(pe->dst, dst_name).idx;
+        IrAtomId atom = program_add_local(pe->dst, dst_name);
         local_set(pe, pe->src->stmt_dst[pc], abs_frame(instance, atom));
         return;
     }
@@ -1690,9 +1720,9 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             return;
         }
         pe->buf_dirty = 1;
-        U32 st = program_add_stmt(pe->dst, static_cast<StmtOp>(op)).idx;
-        pe->dst->stmt_c[st] = buf;
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, size));
+        IrStmtId st = program_add_stmt(pe->dst, static_cast<StmtOp>(op));
+        ir_set_stmt_c_atom(pe->dst, st, buf);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, size)));
         chain_append(pe, st);
         pe->live_dynamic = 1;
         return;
@@ -1713,14 +1743,14 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             return;
         }
         pe->buf_dirty = 1;
-        U32 st = program_add_stmt(pe->dst, StmtOp::BufFree).idx;
-        pe->dst->stmt_c[st] = buf;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::BufFree);
+        ir_set_stmt_c_atom(pe->dst, st, buf);
         chain_append(pe, st);
         pe->live_dynamic = 1;
         return;
     }
     if (op == static_cast<U8>(StmtOp::Load)) {
-        U32 buf = kNone;
+        U32 buf = id_none();
         AbsVal off = eval_src_atom(pe, pe->src->stmt_b[pc]);
         if (pe_buf_atom(pe, pe->src->stmt_a[pc], &buf)) {
             U32 at = 0;
@@ -1741,14 +1771,14 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
                     return;
                 }
             }
-            U32 st = program_add_stmt(pe->dst, StmtOp::Load).idx;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Load);
             SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-            pe->dst->stmt_dst[st] = dst_name;
-            pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-            pe->dst->stmt_a[st] = program_add_atom(pe->dst, AtomOp::Buf, static_cast<I64>(buf)).idx;
-            pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, off));
+            ir_set_stmt_dst(pe->dst, st, dst_name);
+            ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+            ir_set_stmt_a_atom(pe->dst, st, program_add_atom(pe->dst, AtomOp::Buf, static_cast<I64>(buf)));
+            ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, off)));
             chain_append(pe, st);
-            U32 atom = program_add_local(pe->dst, dst_name).idx;
+            IrAtomId atom = program_add_local(pe->dst, dst_name);
             local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
             pe->live_dynamic = 1;
             return;
@@ -1772,20 +1802,20 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
                 return;
             }
         }
-        U32 st = program_add_stmt(pe->dst, StmtOp::Load).idx;
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::Load);
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_dst[st] = dst_name;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, addr));
-        pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, off));
+        ir_set_stmt_dst(pe->dst, st, dst_name);
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, addr)));
+        ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, off)));
         chain_append(pe, st);
-        U32 atom = program_add_local(pe->dst, dst_name).idx;
+        IrAtomId atom = program_add_local(pe->dst, dst_name);
         local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
         pe->live_dynamic = 1;
         return;
     }
     if (op == static_cast<U8>(StmtOp::AddrStore)) {
-        U32 buf = kNone;
+        U32 buf = id_none();
         AbsVal off = eval_src_atom(pe, pe->src->stmt_b[pc]);
         AbsVal v = eval_src_atom(pe, pe->src->stmt_c[pc]);
         if (pe_buf_atom(pe, pe->src->stmt_a[pc], &buf)) {
@@ -1798,10 +1828,10 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             if (known) pe_store_addr(pe, at, v);
             if (div_static_stmt(pe, pc) && known && abs_static(v)) return;
             pe->buf_dirty = 1;
-            U32 st = program_add_stmt(pe->dst, StmtOp::AddrStore).idx;
-            pe->dst->stmt_a[st] = program_add_atom(pe->dst, AtomOp::Buf, static_cast<I64>(buf)).idx;
-            pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, off));
-            pe->dst->stmt_c[st] = residual_atom(pe, force_dyn(pe, v));
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::AddrStore);
+            ir_set_stmt_a_atom(pe->dst, st, program_add_atom(pe->dst, AtomOp::Buf, static_cast<I64>(buf)));
+            ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, off)));
+            ir_set_stmt_c_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, v)));
             chain_append(pe, st);
             pe->live_dynamic = 1;
             return;
@@ -1816,10 +1846,10 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
         if (known) pe_store_addr(pe, base + static_cast<U32>(off.payload), v);
         if (div_static_stmt(pe, pc) && known && abs_static(v)) return;
         pe->mem_dirty = 1;
-        U32 st = program_add_stmt(pe->dst, StmtOp::AddrStore).idx;
-        pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, addr));
-        pe->dst->stmt_b[st] = residual_atom(pe, force_dyn(pe, off));
-        pe->dst->stmt_c[st] = residual_atom(pe, force_dyn(pe, v));
+        IrStmtId st = program_add_stmt(pe->dst, StmtOp::AddrStore);
+        ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, addr)));
+        ir_set_stmt_b_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, off)));
+        ir_set_stmt_c_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, v)));
         chain_append(pe, st);
         pe->live_dynamic = 1;
         return;
@@ -1842,13 +1872,13 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
             pe->mem_dirty = 1;
             local_set(pe, pe->src->stmt_dst[pc], result);
             SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-            if (result.atom != kNone && pe->dst->atom_op[result.atom] == static_cast<U8>(AtomOp::Local) && pe->dst->atom_name[result.atom] != dst_name) {
-                U32 st = program_add_stmt(pe->dst, StmtOp::Let).idx;
-                pe->dst->stmt_dst[st] = dst_name;
-                pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-                pe->dst->stmt_a[st] = result.atom;
+            if (!ir_atom_none(result.atom) && pe->dst->atom_op[result.atom] == static_cast<U8>(AtomOp::Local) && pe->dst->atom_name[result.atom] != dst_name) {
+                IrStmtId st = program_add_stmt(pe->dst, StmtOp::Let);
+                ir_set_stmt_dst(pe->dst, st, dst_name);
+                ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+                ir_set_stmt_a_atom(pe->dst, st, result.atom);
                 chain_append(pe, st);
-                U32 atom = program_add_local(pe->dst, dst_name).idx;
+                IrAtomId atom = program_add_local(pe->dst, dst_name);
                 local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
             }
             return;
@@ -1873,13 +1903,13 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
         local_set(pe, pe->src->stmt_dst[pc], result);
         if (abs_static(result)) return;
         SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        if (result.atom != kNone && pe->dst->atom_op[result.atom] == static_cast<U8>(AtomOp::Local) && pe->dst->atom_name[result.atom] != dst_name) {
-            U32 st = program_add_stmt(pe->dst, StmtOp::Let).idx;
-            pe->dst->stmt_dst[st] = dst_name;
-            pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-            pe->dst->stmt_a[st] = result.atom;
+        if (!ir_atom_none(result.atom) && pe->dst->atom_op[result.atom] == static_cast<U8>(AtomOp::Local) && pe->dst->atom_name[result.atom] != dst_name) {
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Let);
+            ir_set_stmt_dst(pe->dst, st, dst_name);
+            ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+            ir_set_stmt_a_atom(pe->dst, st, result.atom);
             chain_append(pe, st);
-            U32 atom = program_add_local(pe->dst, dst_name).idx;
+            IrAtomId atom = program_add_local(pe->dst, dst_name);
             local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
         }
         return;
@@ -1887,60 +1917,60 @@ static Void specialize_linear_stmt(Pe* pe, U32 pc) noexcept {
 }
 
 static Void patch_residual_phi(Pe* pe, U32 src_label) noexcept {
-    if (src_label >= pe->src->stmt_count || pe->residual_label[src_label] == kNone) return;
-    SymId pred_name = pe->pred_label == kNone ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pe->pred_label]);
+    if (src_label >= pe->src->stmt_count || pe->residual_label[src_label] == id_none()) return;
+    SymId pred_name = pe->pred_label == id_none() ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pe->pred_label]);
     U32 pc = pe->dst->stmt_next[pe->residual_label[src_label]];
-    while (pc != kNone && pc < pe->dst->stmt_count && pe->dst->stmt_op[pc] == static_cast<U8>(StmtOp::Phi)) {
+    while (pc != id_none() && pc < pe->dst->stmt_count && pe->dst->stmt_op[pc] == static_cast<U8>(StmtOp::Phi)) {
         for (U32 a = 0; a < pe->dst->stmt_arg_count[pc]; ++a) {
             U32 at = pe->dst->stmt_arg_begin[pc] + a;
             if (pe->dst->arg_pred_name[at] != pred_name) continue;
             U32 walk = pe->src->stmt_next[src_label];
-            while (walk != kNone && walk < pe->src->stmt_count && pe->src->stmt_op[walk] != static_cast<U8>(StmtOp::Phi)) walk = pe->src->stmt_next[walk];
-            while (walk != kNone && walk < pe->src->stmt_count && pe->src->stmt_op[walk] == static_cast<U8>(StmtOp::Phi)) {
+            while (walk != id_none() && walk < pe->src->stmt_count && pe->src->stmt_op[walk] != static_cast<U8>(StmtOp::Phi)) walk = pe->src->stmt_next[walk];
+            while (walk != id_none() && walk < pe->src->stmt_count && pe->src->stmt_op[walk] == static_cast<U8>(StmtOp::Phi)) {
                 if (dst_intern_src(pe, pe->src->stmt_dst[walk]) == pe->dst->stmt_dst[pc]) break;
                 walk = pe->src->stmt_next[walk];
             }
             if (walk >= pe->src->stmt_count || pe->src->stmt_op[walk] != static_cast<U8>(StmtOp::Phi) || a >= pe->src->stmt_arg_count[walk]) continue;
             U32 src_atom = pe->src->arg_atom[pe->src->stmt_arg_begin[walk] + a];
-            U32 out_atom = kNone;
+            IrAtomId out_atom = id_none();
             if (src_atom < pe->src->atom_count && (pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Int) || pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Bool) || pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Float))) {
-                out_atom = program_add_atom(pe->dst, static_cast<AtomOp>(pe->src->atom_op[src_atom]), pe->src->atom_payload[src_atom]).idx;
+                out_atom = program_add_atom(pe->dst, static_cast<AtomOp>(pe->src->atom_op[src_atom]), pe->src->atom_payload[src_atom]);
             } else if (src_atom < pe->src->atom_count && pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Local)) {
                 AbsVal incoming = eval_src_atom(pe, src_atom);
                 if (pe->status == Status::Ok && abs_static(incoming)) out_atom = residual_atom(pe, incoming);
                 else {
                     pe->status = Status::Ok;
-                    out_atom = program_add_local(pe->dst, dst_intern_src(pe, pe->src->atom_name[src_atom])).idx;
+                    out_atom = program_add_local(pe->dst, dst_intern_src(pe, pe->src->atom_name[src_atom]));
                 }
             }
-            if (out_atom != kNone) pe->dst->arg_atom[at] = out_atom;
+            if (out_atom != id_none()) pe->dst->arg_atom[at] = out_atom;
         }
         pc = pe->dst->stmt_next[pc];
     }
 }
 
 static Void pe_sprite_step(Pe* pe, U32 pc) {
-    if (pc == kNone || pe->status != Status::Ok) return;
+    if (pc == id_none() || pe->status != Status::Ok) return;
     pe->pc = pc;
         U8 op = pe->src->stmt_op[pc];
         if (op == static_cast<U8>(StmtOp::Label)) {
             if (pe->live_dynamic) {
-                if (pe->residual_label[pc] != kNone && pe_label_dynamic_ctrl(pe, pc)) {
+                if (pe->residual_label[pc] != id_none() && pe_label_dynamic_ctrl(pe, pc)) {
                     patch_residual_phi(pe, pc);
-                    if (pe->emit_head == kNone) {
+                    if (pe->emit_head == id_none()) {
                         pe->emit_head = pe->residual_label[pc];
-                        pe->pc = kNone;
+                        pe->pc = id_none();
                         return;
                     }
-                    U32 st = program_add_stmt(pe->dst, StmtOp::Jmp).idx;
-                    pe->dst->stmt_b[st] = pe->residual_label[pc];
+                    IrStmtId st = program_add_stmt(pe->dst, StmtOp::Jmp);
+                    ir_set_stmt_b_atom(pe->dst, st, pe->residual_label[pc]);
                     chain_append(pe, st);
-                    pe->pc = kNone;
+                    pe->pc = id_none();
                     return;
                 }
-                if (pe->residual_label[pc] == kNone) {
-                    U32 st = program_add_stmt(pe->dst, StmtOp::Label).idx;
-                    pe->dst->stmt_dst[st] = dst_intern_src(pe, pe->src->stmt_dst[pc]);
+                if (pe->residual_label[pc] == id_none()) {
+                    IrStmtId st = program_add_stmt(pe->dst, StmtOp::Label);
+                    ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, pe->src->stmt_dst[pc]));
                     chain_append(pe, st);
                     pe->residual_label[pc] = st;
                 }
@@ -1956,12 +1986,12 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
             pe->pred_label = pe->cur_label;
             pe->jumped = 1;
             U32 target = pe->src->stmt_b[pc];
-            if (pe->live_dynamic && target < pe->src->stmt_count && pe->residual_label[target] != kNone && pe_label_dynamic_ctrl(pe, target)) {
+            if (pe->live_dynamic && target < pe->src->stmt_count && pe->residual_label[target] != id_none() && pe_label_dynamic_ctrl(pe, target)) {
                 patch_residual_phi(pe, target);
-                U32 st = program_add_stmt(pe->dst, StmtOp::Jmp).idx;
-                pe->dst->stmt_b[st] = pe->residual_label[target];
+                IrStmtId st = program_add_stmt(pe->dst, StmtOp::Jmp);
+                ir_set_stmt_b_atom(pe->dst, st, pe->residual_label[target]);
                 chain_append(pe, st);
-                pe->pc = kNone;
+                pe->pc = id_none();
                 return;
             }
             pc = target;
@@ -1981,27 +2011,27 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
             }
             if (!found) {
                 pe->status = Status::Runtime;
-                pe->pc = kNone;
+                pe->pc = id_none();
                 return;
             }
             if (!pe_safety_static(pe, pc, chosen)) {
-                pe->pc = kNone;
+                pe->pc = id_none();
                 return;
             }
             local_set(pe, pe->src->stmt_dst[pc], chosen);
             if (!div_static_stmt(pe, pc)) {
-                U32 st = program_add_stmt(pe->dst, StmtOp::Phi).idx;
+                IrStmtId st = program_add_stmt(pe->dst, StmtOp::Phi);
                 SymId dst_name = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-                pe->dst->stmt_dst[st] = dst_name;
-                pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
-                pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
+                ir_set_stmt_dst(pe->dst, st, dst_name);
+                ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
+                ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
                 for (U32 a = 0; a < pe->src->stmt_arg_count[pc]; ++a) {
                     U32 at = pe->src->stmt_arg_begin[pc] + a;
                     U32 src_atom = pe->src->arg_atom[at];
-                    U32 out_atom = kNone;
+                    IrAtomId out_atom = id_none();
                     if (src_atom < pe->src->atom_count && (pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Int) || pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Bool) || pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Float))) {
-                        out_atom = program_add_atom(pe->dst, static_cast<AtomOp>(pe->src->atom_op[src_atom]), pe->src->atom_payload[src_atom]).idx;
-                        program_set_atom_kind(pe->dst, ir_atom_id(out_atom), pe->src->atom_kind[src_atom]);
+                        out_atom = program_add_atom(pe->dst, static_cast<AtomOp>(pe->src->atom_op[src_atom]), pe->src->atom_payload[src_atom]);
+                        program_set_atom_kind(pe->dst, out_atom, pe->src->atom_kind[src_atom]);
                     } else if (src_atom < pe->src->atom_count && pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Slot)) {
                         out_atom = pe_slot_atom(pe, static_cast<U32>(pe->src->atom_payload[src_atom]), pe->src->atom_frame[src_atom]);
                     } else if (src_atom < pe->src->atom_count && pe->src->atom_op[src_atom] == static_cast<U8>(AtomOp::Local)) {
@@ -2009,21 +2039,21 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
                         if (pe->status == Status::Ok && abs_static(incoming)) out_atom = residual_atom(pe, incoming);
                         else {
                             pe->status = Status::Ok;
-                            out_atom = program_add_local(pe->dst, dst_intern_src(pe, pe->src->atom_name[src_atom])).idx;
+                            out_atom = program_add_local(pe->dst, dst_intern_src(pe, pe->src->atom_name[src_atom]));
                         }
                     }
-                    if (out_atom == kNone) {
+                    if (out_atom == id_none()) {
                         pe->status = Status::Runtime;
-                        pe->pc = kNone;
+                        pe->pc = id_none();
                         return;
                     }
                     U32 pred = pe->src->arg_pred[at];
-                    SymId pred_name = pred == kNone ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
-                    program_add_phi_pred(pe->dst, ir_atom_id(out_atom), pred_name);
+                    SymId pred_name = pred == id_none() ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
+                    program_add_phi_pred(pe->dst, out_atom, pred_name);
                 }
-                pe->dst->stmt_arg_count[st] = pe->src->stmt_arg_count[pc];
+                ir_set_stmt_arg_count(pe->dst, st, pe->src->stmt_arg_count[pc]);
                 chain_append(pe, st);
-                U32 atom = program_add_local(pe->dst, dst_name).idx;
+                IrAtomId atom = program_add_local(pe->dst, dst_name);
                 local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
                 pe->live_dynamic = 1;
             }
@@ -2036,7 +2066,7 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
             pe->pred_label = pe->cur_label;
             pe->jumped = 1;
             if (div_static_stmt(pe, pc) && !pe_safety_static(pe, pc, cond)) {
-                pe->pc = kNone;
+                pe->pc = id_none();
                 return;
             }
             if (div_static_stmt(pe, pc) && abs_static(cond)) {
@@ -2046,22 +2076,22 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
             }
             pe->live_dynamic = 1;
             pe_force_sprite_slots_dynamic(pe, pe->sprite);
-            U32 st = program_add_stmt(pe->dst, StmtOp::Br).idx;
-            pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, cond));
-            pe->dst->stmt_b[st] = kNone;
-            pe->dst->stmt_c[st] = kNone;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Br);
+            ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, cond)));
+            ir_set_stmt_b_atom(pe->dst, st, id_none());
+            ir_set_stmt_c_atom(pe->dst, st, id_none());
             chain_append(pe, st);
             if (pe_enqueue_block(pe, pe->src->stmt_b[pc], st, 0) != Status::Ok || pe_enqueue_block(pe, pe->src->stmt_c[pc], st, 1) != Status::Ok) {
                 pe->status = Status::Full;
                 return;
             }
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (op == static_cast<U8>(StmtOp::If)) {
             AbsVal cond = eval_src_atom(pe, pe->src->stmt_a[pc]);
             if (div_static_stmt(pe, pc) && !pe_safety_static(pe, pc, cond)) {
-                pe->pc = kNone;
+                pe->pc = id_none();
                 return;
             }
             if (div_static_stmt(pe, pc) && abs_static(cond)) {
@@ -2070,16 +2100,16 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
             return;
             }
             pe_force_sprite_slots_dynamic(pe, pe->sprite);
-            U32 st = program_add_stmt(pe->dst, StmtOp::If).idx;
-            pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, cond));
-            pe->dst->stmt_b[st] = kNone;
-            pe->dst->stmt_c[st] = kNone;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::If);
+            ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, cond)));
+            ir_set_stmt_b_atom(pe->dst, st, id_none());
+            ir_set_stmt_c_atom(pe->dst, st, id_none());
             chain_append(pe, st);
             if (pe_enqueue_block(pe, pe->src->stmt_b[pc], st, 0) != Status::Ok || pe_enqueue_block(pe, pe->src->stmt_c[pc], st, 1) != Status::Ok) {
                 pe->status = Status::Full;
                 return;
             }
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (op == static_cast<U8>(StmtOp::Frame)) {
@@ -2092,17 +2122,17 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
             }
             for (U32 i = 0; i < argc; ++i) {
                 SymId pname = dst_intern_src(pe, pe->src->param_name[pe->src->sprite_param_begin[sprite] + i]);
-                frame_extras[i] = abs_dyn(program_add_local(pe->dst, pname).idx);
+                frame_extras[i] = abs_dyn(program_add_local(pe->dst, pname));
             }
             pe_force_sprite_slots_dynamic(pe, sprite);
             U32 residual = pe_reserve_sprite(pe, sprite, frame_extras, argc);
-            U32 st = program_add_stmt(pe->dst, StmtOp::Frame).idx;
-            pe->dst->stmt_dst[st] = dst_intern_src(pe, pe->src->stmt_dst[pc]);
-            pe->dst->stmt_c[st] = residual;
-            pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
-            pe->dst->stmt_arg_count[st] = 0;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Frame);
+            ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, pe->src->stmt_dst[pc]));
+            ir_set_stmt_c_atom(pe->dst, st, residual);
+            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
+            ir_set_stmt_arg_count(pe->dst, st, 0);
             chain_append(pe, st);
-            U32 atom = program_add_local(pe->dst, pe->dst->stmt_dst[st]).idx;
+            IrAtomId atom = program_add_local(pe->dst, pe->dst->stmt_dst[st]);
             local_set(pe, pe->src->stmt_dst[pc], abs_dyn(atom));
             pe->pc = pe->src->stmt_next[pc];
             return;
@@ -2110,16 +2140,16 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
         if (op == static_cast<U8>(StmtOp::TailFrame)) {
             AbsVal target = eval_src_atom(pe, pe->src->stmt_a[pc]);
             U32 argc = pe->src->stmt_arg_count[pc];
-            U32 st = program_add_stmt(pe->dst, StmtOp::TailFrame).idx;
-            pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, target));
-            pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::TailFrame);
+            ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, target)));
+            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
             for (U32 i = 0; i < argc; ++i) {
                 AbsVal arg = eval_src_atom(pe, pe->src->arg_atom[pe->src->stmt_arg_begin[pc] + i]);
-                program_add_arg(pe->dst, ir_atom_id(residual_atom(pe, force_dyn(pe, arg))));
+                program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, arg)));
             }
-            pe->dst->stmt_arg_count[st] = argc;
+            ir_set_stmt_arg_count(pe->dst, st, argc);
             chain_append(pe, st);
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (op == static_cast<U8>(StmtOp::Tail)) {
@@ -2158,8 +2188,8 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
                     U32 pat = pe->src->sprite_param_begin[sprite] + i;
                     local_set(pe, pe->src->param_name[pat], extras[i]);
                 }
-                pe->pred_label = kNone;
-                pe->cur_label = kNone;
+                pe->pred_label = id_none();
+                pe->cur_label = id_none();
                 pe->jumped = 0;
                 pe->pc = pe->src->sprite_entry[sprite];
                 return;
@@ -2169,41 +2199,41 @@ static Void pe_sprite_step(Pe* pe, U32 pc) {
                 if (pe->frame_class != pe->src->sprite_class[sprite]) pe->status = Status::Type;
             } else pe_force_all_slots_dynamic(pe);
             U32 residual = pe_reserve_sprite(pe, sprite, extras, argc);
-            U32 st = program_add_stmt(pe->dst, StmtOp::Tail).idx;
-            pe->dst->stmt_c[st] = residual;
-            pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Tail);
+            ir_set_stmt_c_atom(pe->dst, st, residual);
+            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
             U32 dst_argc = 0;
             for (U32 i = 0; i < argc; ++i) {
-                program_add_arg(pe->dst, ir_atom_id(residual_atom(pe, force_dyn(pe, extras[i]))));
+                program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, extras[i])));
                 ++dst_argc;
             }
             if (pe->sprite == sprite && pe->dst->sprite_param_count[residual] > pe->src->sprite_param_count[sprite]) {
                 for (U32 i = 0; i < pe->src->slot_count; ++i) {
                     if (pe->src->slot_sprite[i] != sprite) continue;
-                    program_add_arg(pe->dst, ir_atom_id(pe_slot_atom(pe, i, pe->src->param_name[pe->src->sprite_param_begin[sprite]])));
+                    program_add_arg(pe->dst, pe_slot_atom(pe, i, pe->src->param_name[pe->src->sprite_param_begin[sprite]]));
                     ++dst_argc;
                 }
             }
-            pe->dst->stmt_arg_count[st] = dst_argc;
+            ir_set_stmt_arg_count(pe->dst, st, dst_argc);
             chain_append(pe, st);
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (op == static_cast<U8>(StmtOp::Halt)) {
             AbsVal v = eval_src_atom(pe, pe->src->stmt_a[pc]);
             if (!pe_safety_static(pe, pc, v)) return;
-            U32 st = program_add_stmt(pe->dst, StmtOp::Halt).idx;
-            pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, v));
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Halt);
+            ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, v)));
             chain_append(pe, st);
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         if (op == static_cast<U8>(StmtOp::Return)) {
             AbsVal v = eval_src_atom(pe, pe->src->stmt_a[pc]);
-            U32 st = program_add_stmt(pe->dst, StmtOp::Return).idx;
-            pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, v));
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Return);
+            ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, v)));
             chain_append(pe, st);
-            pe->pc = kNone;
+            pe->pc = id_none();
             return;
         }
         specialize_linear_stmt(pe, pc);
@@ -2223,7 +2253,7 @@ static Void kont_sprite_finish(Pe* pe, const PeKont* k) noexcept {
     pe->slot_map = k->saved_map;
     pe->residual_unit = k->saved_residual;
     pe->mode = 0;
-    pe->pc = kNone;
+    pe->pc = id_none();
 }
 
 static Void kont_routine_finish(Pe* pe, const PeKont* k) noexcept {
@@ -2234,7 +2264,7 @@ static Void kont_routine_finish(Pe* pe, const PeKont* k) noexcept {
         pe->share_n = k->saved_share;
         pe->emit_head = k->saved_head;
         pe->emit_tail = k->saved_tail;
-        if (k->saved_tail != kNone) pe->dst->stmt_next[k->saved_tail] = kNone;
+        if (k->saved_tail != id_none()) pe->dst->stmt_next[k->saved_tail] = id_none();
         pe_restore_point(pe, k->point);
         pe->local_count = k->saved_locals;
         pe->yielded = emit_residual_call(pe, k->routine, k->extras, k->extra_n);
@@ -2248,7 +2278,7 @@ static Void kont_routine_finish(Pe* pe, const PeKont* k) noexcept {
     pe->mode = k->saved_mode;
     pe->residualize = k->saved_residualize != 0;
     if (pe->unfold_n != 0) --pe->unfold_n;
-    pe->pc = kNone;
+    pe->pc = id_none();
 }
 
 static Void kont_branch_else(Pe* pe, const PeKont* k) noexcept {
@@ -2258,8 +2288,8 @@ static Void kont_branch_else(Pe* pe, const PeKont* k) noexcept {
     pe->local_count = k->saved_locals;
     pe_restore_point(pe, k->point);
     if (k->is_br) pe->pred_label = k->saved_pred;
-    pe->emit_head = kNone;
-    pe->emit_tail = kNone;
+    pe->emit_head = IrStmtId{};
+    pe->emit_tail = IrStmtId{};
     pe->mode = 0;
     pe->pc = k->else_pc;
 }
@@ -2271,46 +2301,46 @@ static Void kont_branch_join(Pe* pe, const PeKont* k) noexcept {
     pe->local_count = k->saved_locals;
     pe_restore_point(pe, k->point);
     pe_force_sprite_slots_dynamic(pe, pe->sprite);
-    U32 st = program_add_stmt(pe->dst, k->is_br ? StmtOp::Br : StmtOp::If).idx;
-    pe->dst->stmt_a[st] = residual_atom(pe, force_dyn(pe, k->cond));
-    pe->dst->stmt_b[st] = k->then_pc;
-    pe->dst->stmt_c[st] = else_pc;
+    IrStmtId st = program_add_stmt(pe->dst, k->is_br ? StmtOp::Br : StmtOp::If);
+    ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, k->cond)));
+    ir_set_stmt_b_atom(pe->dst, st, k->then_pc);
+    ir_set_stmt_c_atom(pe->dst, st, else_pc);
     chain_append(pe, st);
     pe->mode = 0;
-    pe->pc = kNone;
+    pe->pc = id_none();
 }
 
 static Void kont_tail_emit(Pe* pe, const PeKont* k) noexcept {
-    U32 st = program_add_stmt(pe->dst, StmtOp::Tail).idx;
-    pe->dst->stmt_c[st] = k->residual;
-    pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
+    IrStmtId st = program_add_stmt(pe->dst, StmtOp::Tail);
+    ir_set_stmt_c_atom(pe->dst, st, k->residual);
+    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
     U32 dst_argc = 0;
     for (U32 i = 0; i < k->extra_n; ++i) {
-        program_add_arg(pe->dst, ir_atom_id(residual_atom(pe, force_dyn(pe, k->extras[i]))));
+        program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, k->extras[i])));
         ++dst_argc;
     }
     if (pe->sprite == k->sprite && k->residual < pe->dst->sprite_count && pe->dst->sprite_param_count[k->residual] > pe->src->sprite_param_count[k->sprite]) {
         for (U32 i = 0; i < pe->src->slot_count; ++i) {
             if (pe->src->slot_sprite[i] != k->sprite) continue;
-            program_add_arg(pe->dst, ir_atom_id(pe_slot_atom(pe, i, pe->src->param_name[pe->src->sprite_param_begin[k->sprite]])));
+            program_add_arg(pe->dst, pe_slot_atom(pe, i, pe->src->param_name[pe->src->sprite_param_begin[k->sprite]]));
             ++dst_argc;
         }
     }
-    pe->dst->stmt_arg_count[st] = dst_argc;
+    ir_set_stmt_arg_count(pe->dst, st, dst_argc);
     chain_append(pe, st);
     pe->mode = 0;
-    pe->pc = kNone;
+    pe->pc = id_none();
 }
 
 static Void kont_frame_emit(Pe* pe, const PeKont* k) noexcept {
     pe_restore_point(pe, k->point);
-    U32 st = program_add_stmt(pe->dst, StmtOp::Frame).idx;
-    pe->dst->stmt_dst[st] = dst_intern_src(pe, pe->src->stmt_dst[k->frame_pc]);
-    pe->dst->stmt_c[st] = k->residual;
-    pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
-    pe->dst->stmt_arg_count[st] = 0;
+    IrStmtId st = program_add_stmt(pe->dst, StmtOp::Frame);
+    ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, pe->src->stmt_dst[k->frame_pc]));
+    ir_set_stmt_c_atom(pe->dst, st, k->residual);
+    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
+    ir_set_stmt_arg_count(pe->dst, st, 0);
     chain_append(pe, st);
-    U32 atom = program_add_local(pe->dst, pe->dst->stmt_dst[st]).idx;
+    IrAtomId atom = program_add_local(pe->dst, pe->dst->stmt_dst[st]);
     local_set(pe, pe->src->stmt_dst[k->frame_pc], abs_dyn(atom));
     pe->mode = 0;
     pe->pc = k->next_pc;
@@ -2321,13 +2351,13 @@ static Void kont_call_finish(Pe* pe, const PeKont* k) noexcept {
     local_set(pe, k->dst_name, result);
     if (!abs_static(result)) {
         SymId dst_name = dst_intern_src(pe, k->dst_name);
-        if (result.atom != kNone && pe->dst->atom_op[result.atom] == static_cast<U8>(AtomOp::Local) && pe->dst->atom_name[result.atom] != dst_name) {
-            U32 st = program_add_stmt(pe->dst, StmtOp::Let).idx;
-            pe->dst->stmt_dst[st] = dst_name;
-            pe->dst->stmt_type[st] = k->call_type;
-            pe->dst->stmt_a[st] = result.atom;
+        if (!ir_atom_none(result.atom) && pe->dst->atom_op[result.atom] == static_cast<U8>(AtomOp::Local) && pe->dst->atom_name[result.atom] != dst_name) {
+            IrStmtId st = program_add_stmt(pe->dst, StmtOp::Let);
+            ir_set_stmt_dst(pe->dst, st, dst_name);
+            ir_set_stmt_type(pe->dst, st, k->call_type);
+            ir_set_stmt_a_atom(pe->dst, st, result.atom);
             chain_append(pe, st);
-            U32 atom = program_add_local(pe->dst, dst_name).idx;
+            IrAtomId atom = program_add_local(pe->dst, dst_name);
             local_set(pe, k->dst_name, abs_dyn(atom));
         }
     }
@@ -2350,7 +2380,7 @@ static Void kont_block_finish(Pe* pe, const PeKont* k) noexcept {
     pe->cur_label = k->saved_cur;
     pe->jumped = k->saved_jumped;
     pe->mode = 0;
-    pe->pc = kNone;
+    pe->pc = id_none();
 }
 
 static Status pe_start_pending(Pe* pe) noexcept {
@@ -2372,8 +2402,8 @@ static Status pe_start_pending(Pe* pe) noexcept {
         pe->sprite = item.sprite;
         pe->residual_unit = item.residual;
         pe->slot_map = item.slot_map;
-        pe->emit_head = kNone;
-        pe->emit_tail = kNone;
+        pe->emit_head = IrStmtId{};
+        pe->emit_tail = IrStmtId{};
         pe->pred_label = item.pred_label;
         pe->cur_label = item.cur_label;
         pe->local_count = item.local_count;
@@ -2390,9 +2420,9 @@ static Status pe_start_pending(Pe* pe) noexcept {
         for (U32 i = 0; i < pe->src->slot_count; ++i) pe->slots[i] = item.slots[i];
         pe->sprite = item.sprite;
         pe->residual_unit = item.residual;
-        if (item.residual < pe->dst->sprite_count && pe->dst->sprite_entry[item.residual] != kNone) return Status::Ok;
+        if (item.residual < pe->dst->sprite_count && pe->dst->sprite_entry[item.residual] != id_none()) return Status::Ok;
         U32 started = pe_begin_sprite(pe, item.sprite, item.extras, item.extra_n);
-        if (started == kNone) return pe->status == Status::Ok ? Status::Runtime : pe->status;
+        if (started == id_none()) return pe->status == Status::Ok ? Status::Runtime : pe->status;
         return pe->status;
     }
     return Status::Ok;
@@ -2421,7 +2451,7 @@ static Status pe_step(Void* raw, Bool* done) noexcept {
         *done = true;
         return pe->status;
     }
-    if (pe->pc != kNone) {
+    if (pe->pc != id_none()) {
         if (pe->trace != nullptr && pe->trace_n < pe->trace_cap) pe->trace[pe->trace_n++] = pe->pc;
         if (pe->mode == 1) pe_routine_step(pe);
         else pe_sprite_step(pe, pe->pc);
@@ -2456,104 +2486,101 @@ static Status pe_step(Void* raw, Bool* done) noexcept {
 }
 
 static Status pe_drive(Pe* pe) noexcept {
-    return step_drive(pe, pe_step, &pe->steps, kMaxPeSteps);
+    return step_drive(pe, pe_step, &pe->steps, max_pe_steps());
 }
 
-static U32* atom_map_dummy = nullptr;
-
-static Void copy_atom_table(Pe* pe, U32* map) noexcept {
+static Void copy_atom_table(Pe* pe, IrAtomId* map) noexcept {
     for (U32 i = 0; i < pe->src->atom_count; ++i) {
         U8 op = pe->src->atom_op[i];
         I64 payload = pe->src->atom_payload[i];
         if (op == static_cast<U8>(AtomOp::Local)) {
-            map[i] = program_add_local(pe->dst, dst_intern_src(pe, pe->src->atom_name[i])).idx;
+            map[i] = program_add_local(pe->dst, dst_intern_src(pe, pe->src->atom_name[i]));
         } else {
-            map[i] = program_add_atom(pe->dst, static_cast<AtomOp>(op), payload).idx;
+            map[i] = program_add_atom(pe->dst, static_cast<AtomOp>(op), payload);
         }
-        program_set_atom_kind(pe->dst, ir_atom_id(map[i]), pe->src->atom_kind[i]);
-        if (op == static_cast<U8>(AtomOp::Slot) && !sym_none(pe->src->atom_frame[i])) program_set_atom_frame(pe->dst, ir_atom_id(map[i]), dst_intern_src(pe, pe->src->atom_frame[i]));
+        program_set_atom_kind(pe->dst, map[i], pe->src->atom_kind[i]);
+        if (op == static_cast<U8>(AtomOp::Slot) && !sym_none(pe->src->atom_frame[i])) program_set_atom_frame(pe->dst, map[i], dst_intern_src(pe, pe->src->atom_frame[i]));
     }
 }
 
 static Void copy_routine(Pe* pe, U32 routine) {
     SymId name = dst_intern_src(pe, pe->src->routine_name[routine]);
-    U32 id = program_add_routine(pe->dst, name).idx;
+    IrRoutineId id = program_add_routine(pe->dst, name);
     pe->dst->routine_result[id] = pe->src->routine_result[routine];
     for (U32 i = 0; i < pe->src->routine_param_count[routine]; ++i) {
         program_add_param(pe->dst, dst_intern_src(pe, pe->src->param_name[pe->src->routine_param_begin[routine] + i]));
         pe->dst->param_type[pe->dst->param_count - 1u] = pe->src->param_type[pe->src->routine_param_begin[routine] + i];
         pe->dst->routine_param_count[id] += 1;
     }
-    U32* map = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (pe->src->stmt_count + 1u), 4));
-    U32* amap = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (pe->src->atom_count + 1u), 4));
-    for (U32 i = 0; i < pe->src->stmt_count; ++i) map[i] = kNone;
+    IrStmtId* map = static_cast<IrStmtId*>(arena_alloc(pe->arena, sizeof(IrStmtId) * (pe->src->stmt_count + 1u), 4));
+    IrAtomId* amap = static_cast<IrAtomId*>(arena_alloc(pe->arena, sizeof(IrAtomId) * (pe->src->atom_count + 1u), 4));
+    for (U32 i = 0; i < pe->src->stmt_count; ++i) map[i] = id_none();
     copy_atom_table(pe, amap);
     U32* stack = static_cast<U32*>(arena_alloc(pe->arena, sizeof(U32) * (pe->src->stmt_count + 1u), 4));
     U32 sp = 0;
     stack[sp++] = pe->src->routine_entry[routine];
     while (sp != 0) {
         U32 pc = stack[--sp];
-        if (pc == kNone || pc >= pe->src->stmt_count || map[pc] != kNone) continue;
-        U32 st = program_add_stmt(pe->dst, static_cast<StmtOp>(pe->src->stmt_op[pc])).idx;
-        pe->dst->stmt_type[st] = pe->src->stmt_type[pc];
+        if (pc == id_none() || pc >= pe->src->stmt_count || map[pc] != id_none()) continue;
+        IrStmtId st = program_add_stmt(pe->dst, static_cast<StmtOp>(pe->src->stmt_op[pc]));
+        ir_set_stmt_type(pe->dst, st, pe->src->stmt_type[pc]);
         map[pc] = st;
-        pe->dst->stmt_dst[st] = sym_none(pe->src->stmt_dst[pc]) ? kNoSym : dst_intern_src(pe, pe->src->stmt_dst[pc]);
-        pe->dst->stmt_sym[st] = sym_none(pe->src->stmt_sym[pc]) ? kNoSym : dst_intern_src(pe, pe->src->stmt_sym[pc]);
-        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Store)) pe->dst->stmt_slot[st] = pe->src->stmt_slot[pc];
-        if (pe->src->stmt_op[pc] != static_cast<U8>(StmtOp::Jmp) && pe->src->stmt_op[pc] != static_cast<U8>(StmtOp::Label) && pe->src->stmt_a[pc] != kNone && pe->src->stmt_a[pc] < pe->src->atom_count) pe->dst->stmt_a[st] = amap[pe->src->stmt_a[pc]];
-        if (pe->src->stmt_b[pc] != kNone && (stmt_is_bin(pe->src->stmt_op[pc]) || stmt_is_comma(pe->src->stmt_op[pc]) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Select) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Store))) {
-            pe->dst->stmt_b[st] = amap[pe->src->stmt_b[pc]];
+        ir_set_stmt_dst(pe->dst, st, sym_none(pe->src->stmt_dst[pc]) ? SymId{0xffffffffu} : dst_intern_src(pe, pe->src->stmt_dst[pc]));
+        pe->dst->stmt_sym[st] = sym_none(pe->src->stmt_sym[pc]) ? SymId{0xffffffffu} : dst_intern_src(pe, pe->src->stmt_sym[pc]);
+        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Store)) ir_set_stmt_slot(pe->dst, st, pe->src->stmt_slot[pc]);
+        if (pe->src->stmt_op[pc] != static_cast<U8>(StmtOp::Jmp) && pe->src->stmt_op[pc] != static_cast<U8>(StmtOp::Label) && pe->src->stmt_a[pc] != id_none() && pe->src->stmt_a[pc] < pe->src->atom_count) ir_set_stmt_a_atom(pe->dst, st, amap[pe->src->stmt_a[pc]]);
+        if (pe->src->stmt_b[pc] != id_none() && (stmt_is_bin(pe->src->stmt_op[pc]) || stmt_is_comma(pe->src->stmt_op[pc]) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Select) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Store))) {
+            ir_set_stmt_b_atom(pe->dst, st, amap[pe->src->stmt_b[pc]]);
         }
         if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::BufAlloc) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::BufFree) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::BufRealloc)) {
-            pe->dst->stmt_c[st] = pe->src->stmt_c[pc];
+            ir_set_stmt_c_atom(pe->dst, st, pe->src->stmt_c[pc]);
         }
         if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Call)) {
-            pe->dst->stmt_c[st] = pe->src->stmt_c[pc];
-            pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
-            for (U32 a = 0; a < pe->src->stmt_arg_count[pc]; ++a) program_add_arg(pe->dst, ir_atom_id(amap[pe->src->arg_atom[pe->src->stmt_arg_begin[pc] + a]]));
-            pe->dst->stmt_arg_count[st] = pe->src->stmt_arg_count[pc];
+            ir_set_stmt_c_atom(pe->dst, st, pe->src->stmt_c[pc]);
+            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
+            for (U32 a = 0; a < pe->src->stmt_arg_count[pc]; ++a) program_add_arg(pe->dst, amap[pe->src->arg_atom[pe->src->stmt_arg_begin[pc] + a]]);
+            ir_set_stmt_arg_count(pe->dst, st, pe->src->stmt_arg_count[pc]);
             stack[sp++] = pe->src->stmt_next[pc];
         } else if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::If) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Br)) {
             stack[sp++] = pe->src->stmt_b[pc];
             stack[sp++] = pe->src->stmt_c[pc];
         } else if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Jmp)) {
             stack[sp++] = pe->src->stmt_b[pc];
-        } else if (pe->src->stmt_next[pc] != kNone) {
+        } else if (pe->src->stmt_next[pc] != id_none()) {
             stack[sp++] = pe->src->stmt_next[pc];
         }
     }
     for (U32 pc = 0; pc < pe->src->stmt_count; ++pc) {
-        if (map[pc] == kNone) continue;
-        U32 st = map[pc];
-        if (pe->src->stmt_next[pc] != kNone) pe->dst->stmt_next[st] = map[pe->src->stmt_next[pc]];
+        if (map[pc] == id_none()) continue;
+        IrStmtId st = map[pc];
+        if (pe->src->stmt_next[pc] != id_none()) pe->dst->stmt_next[st] = map[pe->src->stmt_next[pc]];
         if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::If) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Br)) {
-            pe->dst->stmt_b[st] = map[pe->src->stmt_b[pc]];
-            pe->dst->stmt_c[st] = map[pe->src->stmt_c[pc]];
+            ir_set_stmt_b_atom(pe->dst, st, map[pe->src->stmt_b[pc]]);
+            ir_set_stmt_c_atom(pe->dst, st, map[pe->src->stmt_c[pc]]);
         }
-        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Jmp)) pe->dst->stmt_b[st] = map[pe->src->stmt_b[pc]];
-        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Select)) pe->dst->stmt_c[st] = amap[pe->src->stmt_c[pc]];
-        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Sizeof)) pe->dst->stmt_c[st] = pe->src->stmt_c[pc];
-        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Load)) pe->dst->stmt_b[st] = amap[pe->src->stmt_b[pc]];
+        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Jmp)) ir_set_stmt_b_atom(pe->dst, st, map[pe->src->stmt_b[pc]]);
+        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Select)) ir_set_stmt_c_atom(pe->dst, st, amap[pe->src->stmt_c[pc]]);
+        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Sizeof)) ir_set_stmt_c_atom(pe->dst, st, pe->src->stmt_c[pc]);
+        if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Load)) ir_set_stmt_b_atom(pe->dst, st, amap[pe->src->stmt_b[pc]]);
         if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::AddrStore)) {
-            pe->dst->stmt_b[st] = amap[pe->src->stmt_b[pc]];
-            pe->dst->stmt_c[st] = amap[pe->src->stmt_c[pc]];
+            ir_set_stmt_b_atom(pe->dst, st, amap[pe->src->stmt_b[pc]]);
+            ir_set_stmt_c_atom(pe->dst, st, amap[pe->src->stmt_c[pc]]);
         }
         if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::BufAlloc) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::BufRealloc) || pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::BufFree)) {
-            pe->dst->stmt_c[st] = pe->src->stmt_c[pc];
+            ir_set_stmt_c_atom(pe->dst, st, pe->src->stmt_c[pc]);
         }
         if (pe->src->stmt_op[pc] == static_cast<U8>(StmtOp::Phi)) {
-            pe->dst->stmt_arg_begin[st] = pe->dst->arg_count;
+            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_cursor(pe->dst));
             for (U32 a = 0; a < pe->src->stmt_arg_count[pc]; ++a) {
                 U32 at = pe->src->stmt_arg_begin[pc] + a;
                 U32 pred = pe->src->arg_pred[at];
-                SymId pred_name = pred == kNone ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
-                program_add_phi_pred(pe->dst, ir_atom_id(amap[pe->src->arg_atom[at]]), pred_name);
+                SymId pred_name = pred == id_none() ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, pe->src->stmt_dst[pred]);
+                program_add_phi_pred(pe->dst, amap[pe->src->arg_atom[at]], pred_name);
             }
-            pe->dst->stmt_arg_count[st] = pe->src->stmt_arg_count[pc];
+            ir_set_stmt_arg_count(pe->dst, st, pe->src->stmt_arg_count[pc]);
         }
     }
     pe->dst->routine_entry[id] = map[pe->src->routine_entry[routine]];
-    (void)atom_map_dummy;
 }
 
 static Status compress_residual(Program* program) noexcept {
@@ -2570,10 +2597,10 @@ static Status compress_residual(Program* program) noexcept {
         mem_set(pred, 0, sizeof(U32) * program->stmt_count);
         mem_set(phi_named, 0, program->stmt_count);
         U32 sp = 0;
-        if (entry != kNone) stack[sp++] = entry;
+        if (entry != id_none()) stack[sp++] = entry;
         while (sp != 0) {
             U32 pc = stack[--sp];
-            if (pc == kNone || pc >= program->stmt_count || seen[pc]) continue;
+            if (pc == id_none() || pc >= program->stmt_count || seen[pc]) continue;
             seen[pc] = 1;
             U8 op = program->stmt_op[pc];
             if (op == static_cast<U8>(StmtOp::Jmp) && program->stmt_b[pc] < program->stmt_count) {
@@ -2588,7 +2615,7 @@ static Status compress_residual(Program* program) noexcept {
                     pred[program->stmt_c[pc]] += 1;
                     stack[sp++] = program->stmt_c[pc];
                 }
-            } else if (program->stmt_next[pc] != kNone) {
+            } else if (program->stmt_next[pc] != id_none()) {
                 stack[sp++] = program->stmt_next[pc];
             }
             if (op == static_cast<U8>(StmtOp::Phi)) {
@@ -2665,25 +2692,25 @@ static Status pe_specialize_with(Program* program, Arena* arena, SymTab* residua
     pe.dst = residual;
     pe.arena = arena;
     pe.status = Status::Ok;
-    pe.emit_head = kNone;
-    pe.emit_tail = kNone;
+    pe.emit_head = IrStmtId{};
+    pe.emit_tail = IrStmtId{};
     pe.trace = trace;
     pe.trace_cap = cap;
     pe.trace_n = 0;
     pe.slots = static_cast<AbsVal*>(arena_alloc(arena, sizeof(AbsVal) * (program->slot_count + 1u), alignof(AbsVal)));
     if (pe.slots == nullptr) return Status::Full;
     if (env_init(&pe.env, arena) != Status::Ok || piece_init(&pe.store, arena) != Status::Ok) return Status::Full;
-    pe.env_root = kNoEnv;
-    pe.piece_root = kNone;
-    pe.frame_local_root = kNoEnv;
+    pe.env_root = EnvRoot{0xffffffffu};
+    pe.piece_root = id_none();
+    pe.frame_local_root = EnvRoot{0xffffffffu};
     pe.frame_base = 0;
     pe.sprite = program->main_sprite;
     for (U32 c = 0; c < program->class_count; ++c) {
-        if (program_add_class(residual, dst_intern_src(&pe, program->class_name[c])).idx == kNone) return Status::Full;
+        if (ir_class_none(program_add_class(residual, dst_intern_src(&pe, program->class_name[c])))) return Status::Full;
     }
     for (U32 b = 0; b < program->buf_count; ++b) {
-        U32 id = program_add_buf(residual, dst_intern_src(&pe, program->buf_name[b])).idx;
-        if (id == kNone) return Status::Full;
+        IrBufId id = program_add_buf(residual, dst_intern_src(&pe, program->buf_name[b]));
+        if (id == id_none()) return Status::Full;
         residual->buf_bt[id] = program->buf_bt[b];
         residual->buf_kind[id] = program->buf_kind[b];
         residual->buf_size[id] = program->buf_size[b];
@@ -2702,23 +2729,26 @@ static Status pe_specialize_with(Program* program, Arena* arena, SymTab* residua
         pe.slot_boot_kind[i] = program->slot_init_kind != nullptr ? program->slot_init_kind[i] : static_cast<U8>(ValKind::Int);
     }
     for (U32 i = 0; i < bind_count; ++i) {
-        if (binds[i].slot >= program->slot_count) return Status::BadArg;
-        AbsVal bound = binds[i].is_static ? (binds[i].kind == static_cast<U8>(ValKind::Bool) ? abs_bool(binds[i].value) : abs_int(binds[i].value)) : abs_dyn(kNone);
-        if (program->slot_class[binds[i].slot] != pe.frame_class) return Status::BadArg;
-        pe_store_addr(&pe, pe.frame_base + program->slot_offset[binds[i].slot], bound);
-        pe.slots[binds[i].slot] = bound;
+        if (!ir_slot_live(program, binds[i].slot)) return Status::BadArg;
+        AbsVal bound = binds[i].is_static ? (binds[i].kind == static_cast<U8>(ValKind::Bool) ? abs_bool(binds[i].value) : abs_int(binds[i].value)) : abs_dyn(IrAtomId{});
+        pe_store_addr(&pe, pe.frame_base + ir_slot_offset(program, binds[i].slot), bound);
+        U32 slot_i = 0;
+        for (IrSlotId cur = ir_slot_first(program); !ir_slot_none(cur); cur = ir_next_slot(program, cur)) {
+            if (cur == binds[i].slot) { pe.slots[slot_i] = bound; break; }
+            slot_i += 1;
+        }
     }
     pe_refresh_slots(&pe);
     for (U32 r = 0; r < program->routine_count; ++r) copy_routine(&pe, r);
 
     residual->slots_indexed = 1;
     pe.slot_map = nullptr;
-    pe.residual_unit = kNone;
+    pe.residual_unit = id_none();
     pe.residual_label = static_cast<U32*>(arena_alloc(arena, sizeof(U32) * (program->stmt_count + 1u), 4));
     if (pe.residual_label == nullptr) return Status::Full;
-    for (U32 i = 0; i < program->stmt_count; ++i) pe.residual_label[i] = kNone;
-    pe.pred_label = kNone;
-    pe.cur_label = kNone;
+    for (U32 i = 0; i < program->stmt_count; ++i) pe.residual_label[i] = id_none();
+    pe.pred_label = id_none();
+    pe.cur_label = id_none();
     pe.live_dynamic = 0;
     pe.param_div = static_cast<U8*>(arena_alloc(arena, program->param_count + 1u, 1));
     pe.slot_div = static_cast<U8*>(arena_alloc(arena, program->slot_count + 1u, 1));
@@ -2726,13 +2756,13 @@ static Status pe_specialize_with(Program* program, Arena* arena, SymTab* residua
     if (pe.param_div == nullptr || pe.slot_div == nullptr || pe.stmt_div == nullptr) return Status::Full;
 
     U32 sprite = program->main_sprite;
-    if (program->sprite_param_count[sprite] == 0 || main_argc != program_sprite_value_argc(program, ir_sprite_id(sprite))) return Status::BadArg;
+    if (program->sprite_param_count[sprite] == 0 || main_argc != program_sprite_value_argc(program, sprite))) return Status::BadArg;
     U8* main_div = static_cast<U8*>(arena_alloc(arena, main_argc + 1u, 1));
     if (main_div == nullptr) return Status::Full;
     U32 extra_n = program->sprite_param_count[sprite];
     AbsVal* extras = static_cast<AbsVal*>(arena_alloc(arena, sizeof(AbsVal) * (extra_n + 1u), alignof(AbsVal)));
     if (extras == nullptr) return Status::Full;
-    extras[0] = abs_frame(0, kNone);
+    extras[0] = abs_frame(0, IrAtomId{});
     U32 value_i = 0;
     for (U32 p = 1; p < extra_n; ++p) {
         U32 at = program->sprite_param_begin[sprite] + p;
@@ -2740,7 +2770,7 @@ static Status pe_specialize_with(Program* program, Arena* arena, SymTab* residua
             U32 extra_frame = 0;
             if (program->param_class[at] >= program->class_count) return Status::BadArg;
             if (pe_alloc_frame(&pe, program->param_class[at], &extra_frame) != Status::Ok) return Status::Full;
-            extras[p] = abs_frame(extra_frame, kNone);
+            extras[p] = abs_frame(extra_frame, id_none());
             continue;
         }
         if (value_i >= main_argc || main_args == nullptr) return Status::BadArg;
@@ -2765,7 +2795,12 @@ static Status pe_specialize_with(Program* program, Arena* arena, SymTab* residua
         if (program->slot_bt[i] != static_cast<U8>(BindTime::Static)) continue;
         Bool bound_static = false;
         for (U32 b = 0; b < bind_count; ++b) {
-            if (binds[b].slot == i && binds[b].is_static) bound_static = true;
+            if (!binds[b].is_static) continue;
+            U32 slot_i = 0;
+            for (IrSlotId cur = ir_slot_first(program); !ir_slot_none(cur); cur = ir_next_slot(program, cur)) {
+                if (cur == binds[b].slot && slot_i == i) bound_static = true;
+                slot_i += 1;
+            }
         }
         if (!bound_static && program->slot_init_data == nullptr) return Status::BadArg;
         if (!bound_static) {
@@ -2775,13 +2810,13 @@ static Status pe_specialize_with(Program* program, Arena* arena, SymTab* residua
     for (U32 i = 0; i < program->stmt_count; ++i) {
         if (program->stmt_op[i] == static_cast<U8>(StmtOp::Label)) pe.live_dynamic = pe.live_dynamic;
     }
-    pe.pc = kNone;
+    pe.pc = id_none();
     pe.mode = 0;
     pe.kont_n = 0;
     pe_reserve_sprite(&pe, sprite, extras, extra_n);
     Status driven = pe_drive(&pe);
     if (driven != Status::Ok && pe.status == Status::Ok) pe.status = driven;
-    residual->main_sprite = program_find_sprite(residual, dst_find(residual, "main", 4)).idx;
+    residual->main_sprite = program_find_sprite(residual, dst_find(residual, "main", 4));
     residual->slots_indexed = 1;
     if (pe.status != Status::Ok) return pe.status;
     Status laid = program_layout_classes(residual);

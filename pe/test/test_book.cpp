@@ -61,11 +61,11 @@ TEST(Book, OnlineSafetyRejectsStaticFlagOnDynamicAdd) {
     ASSERT_NE(slot_div, nullptr);
     ASSERT_NE(stmt_div, nullptr);
     ASSERT_EQ(pe::program_division(&state.program, main_div, 1, param_div, slot_div, stmt_div), pe::Status::Ok);
-    pe::U32 add = pe::kNone;
+    pe::U32 add = pe::id_none();
     for (pe::U32 i = 0; i < state.program.stmt_count; ++i) {
         if (state.program.stmt_op[i] == static_cast<pe::U8>(pe::StmtOp::Add)) add = i;
     }
-    ASSERT_NE(add, pe::kNone);
+    ASSERT_NE(add, pe::id_none());
     EXPECT_EQ(stmt_div[add], static_cast<pe::U8>(pe::BindTime::Dynamic));
     state.program.stmt_flags[add] |= pe::DemandStatic;
     pe::AbsVal dyn{};

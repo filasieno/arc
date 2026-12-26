@@ -12,7 +12,7 @@ enum class AbsOp : U8 { StaticInt = 0, StaticBool = 1, Dynamic = 2, Frame = 3 };
 struct AbsVal {
     U8 op;
     U8 pad[3];
-    U32 atom;
+    IrAtomId atom;
     I64 payload;
 };
 
