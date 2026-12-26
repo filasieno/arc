@@ -193,10 +193,10 @@ static Status print_chain(Printer* printer, const Program* program, IrStmtId pc,
     IdBitSet seen{};
     IrStmtList work{};
     if (ir_stmt_bits_init(&seen, program) != Status::Ok) return Status::Full;
-    if (ir_stmt_list_init(&work, printer->arena, 8) != Status::Ok) return Status::Full;
+    if (ir_stmt_list_init(&work, program) != Status::Ok) return Status::Full;
     if (!ir_stmt_none(pc) && ir_stmt_list_push(&work, pc) != Status::Ok) return Status::Full;
-    while (work.count != 0) {
-        pc = work.ids[--work.count];
+    while (!ir_stmt_list_empty(&work)) {
+        pc = ir_stmt_list_pop(&work);
         U32 guard = 0;
         while (!ir_stmt_none(pc) && ir_stmt_live(program, pc) && !ir_stmt_bits_marked(&seen, pc) && guard++ < 1000000u) {
             ir_stmt_bits_mark(&seen, pc);

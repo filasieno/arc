@@ -535,12 +535,13 @@ static Bool parse_value_type(Parser* p, U8* type) noexcept {
 static U32 parse_args(Parser* p, AstStmtId stmt, Bool sprite_call) noexcept {
     expect(p, Tok::LParen, "expected (");
     U32 argc = 0;
-    ast_set_stmt_arg_begin(p->ast, stmt, ast_arg_end(p->ast));
     if (sprite_call && p->tok == Tok::RParen) { set_error(p, "sprite call must pass a frame instance"); return 0; }
     if (p->tok != Tok::RParen) {
         for (;;) {
             AstExprId expr = parse_expr(p);
-            if (ast_arg_none(ast_add_arg(p->ast, expr, SymId{}))) set_error(p, "out of memory");
+            AstArgId added = ast_add_arg(p->ast, expr, SymId{});
+            if (ast_arg_none(added)) set_error(p, "out of memory");
+            if (argc == 0) ast_set_stmt_arg_begin(p->ast, stmt, added);
             ++argc;
             if (p->tok == Tok::Comma) { lex(p); continue; }
             break;
@@ -755,7 +756,6 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
             ast_set_stmt_dst(ast, st, local);
             ast_set_stmt_type(ast, st, local_type);
             ast_set_stmt_bt(ast, st, local_bt);
-            ast_set_stmt_arg_begin(ast, st, ast_arg_end(ast));
             U32 argc = 0;
             if (p->tok != Tok::RParen) {
                 for (;;) {
@@ -764,7 +764,9 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
                     lex(p);
                     expect(p, Tok::Colon, "expected :");
                     AstExprId expr = parse_expr(p);
-                    ast_add_arg(ast, expr, pred);
+                    AstArgId added = ast_add_arg(ast, expr, pred);
+                    if (ast_arg_none(added)) set_error(p, "out of memory");
+                    if (argc == 0) ast_set_stmt_arg_begin(ast, st, added);
                     ++argc;
                     if (p->tok == Tok::Comma) { lex(p); continue; }
                     break;
@@ -893,7 +895,9 @@ static AstStmtId start_if(Parser* p) noexcept {
 }
 
 static AstStmtId parse_body(Parser* p) noexcept {
-    p->unit_stmt_begin = ast_last_stmt(p->ast);
+    AstStmtId prev{};
+    for (AstStmtId s = ast_stmt_first(p->ast); ast_stmt_live(p->ast, s); s = ast_next_stmt(p->ast, s)) prev = s;
+    p->unit_stmt_begin = prev;
     struct Frame { AstStmtId head; AstStmtId tail; AstStmtId if_stmt; U8 kind; };
     Frame stack[64];
     U32 sp = 0;
@@ -1093,7 +1097,6 @@ Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error)
             ast_set_routine_result(p.ast, id, result);
             p.unit_kind = static_cast<U8>(AstUnitKind::Routine);
             p.unit_routine = id;
-            ast_set_routine_param_begin(p.ast, id, ast_param_end(p.ast));
             parse_params(&p, false);
             if (ast_routine_too_many(p.ast)) { set_error(&p, "too many routines"); break; }
             ast_set_routine_entry(ast, id, parse_body(&p));
@@ -1105,7 +1108,6 @@ Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error)
             AstSpriteId id = ast_add_sprite(p.ast, name);
             p.unit_kind = static_cast<U8>(AstUnitKind::Sprite);
             p.unit_sprite = id;
-            ast_set_sprite_param_begin(p.ast, id, ast_param_end(p.ast));
             parse_params(&p, true);
             if (ast_sprite_too_many(p.ast)) { set_error(&p, "too many sprites"); break; }
             ast_set_sprite_entry(ast, id, parse_body(&p));

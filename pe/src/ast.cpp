@@ -177,7 +177,7 @@ AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
     ast->stmt_c[id] = id_none();
     ast->stmt_sym[id] = SymId{};
     ast->stmt_next[id] = id_none();
-    ast->stmt_arg_begin[id] = 0;
+    ast->stmt_arg_begin[id] = id_none();
     ast->stmt_arg_count[id] = 0;
     ast->stmt_type[id] = static_cast<U8>(AstType::Int);
     ast->stmt_bt[id] = static_cast<U8>(AstBindTime::Infer);

@@ -36,7 +36,7 @@ static Status env_make(Env* env, EnvKey key, StoreAddr addr, EnvRoot left, EnvRo
     env->nodes[id].left = left;
     env->nodes[id].right = right;
     env->nodes[id].height = env_max(env_height(env, left), env_height(env, right)) + 1u;
-    *out = env_root(id);
+    *out = env_root_from_idx(id);
     return Status::Ok;
 }
 
@@ -139,16 +139,11 @@ Bool operator!=(EnvKey a, EnvKey b) noexcept { return env_key_bits(a) != env_key
 Bool operator<(EnvKey a, EnvKey b) noexcept { return env_key_bits(a) < env_key_bits(b); }
 Bool operator==(StoreAddr a, StoreAddr b) noexcept { return store_addr_idx(a) == store_addr_idx(b); }
 Bool operator!=(StoreAddr a, StoreAddr b) noexcept { return store_addr_idx(a) != store_addr_idx(b); }
-EnvRoot env_root(U32 idx) noexcept { return env_root_from_idx(idx); }
-EnvKey env_key(U32 bits) noexcept { return env_key_from_bits(bits); }
-StoreAddr store_addr(U32 idx) noexcept { return store_addr_from_idx(idx); }
 EnvRoot env_root_none() noexcept { return EnvRoot{}; }
 
 EnvKey env_key_sym(SymId name) noexcept { return env_key_from_bits(sym_off(name)); }
 
 EnvKey env_key_slot(IrSlotId slot) noexcept { return ir_slot_none(slot) ? EnvKey{} : env_key_from_bits(0x40000000u + ir_slot_idx(slot)); }
-
-U32 store_addr_get(StoreAddr addr) noexcept { return store_addr_idx(addr); }
 
 StoreAddr store_addr_piece(PieceAddr addr) noexcept { return store_addr_from_idx(piece_addr_idx(addr)); }
 

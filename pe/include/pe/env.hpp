@@ -60,13 +60,9 @@ Bool operator!=(EnvKey a, EnvKey b) noexcept;
 Bool operator<(EnvKey a, EnvKey b) noexcept;
 Bool operator==(StoreAddr a, StoreAddr b) noexcept;
 Bool operator!=(StoreAddr a, StoreAddr b) noexcept;
-EnvRoot env_root(U32 idx) noexcept;
-EnvKey env_key(U32 bits) noexcept;
-StoreAddr store_addr(U32 idx) noexcept;
 EnvRoot env_root_none() noexcept;
 EnvKey env_key_sym(SymId name) noexcept;
 EnvKey env_key_slot(IrSlotId slot) noexcept;
-U32 store_addr_get(StoreAddr addr) noexcept;
 Bool env_root_live(const Env* env, EnvRoot root) noexcept;
 
 } // namespace pe

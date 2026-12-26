@@ -38,8 +38,6 @@ Bool ast_buf_live(const Ast* ast, AstBufId id) noexcept { return ast != nullptr 
 Bool ast_param_live(const Ast* ast, AstParamId id) noexcept { return ast != nullptr && ast_param_idx(id) < ast->param_count; }
 Bool ast_slot_live(const Ast* ast, AstSlotId id) noexcept { return ast != nullptr && ast_slot_idx(id) < ast->slot_count; }
 Bool ast_arg_live(const Ast* ast, AstArgId id) noexcept { return ast != nullptr && ast_arg_idx(id) < ast->arg_count; }
-AstParamId ast_last_param(const Ast* ast) noexcept { return ast == nullptr || ast->param_count == 0 ? AstParamId{} : ast_param_from_idx(ast->param_count - 1u); }
-AstSlotId ast_last_slot(const Ast* ast) noexcept { return ast == nullptr || ast->slot_count == 0 ? AstSlotId{} : ast_slot_from_idx(ast->slot_count - 1u); }
 U8 ast_expr_op(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_op[ast_expr_idx(id)] : 0; }
 U8 ast_expr_kind(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_kind[ast_expr_idx(id)] : 0; }
 U8 ast_expr_type(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_type[ast_expr_idx(id)] : 0; }
@@ -151,12 +149,6 @@ Void ast_set_slot_type(Ast* ast, AstSlotId id, U8 type) noexcept { if (ast_slot_
 Void ast_set_slot_bt(Ast* ast, AstSlotId id, U8 bt) noexcept { if (ast_slot_live(ast, id)) ast->slot_bt[ast_slot_idx(id)] = bt; }
 Void ast_set_slot_init_data(Ast* ast, AstSlotId id, I64 data) noexcept { if (ast_slot_live(ast, id)) ast->slot_init_data[ast_slot_idx(id)] = data; }
 Void ast_set_slot_init_kind(Ast* ast, AstSlotId id, U8 kind) noexcept { if (ast_slot_live(ast, id)) ast->slot_init_kind[ast_slot_idx(id)] = kind; }
-AstArgId ast_arg_end(const Ast* ast) noexcept { return ast == nullptr ? AstArgId{} : ast_arg_from_idx(ast->arg_count); }
-AstParamId ast_param_end(const Ast* ast) noexcept { return ast == nullptr ? AstParamId{} : ast_param_from_idx(ast->param_count); }
-Void ast_stmt_mark(U8* seen, AstStmtId id) noexcept { if (seen != nullptr && !ast_stmt_none(id)) seen[ast_stmt_idx(id)] = 1; }
-Bool ast_stmt_marked(const U8* seen, AstStmtId id) noexcept { return seen != nullptr && !ast_stmt_none(id) && seen[ast_stmt_idx(id)] != 0; }
-Void ast_expr_mark(U8* seen, AstExprId id) noexcept { if (seen != nullptr && !ast_expr_none(id)) seen[ast_expr_idx(id)] = 1; }
-Bool ast_expr_marked(const U8* seen, AstExprId id) noexcept { return seen != nullptr && !ast_expr_none(id) && seen[ast_expr_idx(id)] != 0; }
 
 AstExprId ast_expr_first(const Ast* ast) noexcept { return ast != nullptr && ast->expr_count != 0 ? ast_expr_from_idx(0) : AstExprId{}; }
 AstStmtId ast_stmt_first(const Ast* ast) noexcept { return ast != nullptr && ast->stmt_count != 0 ? ast_stmt_from_idx(0) : AstStmtId{}; }
@@ -205,23 +197,6 @@ Bool ast_sprite_too_many(const Ast* ast) noexcept { return ast != nullptr && ast
 Bool ast_param_none(AstParamId id) noexcept { return ast_param_idx(id) == id_none(); }
 Bool ast_arg_none(AstArgId id) noexcept { return ast_arg_idx(id) == id_none(); }
 
-AstStmtId ast_last_stmt(const Ast* ast) noexcept { return ast == nullptr || ast->stmt_count == 0 ? AstStmtId{} : ast_stmt_from_idx(ast->stmt_count - 1u); }
-Void ast_expr_store(Void* table, U32 bytes, AstExprId id, const Void* value) noexcept {
-    if (table == nullptr || value == nullptr || ast_expr_none(id)) return;
-    mem_copy(static_cast<U8*>(table) + static_cast<Size>(ast_expr_idx(id)) * bytes, value, bytes);
-}
-Void ast_expr_load(const Void* table, U32 bytes, AstExprId id, Void* value) noexcept {
-    if (table == nullptr || value == nullptr || ast_expr_none(id)) return;
-    mem_copy(value, static_cast<const U8*>(table) + static_cast<Size>(ast_expr_idx(id)) * bytes, bytes);
-}
-Void ast_stmt_store(Void* table, U32 bytes, AstStmtId id, const Void* value) noexcept {
-    if (table == nullptr || value == nullptr || ast_stmt_none(id)) return;
-    mem_copy(static_cast<U8*>(table) + static_cast<Size>(ast_stmt_idx(id)) * bytes, value, bytes);
-}
-Void ast_stmt_load(const Void* table, U32 bytes, AstStmtId id, Void* value) noexcept {
-    if (table == nullptr || value == nullptr || ast_stmt_none(id)) return;
-    mem_copy(value, static_cast<const U8*>(table) + static_cast<Size>(ast_stmt_idx(id)) * bytes, bytes);
-}
 Void ast_reset_slots(Ast* ast) noexcept { if (ast != nullptr) ast->slot_count = 0; }
 Void ast_index_slots(Ast* ast) noexcept { if (ast != nullptr) ast->slots_indexed = 1; }
 Bool ast_slots_indexed(const Ast* ast) noexcept { return ast != nullptr && ast->slots_indexed != 0; }

@@ -182,8 +182,8 @@ static Bool div_static_stmt(const Pe* pe, IrStmtId pc) noexcept {
     if (pe->src != nullptr && ir_stmt_live(pe->src, pc) && stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagGeneralize)) return false;
     if (pe->src != nullptr && ir_stmt_live(pe->src, pc) && stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagStatic)) return true;
     U8 stmt_bt = 0;
-    if (pe->stmt_div.values != nullptr) ir_stmt_map_get(&pe->stmt_div, pc, &stmt_bt);
-    return pe->stmt_div.values != nullptr && ir_stmt_live(pe->src, pc) && stmt_bt == static_cast<U8>(BindTime::Static);
+    if (id_map_ready(&pe->stmt_div)) ir_stmt_map_get(&pe->stmt_div, pc, &stmt_bt);
+    return id_map_ready(&pe->stmt_div) && ir_stmt_live(pe->src, pc) && stmt_bt == static_cast<U8>(BindTime::Static);
 }
 
 static Bool pe_label_dynamic_ctrl(Pe* pe, IrStmtId label) noexcept {
@@ -209,14 +209,14 @@ static Bool pe_label_dynamic_ctrl(Pe* pe, IrStmtId label) noexcept {
 
 static Bool div_static_param(const Pe* pe, IrParamId at) noexcept {
     U8 param_bt = 0;
-    if (pe->param_div.values != nullptr) ir_param_map_get(&pe->param_div, at, &param_bt);
-    return pe->param_div.values != nullptr && ir_param_live(pe->src, at) && param_bt == static_cast<U8>(BindTime::Static);
+    if (id_map_ready(&pe->param_div)) ir_param_map_get(&pe->param_div, at, &param_bt);
+    return id_map_ready(&pe->param_div) && ir_param_live(pe->src, at) && param_bt == static_cast<U8>(BindTime::Static);
 }
 
 static Bool div_static_slot(const Pe* pe, IrSlotId slot) noexcept {
     U8 slot_bt = 0;
-    if (pe->slot_div.values != nullptr) ir_slot_map_get(&pe->slot_div, slot, &slot_bt);
-    return pe->slot_div.values != nullptr && ir_slot_live(pe->src, slot) && slot_bt == static_cast<U8>(BindTime::Static);
+    if (id_map_ready(&pe->slot_div)) ir_slot_map_get(&pe->slot_div, slot, &slot_bt);
+    return id_map_ready(&pe->slot_div) && ir_slot_live(pe->src, slot) && slot_bt == static_cast<U8>(BindTime::Static);
 }
 
 static U32 hash_mix(U32 h, U32 v) noexcept {
@@ -279,7 +279,7 @@ static AbsVal abs_frame(U32 instance, IrAtomId atom) noexcept {
 
 static Bool abs_frame_known(AbsVal v) noexcept { return v.op == static_cast<U8>(AbsOp::Frame) && v.payload >= 0; }
 
-static Bool pe_map_ready(const IdMap* map) noexcept { return map != nullptr && map->values != nullptr; }
+static Bool pe_map_ready(const IdMap* map) noexcept { return id_map_ready(map); }
 
 static Status pe_fill_stmt_none(const Program* program, IdMap* map) noexcept {
     IrStmtId none{};
@@ -1429,24 +1429,41 @@ static AbsVal emit_residual_call(Pe* pe, IrRoutineId routine, const AbsVal* args
     }
     Bool touches_mem = false;
     IdBitSet seen{};
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(pe->arena, sizeof(IrStmtId) * (ir_stmt_count(pe->src) + 1u), 4));
-    if (ir_stmt_bits_init(&seen, pe->src) != Status::Ok || stack == nullptr) {
+    IrStmtList stack{};
+    if (ir_stmt_bits_init(&seen, pe->src) != Status::Ok || ir_stmt_list_init(&stack, pe->src) != Status::Ok) {
         pe->status = Status::Full;
         return abs_dyn(IrAtomId{});
     }
-    U32 sp = 0;
-    if (ir_routine_live(pe->src, routine)) stack[sp++] = ir_routine_entry(pe->src, routine);
-    while (sp != 0) {
-        IrStmtId pc = stack[--sp];
+    if (ir_routine_live(pe->src, routine) && ir_stmt_list_push(&stack, ir_routine_entry(pe->src, routine)) != Status::Ok) {
+        pe->status = Status::Full;
+        return abs_dyn(IrAtomId{});
+    }
+    while (!ir_stmt_list_empty(&stack)) {
+        IrStmtId pc = ir_stmt_list_pop(&stack);
         if (!ir_stmt_live(pe->src, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
         ir_stmt_bits_mark(&seen, pc);
         U8 op = ir_stmt_op(pe->src, pc);
         if (op == static_cast<U8>(StmtOp::Load) || op == static_cast<U8>(StmtOp::Store) || op == static_cast<U8>(StmtOp::AddrStore) || op == static_cast<U8>(StmtOp::Alloc) || op == static_cast<U8>(StmtOp::Frame) || op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc) || op == static_cast<U8>(StmtOp::Call)) touches_mem = true;
-        if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(pe->src, ir_stmt_b_stmt(pe->src, pc))) stack[sp++] = ir_stmt_b_stmt(pe->src, pc);
-        else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
-            if (ir_stmt_live(pe->src, ir_stmt_b_stmt(pe->src, pc))) stack[sp++] = ir_stmt_b_stmt(pe->src, pc);
-            if (ir_stmt_live(pe->src, ir_stmt_c_stmt(pe->src, pc))) stack[sp++] = ir_stmt_c_stmt(pe->src, pc);
-        } else if (!ir_stmt_none(ir_stmt_next(pe->src, pc))) stack[sp++] = ir_stmt_next(pe->src, pc);
+        if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(pe->src, ir_stmt_b_stmt(pe->src, pc))) {
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return abs_dyn(IrAtomId{});
+            }
+        } else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
+            if (ir_stmt_live(pe->src, ir_stmt_b_stmt(pe->src, pc)) && ir_stmt_list_push(&stack, ir_stmt_b_stmt(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return abs_dyn(IrAtomId{});
+            }
+            if (ir_stmt_live(pe->src, ir_stmt_c_stmt(pe->src, pc)) && ir_stmt_list_push(&stack, ir_stmt_c_stmt(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return abs_dyn(IrAtomId{});
+            }
+        } else if (!ir_stmt_none(ir_stmt_next(pe->src, pc))) {
+            if (ir_stmt_list_push(&stack, ir_stmt_next(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return abs_dyn(IrAtomId{});
+            }
+        }
     }
     if (!touches_mem) {
         for (U32 i = 0; i < pe->share_n; ++i) {
@@ -1461,7 +1478,6 @@ static AbsVal emit_residual_call(Pe* pe, IrRoutineId routine, const AbsVal* args
     ir_set_stmt_dst(pe->dst, st, tmp);
     ir_set_stmt_c_routine(pe->dst, st, routine);
     ir_set_stmt_type(pe->dst, st, ir_routine_result(pe->src, routine));
-    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
     for (U32 a = 0; a < argc; ++a) program_add_arg(pe->dst, atoms[a]);
     ir_set_stmt_arg_count(pe->dst, st, argc);
     chain_append(pe, st);
@@ -2168,7 +2184,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
                 SymId dst_name = dst_intern_src(pe, ir_stmt_dst(pe->src, pc));
                 ir_set_stmt_dst(pe->dst, st, dst_name);
                 ir_set_stmt_type(pe->dst, st, ir_stmt_type(pe->src, pc));
-                ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
                 for (U32 a = 0; a < ir_stmt_arg_count(pe->src, pc); ++a) {
                     IrArgId at = pe_arg_at(pe->src, pc, a);
                     IrAtomId src_atom = ir_arg_atom(pe->src, at);
@@ -2275,7 +2290,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::Frame);
             ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, ir_stmt_dst(pe->src, pc)));
             ir_set_stmt_c_sprite(pe->dst, st, residual);
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             ir_set_stmt_arg_count(pe->dst, st, 0);
             chain_append(pe, st);
             IrAtomId atom = program_add_local(pe->dst, ir_stmt_dst(pe->dst, st));
@@ -2288,7 +2302,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             U32 argc = ir_stmt_arg_count(pe->src, pc);
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::TailFrame);
             ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, target)));
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             for (U32 i = 0; i < argc; ++i) {
                 AbsVal arg = eval_src_atom(pe, ir_arg_atom(pe->src, pe_arg_at(pe->src, pc, i)));
                 program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, arg)));
@@ -2349,7 +2362,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             IrSpriteId residual = pe_reserve_sprite(pe, sprite, extras, argc);
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::Tail);
             ir_set_stmt_c_sprite(pe->dst, st, residual);
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             U32 dst_argc = 0;
             for (U32 i = 0; i < argc; ++i) {
                 program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, extras[i])));
@@ -2459,7 +2471,6 @@ static Void kont_branch_join(Pe* pe, const PeKont* k) noexcept {
 static Void kont_tail_emit(Pe* pe, const PeKont* k) noexcept {
     IrStmtId st = program_add_stmt(pe->dst, StmtOp::Tail);
     ir_set_stmt_c_sprite(pe->dst, st, k->residual);
-    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
     U32 dst_argc = 0;
     for (U32 i = 0; i < k->extra_n; ++i) {
         program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, k->extras[i])));
@@ -2483,7 +2494,6 @@ static Void kont_frame_emit(Pe* pe, const PeKont* k) noexcept {
     IrStmtId st = program_add_stmt(pe->dst, StmtOp::Frame);
     ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, ir_stmt_dst(pe->src, k->frame_pc)));
     ir_set_stmt_c_sprite(pe->dst, st, k->residual);
-    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
     ir_set_stmt_arg_count(pe->dst, st, 0);
     chain_append(pe, st);
     IrAtomId atom = program_add_local(pe->dst, ir_stmt_dst(pe->dst, st));
@@ -2681,11 +2691,17 @@ static Void copy_routine(Pe* pe, IrRoutineId routine) {
     }
     pe_fill_atom_none(pe->src, &amap);
     copy_atom_table(pe, &amap);
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(pe->arena, sizeof(IrStmtId) * (ir_stmt_count(pe->src) + 1u), 4));
-    U32 sp = 0;
-    stack[sp++] = ir_routine_entry(pe->src, routine);
-    while (sp != 0) {
-        IrStmtId pc = stack[--sp];
+    IrStmtList stack{};
+    if (ir_stmt_list_init(&stack, pe->src) != Status::Ok) {
+        pe->status = Status::Full;
+        return;
+    }
+    if (ir_stmt_list_push(&stack, ir_routine_entry(pe->src, routine)) != Status::Ok) {
+        pe->status = Status::Full;
+        return;
+    }
+    while (!ir_stmt_list_empty(&stack)) {
+        IrStmtId pc = ir_stmt_list_pop(&stack);
         if (!ir_stmt_live(pe->src, pc) || !ir_stmt_none(pe_mapped_stmt(&map, pc))) continue;
         IrStmtId st = program_add_stmt(pe->dst, static_cast<StmtOp>(ir_stmt_op(pe->src, pc)));
         ir_set_stmt_type(pe->dst, st, ir_stmt_type(pe->src, pc));
@@ -2702,17 +2718,27 @@ static Void copy_routine(Pe* pe, IrRoutineId routine) {
         }
         if (ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::Call)) {
             ir_set_stmt_c_routine(pe->dst, st, ir_stmt_c_routine(pe->src, pc));
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             for (IrArgId arg = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(pe->src, pc, arg)) program_add_arg(pe->dst, pe_mapped_atom(&amap, ir_arg_atom(pe->src, arg)));
             ir_set_stmt_arg_count(pe->dst, st, ir_stmt_arg_count(pe->src, pc));
-            stack[sp++] = ir_stmt_next(pe->src, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_next(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return;
+            }
         } else if (ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::If) || ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::Br)) {
-            stack[sp++] = ir_stmt_b_stmt(pe->src, pc);
-            stack[sp++] = ir_stmt_c_stmt(pe->src, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(pe->src, pc)) != Status::Ok || ir_stmt_list_push(&stack, ir_stmt_c_stmt(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return;
+            }
         } else if (ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::Jmp)) {
-            stack[sp++] = ir_stmt_b_stmt(pe->src, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return;
+            }
         } else if (!ir_stmt_none(ir_stmt_next(pe->src, pc))) {
-            stack[sp++] = ir_stmt_next(pe->src, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_next(pe->src, pc)) != Status::Ok) {
+                pe->status = Status::Full;
+                return;
+            }
         }
     }
     for (IrStmtId pc = ir_stmt_first(pe->src); !ir_stmt_none(pc); pc = ir_next_stmt(pe->src, pc)) {
@@ -2735,7 +2761,6 @@ static Void copy_routine(Pe* pe, IrRoutineId routine) {
             ir_set_stmt_c_buf(pe->dst, st, ir_stmt_c_buf(pe->src, pc));
         }
         if (ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::Phi)) {
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             for (IrArgId arg = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(pe->src, pc, arg)) {
                 IrStmtId pred = ir_arg_pred(pe->src, arg);
                 SymId pred_name = ir_stmt_none(pred) ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, ir_stmt_dst(pe->src, pred));
@@ -2759,8 +2784,8 @@ static Void pe_pred_inc(IdMap* pred, IrStmtId id) noexcept {
 
 static Status compress_residual(Program* program) noexcept {
     if (program == nullptr) return Status::BadArg;
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    if (stack == nullptr) return Status::Full;
+    IrStmtList stack{};
+    if (ir_stmt_list_init(&stack, program) != Status::Ok) return Status::Full;
     for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) {
         IrStmtId entry = ir_routine_entry(program, routine);
         IdBitSet seen{};
@@ -2769,27 +2794,26 @@ static Status compress_residual(Program* program) noexcept {
         if (ir_stmt_bits_init(&seen, program) != Status::Ok) return Status::Full;
         if (ir_stmt_bits_init(&phi_named, program) != Status::Ok) return Status::Full;
         if (ir_stmt_map_init(&pred, program, sizeof(U32)) != Status::Ok) return Status::Full;
-        U32 sp = 0;
-        if (!ir_stmt_none(entry)) stack[sp++] = entry;
-        while (sp != 0) {
-            IrStmtId pc = stack[--sp];
+        if (!ir_stmt_none(entry) && ir_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
+        while (!ir_stmt_list_empty(&stack)) {
+            IrStmtId pc = ir_stmt_list_pop(&stack);
             if (!ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
             ir_stmt_bits_mark(&seen, pc);
             U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) {
                 pe_pred_inc(&pred, ir_stmt_b_stmt(program, pc));
-                stack[sp++] = ir_stmt_b_stmt(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
                 if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) {
                     pe_pred_inc(&pred, ir_stmt_b_stmt(program, pc));
-                    stack[sp++] = ir_stmt_b_stmt(program, pc);
+                    if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
                 }
                 if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc))) {
                     pe_pred_inc(&pred, ir_stmt_c_stmt(program, pc));
-                    stack[sp++] = ir_stmt_c_stmt(program, pc);
+                    if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
                 }
             } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
-                stack[sp++] = ir_stmt_next(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             }
             if (op == static_cast<U8>(StmtOp::Phi)) {
                 for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) {
@@ -2855,27 +2879,26 @@ static Status compress_residual(Program* program) noexcept {
         if (ir_stmt_bits_init(&seen, program) != Status::Ok) return Status::Full;
         if (ir_stmt_bits_init(&phi_named, program) != Status::Ok) return Status::Full;
         if (ir_stmt_map_init(&pred, program, sizeof(U32)) != Status::Ok) return Status::Full;
-        U32 sp = 0;
-        if (!ir_stmt_none(entry)) stack[sp++] = entry;
-        while (sp != 0) {
-            IrStmtId pc = stack[--sp];
+        if (!ir_stmt_none(entry) && ir_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
+        while (!ir_stmt_list_empty(&stack)) {
+            IrStmtId pc = ir_stmt_list_pop(&stack);
             if (!ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
             ir_stmt_bits_mark(&seen, pc);
             U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) {
                 pe_pred_inc(&pred, ir_stmt_b_stmt(program, pc));
-                stack[sp++] = ir_stmt_b_stmt(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
                 if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) {
                     pe_pred_inc(&pred, ir_stmt_b_stmt(program, pc));
-                    stack[sp++] = ir_stmt_b_stmt(program, pc);
+                    if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
                 }
                 if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc))) {
                     pe_pred_inc(&pred, ir_stmt_c_stmt(program, pc));
-                    stack[sp++] = ir_stmt_c_stmt(program, pc);
+                    if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
                 }
             } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
-                stack[sp++] = ir_stmt_next(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             }
             if (op == static_cast<U8>(StmtOp::Phi)) {
                 for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) {

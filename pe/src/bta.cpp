@@ -18,8 +18,7 @@ namespace pe {
 enum class Bt : U8 { Static = 0, Dynamic = 1 };
 
 struct BtaJobs {
-    IrStmtId* ids[static_cast<U32>(StmtOp::Count)];
-    U32 count[static_cast<U32>(StmtOp::Count)];
+    IrStmtList ids[static_cast<U32>(StmtOp::Count)];
 };
 
 static Void bta_error(ParseError* error, const Char* msg) noexcept {
@@ -77,13 +76,10 @@ static Bool name_known(const Program* program, SymId name) noexcept {
 static Status bta_jobs_init(Program* program, BtaJobs* jobs) noexcept {
     if (program == nullptr || jobs == nullptr) return Status::BadArg;
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs->ids[k] = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-        jobs->count[k] = 0;
-        if (jobs->ids[k] == nullptr) return Status::Full;
+        if (ir_stmt_list_init(&jobs->ids[k], program) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
-
 
 static U8 stmt_map_get(const IdMap* map, IrStmtId id) noexcept {
     U8 value = 0;
@@ -130,10 +126,7 @@ static Void stmt_div_set(Program* program, IdMap* stmt_div, IrStmtId id, U8 valu
     else stmt_map_set(stmt_div, id, value);
 }
 
-static Void bits_clear(IdBitSet* set) noexcept {
-    if (set == nullptr || set->words == nullptr) return;
-    mem_set(set->words, 0, sizeof(U64) * set->nwords);
-}
+static Void bits_clear(IdBitSet* set) noexcept { id_bitset_clear(set); }
 
 static Status stmt_bits_col(const Program* program, IdBitSet* set) noexcept { return ir_stmt_bits_init(set, program); }
 static Status stmt_map_col(const Program* program, IdMap* map) noexcept { return ir_stmt_map_init(map, program, 1); }
@@ -174,34 +167,32 @@ static Bt atom_bt(const Program* program, const U8* name_bt, const IdMap* slot_b
 
 static Status collect_unit(Program* program, IrStmtId entry, BtaJobs* jobs) noexcept {
     IdBitSet seen{};
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    if (stmt_bits_col(program, &seen) != Status::Ok || stack == nullptr) return Status::Full;
-    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) jobs->count[k] = 0;
-    U32 sp = 0;
-    if (!ir_stmt_none(entry)) stack[sp++] = entry;
-    while (sp != 0) {
-        IrStmtId pc = stack[--sp];
+    IrStmtList stack{};
+    if (stmt_bits_col(program, &seen) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok) return Status::Full;
+    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) ir_stmt_list_clear(&jobs->ids[k]);
+    if (!ir_stmt_none(entry) && ir_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
+    while (!ir_stmt_list_empty(&stack)) {
+        IrStmtId pc = ir_stmt_list_pop(&stack);
         if (ir_stmt_none(pc) || !ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
         ir_stmt_bits_mark(&seen, pc);
         U8 op = ir_stmt_op(program, pc);
         if (op >= static_cast<U8>(StmtOp::Count)) return Status::BadArg;
-        jobs->ids[op][jobs->count[op]++] = pc;
+        if (ir_stmt_list_push(&jobs->ids[op], pc) != Status::Ok) return Status::Full;
         if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-            stack[sp++] = ir_stmt_b_stmt(program, pc);
-            stack[sp++] = ir_stmt_c_stmt(program, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+            if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
         } else if (op == static_cast<U8>(StmtOp::Jmp)) {
-            stack[sp++] = ir_stmt_b_stmt(program, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
         } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
-            stack[sp++] = ir_stmt_next(program, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
         }
     }
     return Status::Ok;
 }
 
-static Bool kernel_const_let(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, IdMap* slot_bt) noexcept {
+static Bool kernel_const_let(Program* program, const IrStmtList* jobs, U8* name_bt, IdMap* slot_bt) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         Bt got = atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
         if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
         SymId name = ir_stmt_dst(program, pc);
@@ -215,10 +206,9 @@ static Bool kernel_const_let(Program* program, const IrStmtId* jobs, U32 count, 
     return changed;
 }
 
-static Bool kernel_bin(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt) noexcept {
+static Bool kernel_bin(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         Bt got = join_bt(atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)), atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
         if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
         SymId name = ir_stmt_dst(program, pc);
@@ -237,10 +227,9 @@ static Bool kernel_bin(Program* program, const IrStmtId* jobs, U32 count, U8* na
     return changed;
 }
 
-static Bool kernel_phi(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt) noexcept {
+static Bool kernel_phi(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         Bt got = Bt::Static;
         for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) {
             got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
@@ -276,10 +265,9 @@ static Bt buf_bt_of(const Program* program, IrBufId buf, const IdMap* live_bt) n
     return Bt::Static;
 }
 
-static Bool kernel_load(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, IdMap* live_buf) noexcept {
+static Bool kernel_load(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, IdMap* live_buf) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         Bt got = join_bt(atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)), atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
         IrBufId buf = buf_of_atom(program, ir_stmt_a_atom(program, pc));
         if (!ir_buf_none(buf)) got = join_bt(got, buf_bt_of(program, buf, live_buf));
@@ -302,10 +290,9 @@ static Bool kernel_load(Program* program, const IrStmtId* jobs, U32 count, U8* n
     return changed;
 }
 
-static Bool kernel_store(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, IdMap* slot_bt) noexcept {
+static Bool kernel_store(Program* program, const IrStmtList* jobs, U8* name_bt, IdMap* slot_bt) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         IrSlotId slot = ir_stmt_slot(program, pc);
         if (!ir_slot_live(program, slot)) continue;
         Bt got = atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
@@ -327,10 +314,9 @@ static Bool kernel_store(Program* program, const IrStmtId* jobs, U32 count, U8* 
     return changed;
 }
 
-static Bool kernel_addr_store(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, IdMap* live_buf) noexcept {
+static Bool kernel_addr_store(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, IdMap* live_buf) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         IrBufId buf = buf_of_atom(program, ir_stmt_a_atom(program, pc));
         if (ir_buf_none(buf)) {
             ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Dynamic));
@@ -351,10 +337,9 @@ static Bool kernel_addr_store(Program* program, const IrStmtId* jobs, U32 count,
     return changed;
 }
 
-static Bool kernel_buf_op(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, IdMap* live_buf, Bool sized) noexcept {
+static Bool kernel_buf_op(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, IdMap* live_buf, Bool sized) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         IrBufId buf = ir_stmt_c_buf(program, pc);
         Bt got = buf_bt_of(program, buf, live_buf);
         if (sized) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)));
@@ -372,10 +357,9 @@ static Bool kernel_buf_op(Program* program, const IrStmtId* jobs, U32 count, U8*
     return changed;
 }
 
-static Bool kernel_call(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, const IdMap* routine_bt) noexcept {
+static Bool kernel_call(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, const IdMap* routine_bt) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         Bt got = Bt::Static;
         IrRoutineId routine = ir_stmt_c_routine(program, pc);
         if (ir_routine_live(program, routine)) got = static_cast<Bt>(routine_map_get(routine_bt, routine));
@@ -400,10 +384,9 @@ static Bool kernel_call(Program* program, const IrStmtId* jobs, U32 count, U8* n
     return changed;
 }
 
-static Bool kernel_ctrl(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, IdBitSet* dyn_ctrl) noexcept {
+static Bool kernel_ctrl(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, IdBitSet* dyn_ctrl) noexcept {
     Bool changed = false;
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         if (atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)) == Bt::Dynamic && !ir_stmt_bits_marked(dyn_ctrl, pc)) {
             ir_stmt_bits_mark(dyn_ctrl, pc);
             changed = true;
@@ -456,20 +439,18 @@ static Status check_static_demands(Program* program, const U8* name_bt, const Id
 
 static Status lift_dynamic_joins(Program* program, IrStmtId entry, U8* name_bt, IdMap* stmt_div) noexcept {
     IdBitSet dyn{};
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    IrStmtId* phi_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    if (stmt_bits_col(program, &dyn) != Status::Ok || stack == nullptr || phi_jobs == nullptr) return Status::Full;
-    U32 phi_n = 0;
-    U32 sp = 0;
-    if (!ir_stmt_none(entry)) stack[sp++] = entry;
+    IrStmtList stack{};
+    IrStmtList phi_jobs{};
+    if (stmt_bits_col(program, &dyn) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok || ir_stmt_list_init(&phi_jobs, program) != Status::Ok) return Status::Full;
+    if (!ir_stmt_none(entry) && ir_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
     IdBitSet seen{};
     if (stmt_bits_col(program, &seen) != Status::Ok) return Status::Full;
-    while (sp != 0) {
-        IrStmtId pc = stack[--sp];
+    while (!ir_stmt_list_empty(&stack)) {
+        IrStmtId pc = ir_stmt_list_pop(&stack);
         if (ir_stmt_none(pc) || !ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
         ir_stmt_bits_mark(&seen, pc);
         U8 op = ir_stmt_op(program, pc);
-        if (op == static_cast<U8>(StmtOp::Phi)) phi_jobs[phi_n++] = pc;
+        if (op == static_cast<U8>(StmtOp::Phi) && ir_stmt_list_push(&phi_jobs, pc) != Status::Ok) return Status::Full;
         Bool here = ir_stmt_bits_marked(&dyn, pc) || ((op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) && stmt_div_get(program, stmt_div, pc) == static_cast<U8>(BindTime::Dynamic));
         if (here) ir_stmt_bits_mark(&dyn, pc);
         if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
@@ -477,23 +458,23 @@ static Status lift_dynamic_joins(Program* program, IrStmtId entry, U8* name_bt, 
                 if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) ir_stmt_bits_mark(&dyn, ir_stmt_b_stmt(program, pc));
                 if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc))) ir_stmt_bits_mark(&dyn, ir_stmt_c_stmt(program, pc));
             }
-            stack[sp++] = ir_stmt_b_stmt(program, pc);
-            stack[sp++] = ir_stmt_c_stmt(program, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+            if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
         } else if (op == static_cast<U8>(StmtOp::Jmp)) {
             if (here && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) ir_stmt_bits_mark(&dyn, ir_stmt_b_stmt(program, pc));
-            stack[sp++] = ir_stmt_b_stmt(program, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
         } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
             if (here) ir_stmt_bits_mark(&dyn, ir_stmt_next(program, pc));
-            stack[sp++] = ir_stmt_next(program, pc);
+            if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
         }
     }
     for (U32 pass = 0; pass < ir_stmt_count(program) + 2u; ++pass) {
         Bool changed = false;
         bits_clear(&seen);
-        sp = 0;
-        if (!ir_stmt_none(entry)) stack[sp++] = entry;
-        while (sp != 0) {
-            IrStmtId pc = stack[--sp];
+        ir_stmt_list_clear(&stack);
+        if (!ir_stmt_none(entry) && ir_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
+        while (!ir_stmt_list_empty(&stack)) {
+            IrStmtId pc = ir_stmt_list_pop(&stack);
             if (ir_stmt_none(pc) || !ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
             ir_stmt_bits_mark(&seen, pc);
             U8 op = ir_stmt_op(program, pc);
@@ -509,26 +490,25 @@ static Status lift_dynamic_joins(Program* program, IrStmtId entry, U8* name_bt, 
                         changed = true;
                     }
                 }
-                stack[sp++] = ir_stmt_b_stmt(program, pc);
-                stack[sp++] = ir_stmt_c_stmt(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Jmp)) {
                 if (here && ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_bits_marked(&dyn, ir_stmt_b_stmt(program, pc))) {
                     ir_stmt_bits_mark(&dyn, ir_stmt_b_stmt(program, pc));
                     changed = true;
                 }
-                stack[sp++] = ir_stmt_b_stmt(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
                 if (here && !ir_stmt_bits_marked(&dyn, ir_stmt_next(program, pc))) {
                     ir_stmt_bits_mark(&dyn, ir_stmt_next(program, pc));
                     changed = true;
                 }
-                stack[sp++] = ir_stmt_next(program, pc);
+                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             }
         }
         if (!changed) break;
     }
-    for (U32 i = 0; i < phi_n; ++i) {
-        IrStmtId pc = phi_jobs[i];
+    for (IrStmtId pc = ir_stmt_list_first(&phi_jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(&phi_jobs, pc)) {
         if (!ir_stmt_bits_marked(&dyn, pc)) continue;
         stmt_div_set(program, stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
         SymId name = ir_stmt_dst(program, pc);
@@ -567,7 +547,7 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
     IdBitSet unit_reach{};
     if (stmt_bits_col(program, &unit_reach) != Status::Ok) return Status::Full;
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        for (U32 j = 0; j < jobs.count[k]; ++j) ir_stmt_bits_mark(&unit_reach, jobs.ids[k][j]);
+        for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[k], pc)) ir_stmt_bits_mark(&unit_reach, pc);
     }
     IdBitSet dyn_ctrl{};
     if (stmt_bits_col(program, &dyn_ctrl) != Status::Ok) return Status::Full;
@@ -579,12 +559,11 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
 
     for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 4u; ++iter) {
         Bool changed = false;
-        if (jobs.count[static_cast<U32>(StmtOp::Let)]) changed = kernel_const_let(program, jobs.ids[static_cast<U32>(StmtOp::Let)], jobs.count[static_cast<U32>(StmtOp::Let)], name_bt, slot_bt) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Let)])) changed = kernel_const_let(program, &jobs.ids[static_cast<U32>(StmtOp::Let)], name_bt, slot_bt) || changed;
         for (U32 op = 0; op < static_cast<U32>(StmtOp::Count); ++op) {
             if (!stmt_is_bin(static_cast<U8>(op)) && !stmt_is_unary(static_cast<U8>(op)) && !stmt_is_cast(static_cast<U8>(op)) && !stmt_is_sizeof(static_cast<U8>(op)) && !stmt_is_comma(static_cast<U8>(op)) && op != static_cast<U32>(StmtOp::Select)) continue;
-            if (jobs.count[op] == 0) continue;
-            for (U32 i = 0; i < jobs.count[op]; ++i) {
-                IrStmtId pc = jobs.ids[op][i];
+            if (ir_stmt_list_empty(&jobs.ids[op])) continue;
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[op]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[op], pc)) {
                 Bt got = ir_atom_none(ir_stmt_a_atom(program, pc)) ? Bt::Static : atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
                 if (stmt_is_bin(static_cast<U8>(op)) || stmt_is_comma(static_cast<U8>(op)) || op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
                 if (op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_c_atom(program, pc)));
@@ -602,19 +581,18 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
                 }
             }
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Phi)]) changed = kernel_phi(program, jobs.ids[static_cast<U32>(StmtOp::Phi)], jobs.count[static_cast<U32>(StmtOp::Phi)], name_bt, slot_bt) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::Load)]) changed = kernel_load(program, jobs.ids[static_cast<U32>(StmtOp::Load)], jobs.count[static_cast<U32>(StmtOp::Load)], name_bt, slot_bt, live_buf) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::Store)]) changed = kernel_store(program, jobs.ids[static_cast<U32>(StmtOp::Store)], jobs.count[static_cast<U32>(StmtOp::Store)], name_bt, slot_bt) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::AddrStore)]) changed = kernel_addr_store(program, jobs.ids[static_cast<U32>(StmtOp::AddrStore)], jobs.count[static_cast<U32>(StmtOp::AddrStore)], name_bt, slot_bt, live_buf) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::BufAlloc)]) changed = kernel_buf_op(program, jobs.ids[static_cast<U32>(StmtOp::BufAlloc)], jobs.count[static_cast<U32>(StmtOp::BufAlloc)], name_bt, slot_bt, live_buf, true) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::BufRealloc)]) changed = kernel_buf_op(program, jobs.ids[static_cast<U32>(StmtOp::BufRealloc)], jobs.count[static_cast<U32>(StmtOp::BufRealloc)], name_bt, slot_bt, live_buf, true) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::BufFree)]) changed = kernel_buf_op(program, jobs.ids[static_cast<U32>(StmtOp::BufFree)], jobs.count[static_cast<U32>(StmtOp::BufFree)], name_bt, slot_bt, live_buf, false) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::Call)]) changed = kernel_call(program, jobs.ids[static_cast<U32>(StmtOp::Call)], jobs.count[static_cast<U32>(StmtOp::Call)], name_bt, slot_bt, routine_bt) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::If)]) changed = kernel_ctrl(program, jobs.ids[static_cast<U32>(StmtOp::If)], jobs.count[static_cast<U32>(StmtOp::If)], name_bt, slot_bt, &dyn_ctrl) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::Br)]) changed = kernel_ctrl(program, jobs.ids[static_cast<U32>(StmtOp::Br)], jobs.count[static_cast<U32>(StmtOp::Br)], name_bt, slot_bt, &dyn_ctrl) || changed;
-        if (jobs.count[static_cast<U32>(StmtOp::Alloc)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Alloc)]; ++i) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Alloc)][i];
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Phi)])) changed = kernel_phi(program, &jobs.ids[static_cast<U32>(StmtOp::Phi)], name_bt, slot_bt) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Load)])) changed = kernel_load(program, &jobs.ids[static_cast<U32>(StmtOp::Load)], name_bt, slot_bt, live_buf) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Store)])) changed = kernel_store(program, &jobs.ids[static_cast<U32>(StmtOp::Store)], name_bt, slot_bt) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::AddrStore)])) changed = kernel_addr_store(program, &jobs.ids[static_cast<U32>(StmtOp::AddrStore)], name_bt, slot_bt, live_buf) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::BufAlloc)])) changed = kernel_buf_op(program, &jobs.ids[static_cast<U32>(StmtOp::BufAlloc)], name_bt, slot_bt, live_buf, true) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::BufRealloc)])) changed = kernel_buf_op(program, &jobs.ids[static_cast<U32>(StmtOp::BufRealloc)], name_bt, slot_bt, live_buf, true) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::BufFree)])) changed = kernel_buf_op(program, &jobs.ids[static_cast<U32>(StmtOp::BufFree)], name_bt, slot_bt, live_buf, false) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Call)])) changed = kernel_call(program, &jobs.ids[static_cast<U32>(StmtOp::Call)], name_bt, slot_bt, routine_bt) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::If)])) changed = kernel_ctrl(program, &jobs.ids[static_cast<U32>(StmtOp::If)], name_bt, slot_bt, &dyn_ctrl) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Br)])) changed = kernel_ctrl(program, &jobs.ids[static_cast<U32>(StmtOp::Br)], name_bt, slot_bt, &dyn_ctrl) || changed;
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Alloc)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Alloc)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Alloc)], pc)) {
                 SymId name = ir_stmt_dst(program, pc);
                 if (name_known(program, name) && name_get(program, name_bt, name) != static_cast<U8>(Bt::Static)) {
                     name_set(program, name_bt, name, static_cast<U8>(Bt::Static));
@@ -623,38 +601,34 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
                 ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Static));
             }
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Label)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Label)]; ++i) ir_set_stmt_bt(program, jobs.ids[static_cast<U32>(StmtOp::Label)][i], static_cast<U8>(BindTime::Static));
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Label)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Label)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Label)], pc)) ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Static));
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Jmp)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Jmp)]; ++i) ir_set_stmt_bt(program, jobs.ids[static_cast<U32>(StmtOp::Jmp)][i], static_cast<U8>(BindTime::Static));
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Jmp)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Jmp)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Jmp)], pc)) ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Static));
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Frame)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++i) ir_set_stmt_bt(program, jobs.ids[static_cast<U32>(StmtOp::Frame)][i], static_cast<U8>(BindTime::Static));
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Frame)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Frame)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Frame)], pc)) ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Static));
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Halt)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Halt)]; ++i) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Halt)][i];
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Halt)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Halt)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Halt)], pc)) {
                 ir_set_stmt_bt(program, pc, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)) == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Return)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Return)]; ++i) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Return)][i];
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Return)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Return)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Return)], pc)) {
                 ir_set_stmt_bt(program, pc, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)) == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
-        if (jobs.count[static_cast<U32>(StmtOp::Tail)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++i) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][i];
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Tail)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Tail)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Tail)], pc)) {
                 Bt got = Bt::Static;
                 for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
                 ir_set_stmt_bt(program, pc, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
-        if (jobs.count[static_cast<U32>(StmtOp::TailFrame)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::TailFrame)]; ++i) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::TailFrame)][i];
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::TailFrame)])) {
+            for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::TailFrame)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::TailFrame)], pc)) {
                 Bt got = atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
                 for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
                 ir_set_stmt_bt(program, pc, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
@@ -673,8 +647,7 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
     }
     if (ir_routine_live(program, routine)) {
         Bt result = Bt::Static;
-        for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Return)]; ++i) {
-            IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Return)][i];
+        for (IrStmtId pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Return)]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Return)], pc)) {
             result = join_bt(result, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)));
         }
         if (routine_map_get(routine_bt, routine) != static_cast<U8>(result)) routine_map_set(routine_bt, routine, static_cast<U8>(result));
@@ -684,9 +657,8 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
     return check_static_demands(program, name_bt, slot_bt, &unit_reach, error);
 }
 
-static Status join_call_jobs(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, IdMap* param_eff, ParseError* error) noexcept {
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+static Status join_call_jobs(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, IdMap* param_eff, ParseError* error) noexcept {
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         IrRoutineId callee = ir_stmt_c_routine(program, pc);
         if (!ir_routine_live(program, callee)) continue;
         IrArgId arg = ir_stmt_arg_first(program, pc);
@@ -707,9 +679,8 @@ static Status join_call_jobs(Program* program, const IrStmtId* jobs, U32 count, 
     return Status::Ok;
 }
 
-static Status join_tail_jobs(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const IdMap* slot_bt, IdMap* param_eff, ParseError* error) noexcept {
-    for (U32 i = 0; i < count; ++i) {
-        IrStmtId pc = jobs[i];
+static Status join_tail_jobs(Program* program, const IrStmtList* jobs, U8* name_bt, const IdMap* slot_bt, IdMap* param_eff, ParseError* error) noexcept {
+    for (IrStmtId pc = ir_stmt_list_first(jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(jobs, pc)) {
         IrSpriteId callee = ir_stmt_c_sprite(program, pc);
         if (!ir_sprite_live(program, callee)) continue;
         IrArgId arg = ir_stmt_arg_first(program, pc);
@@ -736,16 +707,29 @@ static Status join_unit_calls(Program* program, IrStmtId entry, U8* name_bt, con
     if (ready != Status::Ok) return ready;
     Status collected = collect_unit(program, entry, &jobs);
     if (collected != Status::Ok) return collected;
-    Status calls = join_call_jobs(program, jobs.ids[static_cast<U32>(StmtOp::Call)], jobs.count[static_cast<U32>(StmtOp::Call)], name_bt, slot_bt, param_eff, error);
+    Status calls = join_call_jobs(program, &jobs.ids[static_cast<U32>(StmtOp::Call)], name_bt, slot_bt, param_eff, error);
     if (calls != Status::Ok) return calls;
-    return join_tail_jobs(program, jobs.ids[static_cast<U32>(StmtOp::Tail)], jobs.count[static_cast<U32>(StmtOp::Tail)], name_bt, slot_bt, param_eff, error);
+    return join_tail_jobs(program, &jobs.ids[static_cast<U32>(StmtOp::Tail)], name_bt, slot_bt, param_eff, error);
 }
 
-static Status enqueue_sprite(IrSpriteId* work, U32* work_n, IdMap* seen, const Program* program, IrSpriteId id) noexcept {
+static Status enqueue_sprite(IdMap* seen, const Program* program, IrSpriteId id) noexcept {
     if (!ir_sprite_live(program, id) || sprite_map_get(seen, id)) return Status::Ok;
     sprite_map_set(seen, id, 1);
-    work[(*work_n)++] = id;
     return Status::Ok;
+}
+
+static IrRoutineId pending_routine(const Program* program, const IdMap* seen) noexcept {
+    for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) {
+        if (routine_map_get(seen, routine) == 1) return routine;
+    }
+    return IrRoutineId{};
+}
+
+static IrSpriteId pending_sprite(const Program* program, const IdMap* seen) noexcept {
+    for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
+        if (sprite_map_get(seen, sprite) == 1) return sprite;
+    }
+    return IrSpriteId{};
 }
 
 static Bool atom_is_static_bound(const Program* program, const U8* name_bt, IrAtomId atom) noexcept {
@@ -769,14 +753,13 @@ static Bool atom_is_name(const Program* program, IrAtomId atom, SymId name) noex
 
 static Bool cfg_reaches(const Program* program, IrStmtId start, IrStmtId header, IrSpriteId sprite, Bool* loops, Bool* exits) noexcept {
     IdBitSet seen{};
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    if (stmt_bits_col(program, &seen) != Status::Ok || stack == nullptr) return false;
-    U32 sp = 0;
-    if (ir_stmt_live(program, start)) stack[sp++] = start;
+    IrStmtList stack{};
+    if (stmt_bits_col(program, &seen) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok) return false;
+    if (ir_stmt_live(program, start) && ir_stmt_list_push(&stack, start) != Status::Ok) return false;
     *loops = false;
     *exits = false;
-    while (sp != 0) {
-        IrStmtId pc = stack[--sp];
+    while (!ir_stmt_list_empty(&stack)) {
+        IrStmtId pc = ir_stmt_list_pop(&stack);
         if (!ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
         ir_stmt_bits_mark(&seen, pc);
         if (pc == header) {
@@ -793,11 +776,14 @@ static Bool cfg_reaches(const Program* program, IrStmtId start, IrStmtId header,
             else *exits = true;
             continue;
         }
-        if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) stack[sp++] = ir_stmt_b_stmt(program, pc);
-        else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
-            if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) stack[sp++] = ir_stmt_b_stmt(program, pc);
-            if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc))) stack[sp++] = ir_stmt_c_stmt(program, pc);
-        } else if (!ir_stmt_none(ir_stmt_next(program, pc))) stack[sp++] = ir_stmt_next(program, pc);
+        if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) {
+            if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return false;
+        } else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
+            if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return false;
+            if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc)) && ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return false;
+        } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+            if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return false;
+        }
     }
     return true;
 }
@@ -838,22 +824,24 @@ static IrSpriteId sprite_of_header(const Program* program, IrStmtId header) noex
 static Bool name_controls_exit(const Program* program, SymId name, IrStmtId header, IrSpriteId sprite) noexcept {
     U8* seen = nullptr;
     if (bta_name_col(const_cast<Program*>(program), &seen) != Status::Ok) return false;
-    SymId* stack = static_cast<SymId*>(arena_alloc(program_arena(program), sizeof(SymId) * (bta_name_count(program) + 1u), 4));
-    if (seen == nullptr || stack == nullptr || !name_known(program, name)) return false;
+    if (seen == nullptr || !name_known(program, name)) return false;
     name_fill(program, seen, 0);
-    U32 sp = 0;
-    stack[sp++] = name;
     name_set(program, seen, name, 1);
-    while (sp != 0) {
-        SymId cur = stack[--sp];
-        for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
-            U8 op = ir_stmt_op(program, stmt);
-            if ((op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) && atom_is_name(program, ir_stmt_a_atom(program, stmt), cur) && branch_controls_loop_exit(program, stmt, header, sprite)) return true;
-            if (op != static_cast<U8>(StmtOp::Let) || !atom_is_name(program, ir_stmt_a_atom(program, stmt), cur)) continue;
-            SymId dst = ir_stmt_dst(program, stmt);
-            if (name_known(program, dst) && name_get(program, seen, dst) == 0) {
-                name_set(program, seen, dst, 1);
-                stack[sp++] = dst;
+    Bool progress = true;
+    while (progress) {
+        progress = false;
+        for (SymId cur = sym_first(bta_syms(program)); !sym_none(cur); cur = sym_next(bta_syms(program), cur)) {
+            if (name_get(program, seen, cur) != 1) continue;
+            name_set(program, seen, cur, 2);
+            for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+                U8 op = ir_stmt_op(program, stmt);
+                if ((op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) && atom_is_name(program, ir_stmt_a_atom(program, stmt), cur) && branch_controls_loop_exit(program, stmt, header, sprite)) return true;
+                if (op != static_cast<U8>(StmtOp::Let) || !atom_is_name(program, ir_stmt_a_atom(program, stmt), cur)) continue;
+                SymId dst = ir_stmt_dst(program, stmt);
+                if (name_known(program, dst) && name_get(program, seen, dst) == 0) {
+                    name_set(program, seen, dst, 1);
+                    progress = true;
+                }
             }
         }
     }
@@ -891,22 +879,19 @@ static Bool phi_same_preds(const Program* program, IrStmtId a, IrStmtId b) noexc
 static Status mark_finite_and_dead(Program* program, const IdBitSet* reachable, U8* name_bt, IdMap* stmt_div) noexcept {
     U8* live_name = nullptr;
     if (bta_name_col(program, &live_name) != Status::Ok) return Status::Full;
-    IrStmtId* phi_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    IrStmtId* grow_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    IrStmtId* cmp_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    U8* phi_grows = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-    U8* phi_bounded = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-    if (live_name == nullptr || phi_jobs == nullptr || grow_jobs == nullptr || cmp_jobs == nullptr || phi_grows == nullptr || phi_bounded == nullptr) return Status::Full;
+    IrStmtList phi_jobs{};
+    IrStmtList grow_jobs{};
+    IrStmtList cmp_jobs{};
+    IdBitSet phi_grows{};
+    IdBitSet phi_bounded{};
+    if (live_name == nullptr || ir_stmt_list_init(&phi_jobs, program) != Status::Ok || ir_stmt_list_init(&grow_jobs, program) != Status::Ok || ir_stmt_list_init(&cmp_jobs, program) != Status::Ok || stmt_bits_col(program, &phi_grows) != Status::Ok || stmt_bits_col(program, &phi_bounded) != Status::Ok) return Status::Full;
     name_fill(program, live_name, 0);
-    U32 phi_n = 0;
-    U32 grow_n = 0;
-    U32 cmp_n = 0;
     for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
         if (!ir_stmt_bits_marked(reachable, stmt)) continue;
         U8 op = ir_stmt_op(program, stmt);
-        if (op == static_cast<U8>(StmtOp::Phi)) phi_jobs[phi_n++] = stmt;
-        if (op == static_cast<U8>(StmtOp::Add) || op == static_cast<U8>(StmtOp::Sub)) grow_jobs[grow_n++] = stmt;
-        if (op == static_cast<U8>(StmtOp::Eq) || op == static_cast<U8>(StmtOp::Ne) || op == static_cast<U8>(StmtOp::Lt) || op == static_cast<U8>(StmtOp::Gt) || op == static_cast<U8>(StmtOp::Le) || op == static_cast<U8>(StmtOp::Ge)) cmp_jobs[cmp_n++] = stmt;
+        if (op == static_cast<U8>(StmtOp::Phi) && ir_stmt_list_push(&phi_jobs, stmt) != Status::Ok) return Status::Full;
+        if ((op == static_cast<U8>(StmtOp::Add) || op == static_cast<U8>(StmtOp::Sub)) && ir_stmt_list_push(&grow_jobs, stmt) != Status::Ok) return Status::Full;
+        if ((op == static_cast<U8>(StmtOp::Eq) || op == static_cast<U8>(StmtOp::Ne) || op == static_cast<U8>(StmtOp::Lt) || op == static_cast<U8>(StmtOp::Gt) || op == static_cast<U8>(StmtOp::Le) || op == static_cast<U8>(StmtOp::Ge)) && ir_stmt_list_push(&cmp_jobs, stmt) != Status::Ok) return Status::Full;
         if (!sym_none(ir_stmt_dst(program, stmt)) && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) name_set(program, live_name, ir_stmt_dst(program, stmt), 1);
         if (ir_atom_live(program, ir_stmt_a_atom(program, stmt)) && ir_atom_op(program, ir_stmt_a_atom(program, stmt)) == static_cast<U8>(AtomOp::Local)) {
             SymId name = ir_atom_name(program, ir_stmt_a_atom(program, stmt));
@@ -931,31 +916,27 @@ static Status mark_finite_and_dead(Program* program, const IdBitSet* reachable, 
     for (SymId name = sym_first(bta_syms(program)); !sym_none(name); name = sym_next(bta_syms(program), name)) {
         if (name_get(program, live_name, name) == 0) name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
     }
-    for (U32 p = 0; p < phi_n; ++p) {
-        IrStmtId pc = phi_jobs[p];
+    for (IrStmtId pc = ir_stmt_list_first(&phi_jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(&phi_jobs, pc)) {
         SymId dst = ir_stmt_dst(program, pc);
         Bool grows = false;
         Bool bounded = false;
-        for (U32 g = 0; g < grow_n; ++g) {
-            IrStmtId d = grow_jobs[g];
+        for (IrStmtId d = ir_stmt_list_first(&grow_jobs); !ir_stmt_none(d); d = ir_stmt_list_next(&grow_jobs, d)) {
             if (atom_is_name(program, ir_stmt_a_atom(program, d), dst) || atom_is_name(program, ir_stmt_b_atom(program, d), dst)) grows = true;
         }
-        for (U32 c = 0; c < cmp_n; ++c) {
-            IrStmtId d = cmp_jobs[c];
+        for (IrStmtId d = ir_stmt_list_first(&cmp_jobs); !ir_stmt_none(d); d = ir_stmt_list_next(&cmp_jobs, d)) {
             Bool left_phi = atom_is_name(program, ir_stmt_a_atom(program, d), dst);
             Bool right_phi = atom_is_name(program, ir_stmt_b_atom(program, d), dst);
             if (((left_phi && atom_is_static_bound(program, name_bt, ir_stmt_b_atom(program, d))) || (right_phi && atom_is_static_bound(program, name_bt, ir_stmt_a_atom(program, d)))) && phi_controls_exit(program, pc, name_bt)) bounded = true;
         }
-        phi_grows[p] = grows ? 1 : 0;
-        phi_bounded[p] = bounded ? 1 : 0;
+        if (grows) ir_stmt_bits_mark(&phi_grows, pc);
+        if (bounded) ir_stmt_bits_mark(&phi_bounded, pc);
     }
-    for (U32 p = 0; p < phi_n; ++p) {
-        if (!phi_grows[p] || phi_bounded[p]) continue;
-        IrStmtId pc = phi_jobs[p];
+    for (IrStmtId pc = ir_stmt_list_first(&phi_jobs); !ir_stmt_none(pc); pc = ir_stmt_list_next(&phi_jobs, pc)) {
+        if (!ir_stmt_bits_marked(&phi_grows, pc) || ir_stmt_bits_marked(&phi_bounded, pc)) continue;
         Bool finite_loop = false;
-        for (U32 q = 0; q < phi_n; ++q) {
-            if (p == q || !phi_bounded[q]) continue;
-            if (phi_same_preds(program, pc, phi_jobs[q]) && phi_controls_exit(program, phi_jobs[q], name_bt)) finite_loop = true;
+        for (IrStmtId other = ir_stmt_list_first(&phi_jobs); !ir_stmt_none(other); other = ir_stmt_list_next(&phi_jobs, other)) {
+            if (pc == other || !ir_stmt_bits_marked(&phi_bounded, other)) continue;
+            if (phi_same_preds(program, pc, other) && phi_controls_exit(program, other, name_bt)) finite_loop = true;
         }
         if (finite_loop) continue;
         SymId dst = ir_stmt_dst(program, pc);
@@ -990,8 +971,8 @@ static Status mark_growing_params(Program* program, const IdBitSet* reach_sprite
             for (U32 iter = 0; iter < bta_name_count(program) + 1u; ++iter) {
                 Bool grew_dep = false;
                 for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                    for (U32 j = 0; j < jobs.count[k]; ++j) {
-                        IrStmtId pc = jobs.ids[k][j];
+                    for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) {
+                        IrStmtId pc = job_pc;
                         U8 op = ir_stmt_op(program, pc);
                         if (op == static_cast<U8>(StmtOp::Store) || op == static_cast<U8>(StmtOp::Label)) continue;
                         SymId dst = ir_stmt_dst(program, pc);
@@ -1013,23 +994,23 @@ static Status mark_growing_params(Program* program, const IdBitSet* reach_sprite
             Bool mul_grows = false;
             Bool bounded = false;
             Bool self_tail = false;
-            for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Add)]; ++j) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Add)][j];
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Add)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Add)], job_pc)) {
+                IrStmtId pc = job_pc;
                 if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) grows = true;
             }
-            for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Sub)]; ++j) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Sub)][j];
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Sub)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Sub)], job_pc)) {
+                IrStmtId pc = job_pc;
                 if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) grows = true;
             }
-            for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Mul)]; ++j) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Mul)][j];
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Mul)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Mul)], job_pc)) {
+                IrStmtId pc = job_pc;
                 if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) {
                     grows = true;
                     mul_grows = true;
                 }
             }
-            for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Shl)]; ++j) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Shl)][j];
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Shl)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Shl)], job_pc)) {
+                IrStmtId pc = job_pc;
                 if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) {
                     grows = true;
                     mul_grows = true;
@@ -1038,15 +1019,15 @@ static Status mark_growing_params(Program* program, const IdBitSet* reach_sprite
             for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
                 U8 op = static_cast<U8>(k);
                 if (op != static_cast<U8>(StmtOp::Eq) && op != static_cast<U8>(StmtOp::Ne) && op != static_cast<U8>(StmtOp::Lt) && op != static_cast<U8>(StmtOp::Gt) && op != static_cast<U8>(StmtOp::Le) && op != static_cast<U8>(StmtOp::Ge)) continue;
-                for (U32 j = 0; j < jobs.count[k]; ++j) {
-                    IrStmtId pc = jobs.ids[k][j];
+                for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) {
+                    IrStmtId pc = job_pc;
                     Bool left = name_in_atom(program, ir_stmt_a_atom(program, pc), dep);
                     Bool right = name_in_atom(program, ir_stmt_b_atom(program, pc), dep);
                     if (((left && atom_is_static_bound(program, name_bt, ir_stmt_b_atom(program, pc))) || (right && atom_is_static_bound(program, name_bt, ir_stmt_a_atom(program, pc)))) && name_controls_exit(program, ir_stmt_dst(program, pc), ir_sprite_entry(program, sprite), sprite)) bounded = true;
                 }
             }
-            for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][j];
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Tail)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Tail)], job_pc)) {
+                IrStmtId pc = job_pc;
                 if (ir_stmt_c_sprite(program, pc) != sprite) continue;
                 IrParamId pcur = ir_sprite_param_first(program, sprite);
                 IrArgId acur = ir_stmt_arg_first(program, pc);
@@ -1062,8 +1043,8 @@ static Status mark_growing_params(Program* program, const IdBitSet* reach_sprite
             if (grows && self_tail && !bounded) {
                 param_map_set(param_div, at, static_cast<U8>(BindTime::Dynamic));
                 if (name_bt != nullptr) name_set(program, name_bt, pname, static_cast<U8>(Bt::Dynamic));
-                for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-                    IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][j];
+                for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Tail)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Tail)], job_pc)) {
+                    IrStmtId pc = job_pc;
                     if (ir_stmt_c_sprite(program, pc) != sprite) continue;
                     ir_or_stmt_flags(program, pc, FlagGeneralize);
                     stmt_div_set(program, stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
@@ -1077,21 +1058,24 @@ static Status mark_growing_params(Program* program, const IdBitSet* reach_sprite
 static Bool routine_is_recursive(Program* program, IrRoutineId routine) noexcept {
     if (!ir_routine_live(program, routine)) return false;
     IdBitSet seen{};
-    IrRoutineId* work = static_cast<IrRoutineId*>(arena_alloc(program_arena(program), sizeof(IrRoutineId) * (ir_routine_count(program) + 1u), 4));
-    if (routine_bits_col(program, &seen) != Status::Ok || work == nullptr) return true;
-    U32 n = 0;
-    work[n++] = routine;
-    while (n != 0) {
-        IrRoutineId r = work[--n];
-        if (!ir_routine_live(program, r) || ir_routine_bits_marked(&seen, r)) continue;
-        ir_routine_bits_mark(&seen, r);
-        BtaJobs jobs{};
-        if (bta_jobs_init(program, &jobs) != Status::Ok) return true;
-        if (collect_unit(program, ir_routine_entry(program, r), &jobs) != Status::Ok) return true;
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
-            if (callee == routine) return true;
-            if (ir_routine_live(program, callee) && !ir_routine_bits_marked(&seen, callee) && n < ir_routine_count(program)) work[n++] = callee;
+    IdBitSet pending{};
+    if (routine_bits_col(program, &seen) != Status::Ok || routine_bits_col(program, &pending) != Status::Ok) return true;
+    ir_routine_bits_mark(&pending, routine);
+    Bool progress = true;
+    while (progress) {
+        progress = false;
+        for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
+            if (!ir_routine_bits_marked(&pending, r) || ir_routine_bits_marked(&seen, r)) continue;
+            ir_routine_bits_mark(&seen, r);
+            progress = true;
+            BtaJobs jobs{};
+            if (bta_jobs_init(program, &jobs) != Status::Ok) return true;
+            if (collect_unit(program, ir_routine_entry(program, r), &jobs) != Status::Ok) return true;
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+                IrRoutineId callee = ir_stmt_c_routine(program, job_pc);
+                if (callee == routine) return true;
+                if (ir_routine_live(program, callee) && !ir_routine_bits_marked(&seen, callee)) ir_routine_bits_mark(&pending, callee);
+            }
         }
     }
     return false;
@@ -1171,14 +1155,12 @@ static Status congruent_division(Program* program, const IdBitSet* reachable, U8
 }
 
 static Status mark_units_from_main(Program* program, IdBitSet* reach_sprite, IdBitSet* reach_routine, IdBitSet* reachable) noexcept {
-    IrSpriteId* sprite_work = static_cast<IrSpriteId*>(arena_alloc(program_arena(program), sizeof(IrSpriteId) * (ir_sprite_count(program) + 1u), 4));
-    IrRoutineId* routine_work = static_cast<IrRoutineId*>(arena_alloc(program_arena(program), sizeof(IrRoutineId) * (ir_routine_count(program) + 1u), 4));
-    if (sprite_work == nullptr || routine_work == nullptr) return Status::Full;
+    IdBitSet walked_sprite{};
+    IdBitSet walked_routine{};
+    if (sprite_bits_col(program, &walked_sprite) != Status::Ok || routine_bits_col(program, &walked_routine) != Status::Ok) return Status::Full;
     bits_clear(reach_sprite);
     bits_clear(reach_routine);
     if (reachable != nullptr) bits_clear(reachable);
-    U32 sprite_n = 0;
-    U32 routine_n = 0;
     IrSpriteId main = ir_main_sprite(program);
     if (!ir_sprite_live(program, main)) {
         IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4));
@@ -1187,49 +1169,53 @@ static Status mark_units_from_main(Program* program, IdBitSet* reach_sprite, IdB
             main = ir_main_sprite(program);
         }
     }
-    if (ir_sprite_live(program, main)) {
-        ir_sprite_bits_mark(reach_sprite, main);
-        sprite_work[sprite_n++] = main;
-    }
-    while (sprite_n != 0 || routine_n != 0) {
-        IrStmtId entry{};
-        if (routine_n != 0) entry = ir_routine_entry(program, routine_work[--routine_n]);
-        else entry = ir_sprite_entry(program, sprite_work[--sprite_n]);
-        BtaJobs jobs{};
-        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
-        if (collect_unit(program, entry, &jobs) != Status::Ok) return Status::Full;
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            for (U32 j = 0; j < jobs.count[k]; ++j) {
-                if (reachable != nullptr) ir_stmt_bits_mark(reachable, jobs.ids[k][j]);
-            }
-        }
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
-            if (ir_routine_live(program, callee) && !ir_routine_bits_marked(reach_routine, callee)) {
-                ir_routine_bits_mark(reach_routine, callee);
-                routine_work[routine_n++] = callee;
-            }
-        }
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Tail)][j]);
-            if (ir_sprite_live(program, callee) && !ir_sprite_bits_marked(reach_sprite, callee)) {
-                ir_sprite_bits_mark(reach_sprite, callee);
-                sprite_work[sprite_n++] = callee;
-            }
-        }
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++j) {
-            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Frame)][j]);
-            if (ir_sprite_live(program, callee) && !ir_sprite_bits_marked(reach_sprite, callee)) {
-                ir_sprite_bits_mark(reach_sprite, callee);
-                sprite_work[sprite_n++] = callee;
-            }
-        }
-        if (jobs.count[static_cast<U32>(StmtOp::TailFrame)] != 0) {
-            for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
-                if (!ir_sprite_bits_marked(reach_sprite, sprite)) {
-                    ir_sprite_bits_mark(reach_sprite, sprite);
-                    sprite_work[sprite_n++] = sprite;
+    if (ir_sprite_live(program, main)) ir_sprite_bits_mark(reach_sprite, main);
+    Bool progress = true;
+    while (progress) {
+        progress = false;
+        for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) {
+            if (!ir_routine_bits_marked(reach_routine, routine) || ir_routine_bits_marked(&walked_routine, routine)) continue;
+            ir_routine_bits_mark(&walked_routine, routine);
+            progress = true;
+            BtaJobs jobs{};
+            if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+            if (collect_unit(program, ir_routine_entry(program, routine), &jobs) != Status::Ok) return Status::Full;
+            for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
+                for (IrStmtId marked = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(marked); marked = ir_stmt_list_next(&jobs.ids[k], marked)) {
+                    if (reachable != nullptr) ir_stmt_bits_mark(reachable, marked);
                 }
+            }
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+                IrRoutineId callee = ir_stmt_c_routine(program, job_pc);
+                if (ir_routine_live(program, callee)) ir_routine_bits_mark(reach_routine, callee);
+            }
+        }
+        for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
+            if (!ir_sprite_bits_marked(reach_sprite, sprite) || ir_sprite_bits_marked(&walked_sprite, sprite)) continue;
+            ir_sprite_bits_mark(&walked_sprite, sprite);
+            progress = true;
+            BtaJobs jobs{};
+            if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+            if (collect_unit(program, ir_sprite_entry(program, sprite), &jobs) != Status::Ok) return Status::Full;
+            for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
+                for (IrStmtId marked = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(marked); marked = ir_stmt_list_next(&jobs.ids[k], marked)) {
+                    if (reachable != nullptr) ir_stmt_bits_mark(reachable, marked);
+                }
+            }
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+                IrRoutineId callee = ir_stmt_c_routine(program, job_pc);
+                if (ir_routine_live(program, callee)) ir_routine_bits_mark(reach_routine, callee);
+            }
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Tail)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Tail)], job_pc)) {
+                IrSpriteId callee = ir_stmt_c_sprite(program, job_pc);
+                if (ir_sprite_live(program, callee)) ir_sprite_bits_mark(reach_sprite, callee);
+            }
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Frame)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Frame)], job_pc)) {
+                IrSpriteId callee = ir_stmt_c_sprite(program, job_pc);
+                if (ir_sprite_live(program, callee)) ir_sprite_bits_mark(reach_sprite, callee);
+            }
+            if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::TailFrame)])) {
+                for (IrSpriteId other = ir_sprite_first(program); !ir_sprite_none(other); other = ir_next_sprite(program, other)) ir_sprite_bits_mark(reach_sprite, other);
             }
         }
     }
@@ -1248,10 +1234,7 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
     IdMap seen_routine{};
     IdBitSet reachable{};
     IdMap live_buf{};
-    U32 work_cap = (ir_sprite_count(program) + ir_routine_count(program) + 2u) * (ir_stmt_count(program) + 2u);
-    IrSpriteId* sprite_work = static_cast<IrSpriteId*>(arena_alloc(program_arena(program), sizeof(IrSpriteId) * work_cap, 4));
-    IrRoutineId* routine_work = static_cast<IrRoutineId*>(arena_alloc(program_arena(program), sizeof(IrRoutineId) * work_cap, 4));
-    if (name_bt == nullptr || slot_map_col(program, &slot_bt) != Status::Ok || routine_map_col(program, &routine_bt) != Status::Ok || param_map_col(program, &param_eff) != Status::Ok || sprite_map_col(program, &seen_sprite) != Status::Ok || routine_map_col(program, &seen_routine) != Status::Ok || stmt_bits_col(program, &reachable) != Status::Ok || buf_map_col(program, &live_buf) != Status::Ok || sprite_work == nullptr || routine_work == nullptr) return Status::Full;
+    if (name_bt == nullptr || slot_map_col(program, &slot_bt) != Status::Ok || routine_map_col(program, &routine_bt) != Status::Ok || param_map_col(program, &param_eff) != Status::Ok || sprite_map_col(program, &seen_sprite) != Status::Ok || routine_map_col(program, &seen_routine) != Status::Ok || stmt_bits_col(program, &reachable) != Status::Ok || buf_map_col(program, &live_buf) != Status::Ok) return Status::Full;
     for (IrBufId buf = ir_buf_first(program); !ir_buf_none(buf); buf = ir_next_buf(program, buf)) buf_map_set(&live_buf, buf, ir_buf_bt(program, buf) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(Bt::Dynamic) : static_cast<U8>(Bt::Static));
     for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_set_stmt_bt(program, stmt, static_cast<U8>(BindTime::Dynamic));
     for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
@@ -1280,8 +1263,6 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
         }
     }
 
-    U32 sprite_n = 0;
-    U32 routine_n = 0;
     IrSpriteId main = ir_main_sprite(program);
     if (!ir_sprite_live(program, main)) {
         IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4));
@@ -1290,11 +1271,11 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
             main = ir_main_sprite(program);
         }
     }
-    if (ir_sprite_live(program, main)) enqueue_sprite(sprite_work, &sprite_n, &seen_sprite, program, main);
+    if (ir_sprite_live(program, main)) enqueue_sprite(&seen_sprite, program, main);
     U32 guard = 0;
-    while ((sprite_n != 0 || routine_n != 0) && guard++ < ir_sprite_count(program) + ir_routine_count(program) + ir_stmt_count(program) + 8u) {
-        while (routine_n != 0) {
-            IrRoutineId r = routine_work[--routine_n];
+    while ((!ir_sprite_none(pending_sprite(program, &seen_sprite)) || !ir_routine_none(pending_routine(program, &seen_routine))) && guard++ < ir_sprite_count(program) + ir_routine_count(program) + ir_stmt_count(program) + 8u) {
+        while (!ir_routine_none(pending_routine(program, &seen_routine))) {
+            IrRoutineId r = pending_routine(program, &seen_routine);
             routine_map_set(&seen_routine, r, 2);
             Status st = analyze_unit(program, ir_routine_entry(program, r), r, IrSpriteId{}, &param_eff, name_bt, &slot_bt, &routine_bt, &live_buf, error);
             if (st != Status::Ok) return st;
@@ -1302,20 +1283,19 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
             if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
             if (collect_unit(program, ir_routine_entry(program, r), &jobs) != Status::Ok) return Status::Full;
             for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                for (U32 j = 0; j < jobs.count[k]; ++j) ir_stmt_bits_mark(&reachable, jobs.ids[k][j]);
+                for (IrStmtId marked = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(marked); marked = ir_stmt_list_next(&jobs.ids[k], marked)) ir_stmt_bits_mark(&reachable, marked);
             }
-            st = join_call_jobs(program, jobs.ids[static_cast<U32>(StmtOp::Call)], jobs.count[static_cast<U32>(StmtOp::Call)], name_bt, &slot_bt, &param_eff, error);
+            st = join_call_jobs(program, &jobs.ids[static_cast<U32>(StmtOp::Call)], name_bt, &slot_bt, &param_eff, error);
             if (st != Status::Ok) return st;
-            for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-                IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+                IrRoutineId callee = ir_stmt_c_routine(program, job_pc);
                 if (ir_routine_live(program, callee) && routine_map_get(&seen_routine, callee) != 2) {
                     routine_map_set(&seen_routine, callee, 1);
-                    routine_work[routine_n++] = callee;
                 }
             }
         }
-        if (sprite_n == 0) break;
-        IrSpriteId s = sprite_work[--sprite_n];
+        IrSpriteId s = pending_sprite(program, &seen_sprite);
+        if (ir_sprite_none(s)) break;
         sprite_map_set(&seen_sprite, s, 2);
         Status st = analyze_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, &param_eff, name_bt, &slot_bt, &routine_bt, &live_buf, error);
         if (st != Status::Ok) return st;
@@ -1323,15 +1303,15 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
         if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
         if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            for (U32 j = 0; j < jobs.count[k]; ++j) ir_stmt_bits_mark(&reachable, jobs.ids[k][j]);
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) ir_stmt_bits_mark(&reachable, job_pc);
         }
         IdMap before_param{};
         if (param_map_col(program, &before_param) != Status::Ok) return Status::Full;
         for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) param_map_set(&before_param, param, param_map_get(&param_eff, param));
         st = join_unit_calls(program, ir_sprite_entry(program, s), name_bt, &slot_bt, &param_eff, error);
         if (st != Status::Ok) return st;
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
+        for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+            IrRoutineId callee = ir_stmt_c_routine(program, job_pc);
             if (!ir_routine_live(program, callee)) continue;
             Bool lifted = false;
             for (IrParamId at = ir_routine_param_first(program, callee); !ir_param_none(at); at = ir_routine_param_next(program, callee, at)) {
@@ -1339,11 +1319,10 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
             }
             if (routine_map_get(&seen_routine, callee) != 2 || lifted) {
                 routine_map_set(&seen_routine, callee, 1);
-                routine_work[routine_n++] = callee;
             }
         }
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Tail)][j]);
+        for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Tail)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Tail)], job_pc)) {
+            IrSpriteId callee = ir_stmt_c_sprite(program, job_pc);
             if (!ir_sprite_live(program, callee)) continue;
             Bool lifted = false;
             for (IrParamId at = ir_sprite_param_first(program, callee); !ir_param_none(at); at = ir_sprite_param_next(program, callee, at)) {
@@ -1351,22 +1330,19 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
             }
             if (sprite_map_get(&seen_sprite, callee) != 2 || lifted) {
                 sprite_map_set(&seen_sprite, callee, 1);
-                sprite_work[sprite_n++] = callee;
             }
         }
-        if (jobs.count[static_cast<U32>(StmtOp::TailFrame)] != 0) {
+        if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::TailFrame)])) {
             for (IrSpriteId t = ir_sprite_first(program); !ir_sprite_none(t); t = ir_next_sprite(program, t)) {
                 if (sprite_map_get(&seen_sprite, t) != 2) {
                     sprite_map_set(&seen_sprite, t, 1);
-                    sprite_work[sprite_n++] = t;
                 }
             }
         }
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++j) {
-            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Frame)][j]);
+        for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Frame)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Frame)], job_pc)) {
+            IrSpriteId callee = ir_stmt_c_sprite(program, job_pc);
             if (ir_sprite_live(program, callee) && sprite_map_get(&seen_sprite, callee) != 2) {
                 sprite_map_set(&seen_sprite, callee, 1);
-                sprite_work[sprite_n++] = callee;
             }
         }
     }
@@ -1386,8 +1362,8 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
         BtaJobs jobs{};
         if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
         if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Call)][j];
+        for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+            IrStmtId pc = job_pc;
             IrRoutineId callee = ir_stmt_c_routine(program, pc);
             if (!ir_routine_live(program, callee)) continue;
             Bool all_static = true;
@@ -1415,8 +1391,8 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
                 BtaJobs callee_jobs{};
                 if (bta_jobs_init(program, &callee_jobs) != Status::Ok) return Status::Full;
                 if (collect_unit(program, ir_routine_entry(program, callee), &callee_jobs) != Status::Ok) return Status::Full;
-                for (U32 r = 0; r < callee_jobs.count[static_cast<U32>(StmtOp::Return)]; ++r) {
-                    if (ir_stmt_bt(program, callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]) != static_cast<U8>(BindTime::Static)) ret_static = false;
+                for (IrStmtId ret_pc = ir_stmt_list_first(&callee_jobs.ids[static_cast<U32>(StmtOp::Return)]); !ir_stmt_none(ret_pc); ret_pc = ir_stmt_list_next(&callee_jobs.ids[static_cast<U32>(StmtOp::Return)], ret_pc)) {
+                    if (ir_stmt_bt(program, ret_pc) != static_cast<U8>(BindTime::Static)) ret_static = false;
                 }
                 for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_set_stmt_bt(program, stmt, stmt_map_get(&saved_stmt, stmt));
                 name_copy(program, name_bt, saved_name);
@@ -1517,8 +1493,8 @@ static Status analyze_division_unit(const Program* program, IrStmtId entry, IrRo
     for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 4u; ++iter) {
         Bool changed = false;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            for (U32 j = 0; j < jobs.count[k]; ++j) {
-                IrStmtId pc = jobs.ids[k][j];
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) {
+                IrStmtId pc = job_pc;
                 U8 op = ir_stmt_op(program, pc);
                 Bt got = Bt::Static;
                 if (op == static_cast<U8>(StmtOp::Let)) got = div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc));
@@ -1550,8 +1526,8 @@ static Status analyze_division_unit(const Program* program, IrStmtId entry, IrRo
                         BtaJobs ret_jobs{};
                         if (bta_jobs_init(const_cast<Program*>(program), &ret_jobs) != Status::Ok) return Status::Full;
                         if (collect_unit(const_cast<Program*>(program), ir_routine_entry(program, callee), &ret_jobs) != Status::Ok) return Status::Full;
-                        for (U32 r = 0; r < ret_jobs.count[static_cast<U32>(StmtOp::Return)]; ++r) {
-                            if (stmt_map_get(stmt_div, ret_jobs.ids[static_cast<U32>(StmtOp::Return)][r]) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
+                        for (IrStmtId ret_pc = ir_stmt_list_first(&ret_jobs.ids[static_cast<U32>(StmtOp::Return)]); !ir_stmt_none(ret_pc); ret_pc = ir_stmt_list_next(&ret_jobs.ids[static_cast<U32>(StmtOp::Return)], ret_pc)) {
+                            if (stmt_map_get(stmt_div, ret_pc) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
                         }
                     }
                 } else if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Return)) {
@@ -1686,12 +1662,11 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
             if (!ir_sprite_bits_marked(&reach_sprite, s)) continue;
             analyze_division_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_div, slot_div, stmt_div, name_bt, live_buf);
             IdBitSet seen{};
-            IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-            if (stmt_bits_col(program, &seen) != Status::Ok || stack == nullptr) return Status::Full;
-            U32 sp = 0;
-            stack[sp++] = ir_sprite_entry(program, s);
-            while (sp != 0) {
-                IrStmtId pc = stack[--sp];
+            IrStmtList stack{};
+            if (stmt_bits_col(program, &seen) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok) return Status::Full;
+            if (ir_stmt_list_push(&stack, ir_sprite_entry(program, s)) != Status::Ok) return Status::Full;
+            while (!ir_stmt_list_empty(&stack)) {
+                IrStmtId pc = ir_stmt_list_pop(&stack);
                 if (!ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
                 ir_stmt_bits_mark(&seen, pc);
                 U8 op = ir_stmt_op(program, pc);
@@ -1729,22 +1704,24 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
                     }
                 }
                 if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                    stack[sp++] = ir_stmt_b_stmt(program, pc);
-                    stack[sp++] = ir_stmt_c_stmt(program, pc);
-                } else if (op == static_cast<U8>(StmtOp::Jmp)) stack[sp++] = ir_stmt_b_stmt(program, pc);
-                else if (!ir_stmt_none(ir_stmt_next(program, pc))) stack[sp++] = ir_stmt_next(program, pc);
+                    if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                    if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
+                } else if (op == static_cast<U8>(StmtOp::Jmp)) {
+                    if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+                    if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
+                }
             }
         }
         for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
             if (!ir_routine_bits_marked(&reach_routine, r)) continue;
             analyze_division_unit(program, ir_routine_entry(program, r), r, IrSpriteId{}, param_div, slot_div, stmt_div, name_bt, live_buf);
             IdBitSet seen{};
-            IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-            if (stmt_bits_col(program, &seen) != Status::Ok || stack == nullptr) return Status::Full;
-            U32 sp = 0;
-            stack[sp++] = ir_routine_entry(program, r);
-            while (sp != 0) {
-                IrStmtId pc = stack[--sp];
+            IrStmtList stack{};
+            if (stmt_bits_col(program, &seen) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok) return Status::Full;
+            if (ir_stmt_list_push(&stack, ir_routine_entry(program, r)) != Status::Ok) return Status::Full;
+            while (!ir_stmt_list_empty(&stack)) {
+                IrStmtId pc = ir_stmt_list_pop(&stack);
                 if (!ir_stmt_live(program, pc) || ir_stmt_bits_marked(&seen, pc)) continue;
                 ir_stmt_bits_mark(&seen, pc);
                 if (ir_stmt_op(program, pc) == static_cast<U8>(StmtOp::Call) && ir_routine_live(program, ir_stmt_c_routine(program, pc))) {
@@ -1766,10 +1743,13 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
                 }
                 U8 op = ir_stmt_op(program, pc);
                 if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                    stack[sp++] = ir_stmt_b_stmt(program, pc);
-                    stack[sp++] = ir_stmt_c_stmt(program, pc);
-                } else if (op == static_cast<U8>(StmtOp::Jmp)) stack[sp++] = ir_stmt_b_stmt(program, pc);
-                else if (!ir_stmt_none(ir_stmt_next(program, pc))) stack[sp++] = ir_stmt_next(program, pc);
+                    if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                    if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
+                } else if (op == static_cast<U8>(StmtOp::Jmp)) {
+                    if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+                    if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
+                }
             }
         }
         if (!lifted) break;
@@ -1780,8 +1760,8 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
         BtaJobs jobs{};
         if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
         if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
-        for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Call)][j];
+        for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[static_cast<U32>(StmtOp::Call)]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[static_cast<U32>(StmtOp::Call)], job_pc)) {
+            IrStmtId pc = job_pc;
             IrRoutineId callee = ir_stmt_c_routine(program, pc);
             if (!ir_routine_live(program, callee) || !ir_routine_bits_marked(&reach_routine, callee)) continue;
             Bool all_static = true;
@@ -1808,8 +1788,8 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
                 BtaJobs callee_jobs{};
                 if (bta_jobs_init(program, &callee_jobs) != Status::Ok) return Status::Full;
                 if (collect_unit(program, ir_routine_entry(program, callee), &callee_jobs) != Status::Ok) return Status::Full;
-                for (U32 r = 0; r < callee_jobs.count[static_cast<U32>(StmtOp::Return)]; ++r) {
-                    if (stmt_map_get(stmt_div, callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]) != static_cast<U8>(BindTime::Static)) ret_static = false;
+                for (IrStmtId ret_pc = ir_stmt_list_first(&callee_jobs.ids[static_cast<U32>(StmtOp::Return)]); !ir_stmt_none(ret_pc); ret_pc = ir_stmt_list_next(&callee_jobs.ids[static_cast<U32>(StmtOp::Return)], ret_pc)) {
+                    if (stmt_map_get(stmt_div, ret_pc) != static_cast<U8>(BindTime::Static)) ret_static = false;
                 }
                 for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) stmt_map_set(stmt_div, stmt, stmt_map_get(&saved_stmt, stmt));
                 name_copy(program, name_bt, saved_name);
@@ -1848,8 +1828,8 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
             if (name_known(program, name)) name_set(program, name_bt, name, name_get(program, unit_bt, name));
         }
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            for (U32 j = 0; j < jobs.count[k]; ++j) {
-                SymId dst = ir_stmt_dst(program, jobs.ids[k][j]);
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) {
+                SymId dst = ir_stmt_dst(program, job_pc);
                 if (name_known(program, dst) && name_get(program, unit_bt, dst) == static_cast<U8>(Bt::Dynamic)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
             }
         }
@@ -1867,8 +1847,8 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
             if (name_known(program, name)) name_set(program, name_bt, name, name_get(program, unit_bt, name));
         }
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            for (U32 j = 0; j < jobs.count[k]; ++j) {
-                SymId dst = ir_stmt_dst(program, jobs.ids[k][j]);
+            for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) {
+                SymId dst = ir_stmt_dst(program, job_pc);
                 if (name_known(program, dst) && name_get(program, unit_bt, dst) == static_cast<U8>(Bt::Dynamic)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
             }
         }
