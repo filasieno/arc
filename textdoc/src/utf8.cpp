@@ -97,6 +97,40 @@ U64 utf16_units(const U8* s, U64 n) {
     return units;
 }
 
+U32 utf8_seq_len(U8 c) {
+    if (c >= 0xF0) return 4;
+    if (c >= 0xE0) return 3;
+    if (c >= 0xC0) return 2;
+    return 1;
+}
+
+U32 utf8_unit_width(const U8* s, U64 i, U64 n) {
+    if (i >= n) return 0;
+    U32 len = utf8_seq_len(s[i]);
+    if (i + len > n) len = 1;
+    return len == 4 ? 2 : 1;
+}
+
+U64 utf8_units(const U8* s, U64 n) {
+    (void)s;
+    (void)n;
+    __builtin_trap();
+    return 0;
+}
+
+U64 utf32_units(const U8* s, U64 n) {
+    (void)s;
+    (void)n;
+    __builtin_trap();
+    return 0;
+}
+
+U64 encoding_units(Encoding encoding, const U8* s, U64 n) {
+    if (encoding == Encoding::Utf16) return utf16_units(s, n);
+    if (encoding == Encoding::Utf8) return utf8_units(s, n);
+    return utf32_units(s, n);
+}
+
 U64 utf16_to_byte(const U8* s, U64 n, U64 units) {
     U64 seen = 0;
     U64 i = 0;

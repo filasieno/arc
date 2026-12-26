@@ -14,16 +14,84 @@ using I64 = int64_t;
 static constexpr U64 kMaxDocBytes = 4ull * 1024ull * 1024ull * 1024ull;
 static constexpr U32 kNodeBytes = 512;
 static constexpr U32 kSegmentBytes = 64 * 1024;
+static constexpr U32 kPageCaps[7] = {128, 256, 512, 1024, 2048, 4096, 4096};
 
 struct TextDocId { U32 v; };
 struct Version { I32 v; };
 struct NodeId { U32 v; };
 struct RecordId { U32 v; };
 struct SegmentId { U32 v; };
+struct TextRootId { U32 v; };
+struct PieceId { U32 v; };
+struct PageId { U32 v; };
 
 enum class Encoding : U8 { Utf16 = 0, Utf8 = 1, Utf32 = 2 };
+enum class TextDocumentSyncKind : I32 { None = 0, Full = 1, Incremental = 2 };
+enum class DocForm : U8 { Empty = 0, Page = 1, Tree = 2 };
 
 struct Position { I64 line; I64 character; };
 struct Range { Position start; Position end; };
+
+struct TextDocumentIdentifier { TextDocId id; };
+struct VersionedTextDocumentIdentifier { TextDocId id; Version version; };
+
+struct TextDocumentItem {
+    TextDocId id;
+    Version version;
+    Encoding encoding;
+    const U8* text;
+    U64 bytes;
+    const char* language_id;
+};
+
+struct TextDocumentContentChangeEvent {
+    Range range;
+    U8 has_range;
+    const U8* text;
+    U64 bytes;
+};
+
+struct DidOpenTextDocumentParams { TextDocumentItem text_document; };
+struct DidChangeTextDocumentParams {
+    VersionedTextDocumentIdentifier text_document;
+    TextDocumentContentChangeEvent* changes;
+    U32 change_count;
+};
+struct DidCloseTextDocumentParams { TextDocumentIdentifier text_document; };
+struct DidSaveTextDocumentParams {
+    TextDocumentIdentifier text_document;
+    const U8* text;
+    U64 bytes;
+    U8 has_text;
+};
+
+struct Cursor {
+    U32 line;
+    U32 column;
+    U32 byte;
+};
+
+struct Piece {
+    RecordId record;
+    Cursor start;
+    Cursor end;
+    U64 unit_len;
+    U32 line_feed_cnt;
+};
+
+struct Chunk {
+    RecordId record;
+    const U8* bytes;
+    U64 len;
+    Cursor start;
+    Cursor end;
+};
+
+struct EditReport {
+    Range range;
+    U64 old_units;
+    U64 new_units;
+    I64 line_feed_delta;
+};
 
 }

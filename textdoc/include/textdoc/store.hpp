@@ -1,27 +1,40 @@
 #pragma once
 
-#include "textdoc/arena.hpp"
+#include "textdoc/state.hpp"
 #include "textdoc/types.hpp"
 
 namespace textdoc {
 
 struct Store;
 
-Store* store_create(Arena* arena);
-bool store_open(Store* store, TextDocId id, Version version, Encoding encoding, const U8* text, U64 bytes, U64 declared_size);
-bool store_change_full(Store* store, TextDocId id, Version version, const U8* text, U64 bytes);
-bool store_change_range(Store* store, TextDocId id, Version version, Range range, const U8* text, U64 bytes);
-bool store_close(Store* store, TextDocId id);
-bool store_has(Store* store, TextDocId id);
-Version store_version(Store* store, TextDocId id);
-U64 store_line_count(Store* store, TextDocId id);
-U64 store_get_text(Store* store, TextDocId id, U8* out, U64 cap);
-U64 store_get_text_range(Store* store, TextDocId id, Range range, U8* out, U64 cap);
-Position store_position_at(Store* store, TextDocId id, I64 offset);
-I64 store_offset_at(Store* store, TextDocId id, Position position);
-Range store_line_range(Store* store, TextDocId id, I64 line);
-U64 store_eol(Store* store, TextDocId id, I64 line, U8* out, U64 cap);
-void store_collect(Store* store, TextDocId id, Version version);
-void store_collect_all(Store* store, TextDocId id);
+Store* store_create(ArcState* state);
+bool store_open(ArcState* state, TextDocId id, Version version, Encoding encoding, const U8* text, U64 bytes, U64 declared_size);
+bool store_change_full(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes);
+bool store_change_range(ArcState* state, TextDocId id, Version version, Range range, const U8* text, U64 bytes);
+bool store_close(ArcState* state, TextDocId id);
+bool store_save(ArcState* state, TextDocId id);
+bool store_has(ArcState* state, TextDocId id);
+Version store_version(ArcState* state, TextDocId id);
+U64 store_line_count(ArcState* state, TextDocId id);
+U64 store_get_text(ArcState* state, TextDocId id, U8* out, U64 cap);
+U64 store_get_text_range(ArcState* state, TextDocId id, Range range, U8* out, U64 cap);
+Position store_position_at(ArcState* state, TextDocId id, I64 offset);
+I64 store_offset_at(ArcState* state, TextDocId id, Position position);
+Range store_line_range(ArcState* state, TextDocId id, I64 line);
+U64 store_eol(ArcState* state, TextDocId id, I64 line, U8* out, U64 cap);
+void store_collect(ArcState* state, TextDocId id, Version version);
+void store_collect_all(ArcState* state, TextDocId id);
+DocForm store_form(ArcState* state, TextDocId id);
+U64 store_bytes(ArcState* state, TextDocId id);
+U64 store_units(ArcState* state, TextDocId id);
+bool store_snapshot_first(ArcState* state, TextDocId id, Version version, Chunk* chunk, PieceId* cursor);
+bool store_snapshot_next(ArcState* state, TextDocId id, Version version, Chunk* chunk, PieceId* cursor);
+U32 store_edit_report_count(ArcState* state);
+EditReport store_edit_report(ArcState* state, U32 index);
+bool store_version_text_eq(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes);
+PageId store_page_id(ArcState* state, TextDocId id, Version version);
+Version store_page_version(ArcState* state, TextDocId id, Version version);
+TextRootId store_piece_root(ArcState* state, TextDocId id, Version version);
+TextRootId store_line_root(ArcState* state, TextDocId id, Version version);
 
 }

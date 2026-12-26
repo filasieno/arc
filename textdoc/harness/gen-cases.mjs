@@ -125,6 +125,19 @@ add('Reject declared size above 4 GiB', [
   { op: 'create', id: 1, text: '', declaredSize: 4 * 1024 * 1024 * 1024 + 1, expectOk: false },
 ]);
 
+add('UTF-16 supplementary character', [
+  create('a𐐀b'),
+  { op: 'offsetAt', id: 1, line: 0, character: 3, expect: { ok: true, offset: 3 } },
+  { op: 'positionAt', id: 1, offset: 3, expect: { ok: true, line: 0, character: 3 } },
+  { op: 'positionAt', id: 1, offset: 2, expect: { ok: true, line: 0, character: 2 } },
+]);
+
+add('didSave keeps content', [
+  create('keep'),
+  { op: 'didSave', id: 1, text: 'replace', expect: { ok: true } },
+  { op: 'getText', id: 1, expect: { ok: true, text: 'keep' } },
+]);
+
 await mkdir(dir, { recursive: true });
 let i = 0;
 for (const spec of cases) {
