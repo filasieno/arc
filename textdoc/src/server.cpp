@@ -3,6 +3,7 @@
 #include "textdoc/state.hpp"
 #include "textdoc/store.hpp"
 #include "textdoc/types.hpp"
+#include "textdoc/utf8.hpp"
 
 #include <liburing.h>
 #include <string.h>
@@ -66,6 +67,19 @@ static void append_json_string(U8* out, U32* n, const U8* s, U32 len) {
             append_str(out, n, "\\r");
         } else if (c == '\t') {
             append_str(out, n, "\\t");
+        } else if (utf8_is_wtf8_surrogate(s, i, len)) {
+            U32 unit = 0xD800 + (((s[i + 1] & 0x3F) - 0x20) << 6) + (s[i + 2] & 0x3F);
+            char hex[7];
+            hex[0] = '\\';
+            hex[1] = 'u';
+            const char* digits = "0123456789abcdef";
+            hex[2] = digits[(unit >> 12) & 0xF];
+            hex[3] = digits[(unit >> 8) & 0xF];
+            hex[4] = digits[(unit >> 4) & 0xF];
+            hex[5] = digits[unit & 0xF];
+            hex[6] = 0;
+            append_str(out, n, hex);
+            i += 2;
         } else {
             out[(*n)++] = c;
         }
@@ -161,7 +175,7 @@ static void handle(ArcState* state, Arena* scratch, JsonValue* req, U8* body, U3
             params.change_count = changes->item_count;
             did_change(state, params);
         }
-        U64 cap = store_bytes(state, id) + 1;
+        U64 cap = store_units(state, id) * 3 + 4;
         U8* text = (U8*)arena_alloc(scratch, cap, 1);
         U64 tn = store_get_text(state, id, text, cap);
         append_str(body, &n, "{\"ok\":true,\"version\":");
@@ -175,7 +189,7 @@ static void handle(ArcState* state, Arena* scratch, JsonValue* req, U8* body, U3
         return;
     }
     if (strcmp(op, "getText") == 0) {
-        U64 cap = store_bytes(state, id) + 1;
+        U64 cap = store_units(state, id) * 3 + 4;
         U8* text = (U8*)arena_alloc(scratch, cap, 1);
         U64 tn = 0;
         if (json_has(req, "range")) tn = store_get_text_range(state, id, read_range(json_get(req, "range")), text, cap);
@@ -317,7 +331,7 @@ int main() {
             JsonValue* req = json_parse(scratch, io.in + 4, len);
             U64 body_cap = 2 * 1024 * 1024;
             if (store_has(state, TextDocId{1})) {
-                U64 need = store_bytes(state, TextDocId{1}) * 2 + 4096;
+                U64 need = store_units(state, TextDocId{1}) * 8 + 4096;
                 if (need > body_cap) body_cap = need;
             }
             U8* body = (U8*)arena_alloc(scratch, body_cap, 1);

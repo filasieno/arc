@@ -45,7 +45,7 @@ static void scan_text(const U8* text, U64 n, U64* units, U64* lines, U64* lf, U6
             }
         } else {
             U32 w = utf8_unit_width(text, i, n);
-            U32 len = utf8_seq_len(text[i]);
+            U32 len = utf8_is_wtf8_surrogate(text, i, n) ? 3 : utf8_seq_len(text[i]);
             if (i + len > n) len = 1;
             content += w;
             *units += w;
