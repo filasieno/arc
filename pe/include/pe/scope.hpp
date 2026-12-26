@@ -23,7 +23,7 @@ private:
     friend U32 scope_idx(ScopeId id) noexcept;
     friend ScopeId scope_from_idx(U32 idx) noexcept;
 public:
-    constexpr ScopeId() : idx(id_none()) {}
+    constexpr ScopeId() : idx(0xffffffffu) {}
 };
 
 struct DefId {
@@ -33,7 +33,7 @@ private:
     friend U32 def_idx(DefId id) noexcept;
     friend DefId def_from_idx(U32 idx) noexcept;
 public:
-    constexpr DefId() : idx(id_none()) {}
+    constexpr DefId() : idx(0xffffffffu) {}
 };
 
 struct UseId {
@@ -43,7 +43,7 @@ private:
     friend U32 use_idx(UseId id) noexcept;
     friend UseId use_from_idx(U32 idx) noexcept;
 public:
-    constexpr UseId() : idx(id_none()) {}
+    constexpr UseId() : idx(0xffffffffu) {}
 };
 
 struct EdgeId {
@@ -53,7 +53,7 @@ private:
     friend U32 edge_idx(EdgeId id) noexcept;
     friend EdgeId edge_from_idx(U32 idx) noexcept;
 public:
-    constexpr EdgeId() : idx(id_none()) {}
+    constexpr EdgeId() : idx(0xffffffffu) {}
 };
 
 struct UnitId {
@@ -63,7 +63,7 @@ private:
     friend U32 unit_idx(UnitId id) noexcept;
     friend UnitId unit_from_idx(U32 idx) noexcept;
 public:
-    constexpr UnitId() : idx(id_none()) {}
+    constexpr UnitId() : idx(0xffffffffu) {}
 };
 
 struct DefTarget {
@@ -73,7 +73,7 @@ private:
     friend U32 target_idx(DefTarget id) noexcept;
     friend DefTarget target_from_idx(U32 idx) noexcept;
 public:
-    constexpr DefTarget() : idx(id_none()) {}
+    constexpr DefTarget() : idx(0xffffffffu) {}
 };
 
 struct ScopeGraph;
@@ -83,7 +83,6 @@ Status scope_build(ArcState* st, ParseError* error) noexcept;
 DefId scope_resolve(ArcState* st, ScopeId scope, SymId name, NameNs ns) noexcept;
 Bool scope_name_type(ArcState* st, ScopeId scope, SymId name, U8* type) noexcept;
 Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) noexcept;
-ScopeId scope_unit(ArcState* st, U8 unit_kind, UnitId unit) noexcept;
 Bool scope_none(ScopeId id) noexcept;
 Bool def_none(DefId id) noexcept;
 Bool use_none(UseId id) noexcept;

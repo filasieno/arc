@@ -18,7 +18,7 @@ private:
     friend U32 ast_expr_idx(AstExprId id) noexcept;
     friend AstExprId ast_expr_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstExprId() : idx(id_none()) {}
+    constexpr AstExprId() : idx(0xffffffffu) {}
 };
 
 struct AstStmtId {
@@ -28,7 +28,7 @@ private:
     friend U32 ast_stmt_idx(AstStmtId id) noexcept;
     friend AstStmtId ast_stmt_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstStmtId() : idx(id_none()) {}
+    constexpr AstStmtId() : idx(0xffffffffu) {}
 };
 
 struct AstRoutineId {
@@ -38,7 +38,7 @@ private:
     friend U32 ast_routine_idx(AstRoutineId id) noexcept;
     friend AstRoutineId ast_routine_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstRoutineId() : idx(id_none()) {}
+    constexpr AstRoutineId() : idx(0xffffffffu) {}
 };
 
 struct AstSpriteId {
@@ -48,7 +48,7 @@ private:
     friend U32 ast_sprite_idx(AstSpriteId id) noexcept;
     friend AstSpriteId ast_sprite_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstSpriteId() : idx(id_none()) {}
+    constexpr AstSpriteId() : idx(0xffffffffu) {}
 };
 
 struct AstClassId {
@@ -58,7 +58,7 @@ private:
     friend U32 ast_class_idx(AstClassId id) noexcept;
     friend AstClassId ast_class_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstClassId() : idx(id_none()) {}
+    constexpr AstClassId() : idx(0xffffffffu) {}
 };
 
 struct AstBufId {
@@ -68,7 +68,7 @@ private:
     friend U32 ast_buf_idx(AstBufId id) noexcept;
     friend AstBufId ast_buf_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstBufId() : idx(id_none()) {}
+    constexpr AstBufId() : idx(0xffffffffu) {}
 };
 
 struct AstParamId {
@@ -78,7 +78,7 @@ private:
     friend U32 ast_param_idx(AstParamId id) noexcept;
     friend AstParamId ast_param_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstParamId() : idx(id_none()) {}
+    constexpr AstParamId() : idx(0xffffffffu) {}
 };
 
 struct AstSlotId {
@@ -88,7 +88,7 @@ private:
     friend U32 ast_slot_idx(AstSlotId id) noexcept;
     friend AstSlotId ast_slot_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstSlotId() : idx(id_none()) {}
+    constexpr AstSlotId() : idx(0xffffffffu) {}
 };
 
 struct AstArgId {
@@ -98,7 +98,7 @@ private:
     friend U32 ast_arg_idx(AstArgId id) noexcept;
     friend AstArgId ast_arg_from_idx(U32 idx) noexcept;
 public:
-    constexpr AstArgId() : idx(id_none()) {}
+    constexpr AstArgId() : idx(0xffffffffu) {}
 };
 
 enum class ExprOp : U8 { Int = 0, Float = 1, Bool = 2, Local = 3, Slot = 4, Add = 5, Sub = 6, Mul = 7, Eq = 8, Lt = 9, Div = 10, Mod = 11, Ne = 12, Gt = 13, Le = 14, Ge = 15, Shl = 16, Shr = 17, BitAnd = 18, BitXor = 19, BitOr = 20, LogAnd = 21, LogOr = 22, Neg = 23, Not = 24, BitNot = 25, Pos = 26, Select = 27, Cast = 28, Sizeof = 29, Comma = 30, Buf = 31 };
@@ -396,10 +396,6 @@ Bool ast_arg_none(AstArgId id) noexcept;
 Void ast_reset_slots(Ast* ast) noexcept;
 Void ast_index_slots(Ast* ast) noexcept;
 Bool ast_slots_indexed(const Ast* ast) noexcept;
-U32 ast_prec_count(const Ast* ast) noexcept;
-AstOpPrec ast_prec_at(const Ast* ast, U32 i) noexcept;
-U32 ast_keyword_count(const Ast* ast) noexcept;
-AstKeyword ast_keyword_at(const Ast* ast, U32 i) noexcept;
 Tok ast_keyword_tok(const Ast* ast, const Char* text, U32 len) noexcept;
 Bool ast_find_prec(const Ast* ast, Tok tok, AstOpPrec* out) noexcept;
 Status ast_stmt_bits_init(struct IdBitSet* set, const Ast* ast) noexcept;
@@ -420,10 +416,6 @@ Arena* ast_arena(const Ast* ast) noexcept;
 SymTab* ast_syms(const Ast* ast) noexcept;
 ScopeGraph* ast_names(const Ast* ast) noexcept;
 Void ast_set_names(Ast* ast, ScopeGraph* names) noexcept;
-U32 ast_stmt_count(const Ast* ast) noexcept;
-U32 ast_expr_count(const Ast* ast) noexcept;
-U32 ast_routine_count(const Ast* ast) noexcept;
-U32 ast_sprite_count(const Ast* ast) noexcept;
 Status ast_expr_list_init(AstExprList* list, const Ast* ast) noexcept;
 Status ast_expr_list_push(AstExprList* list, AstExprId id) noexcept;
 AstExprId ast_expr_list_pop(AstExprList* list) noexcept;

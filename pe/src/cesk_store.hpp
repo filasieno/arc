@@ -26,7 +26,7 @@ struct Cesk {
     EnvRoot env_root;
     U32 env_count;
     SymId* env_name;
-    U32* env_addr;
+    PieceAddr* env_addr;
 
     U32 store_count;
     I64* store_data;

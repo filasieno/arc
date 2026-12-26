@@ -1,4 +1,5 @@
 #include "id_store.hpp"
+#include "id_none.hpp"
 #include "pe/ast.hpp"
 #include "pe/ir.hpp"
 

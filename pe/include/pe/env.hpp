@@ -17,7 +17,7 @@ private:
     friend U32 env_root_idx(EnvRoot id) noexcept;
     friend EnvRoot env_root_from_idx(U32 idx) noexcept;
 public:
-    constexpr EnvRoot() : idx(id_none()) {}
+    constexpr EnvRoot() : idx(0xffffffffu) {}
 };
 
 struct StoreAddr {
@@ -28,7 +28,7 @@ private:
     friend U32 store_addr_idx(StoreAddr id) noexcept;
     friend StoreAddr store_addr_from_idx(U32 idx) noexcept;
 public:
-    constexpr StoreAddr() : idx(id_none()) {}
+    constexpr StoreAddr() : idx(0xffffffffu) {}
 };
 
 struct EnvBind {

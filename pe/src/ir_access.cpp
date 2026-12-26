@@ -205,16 +205,6 @@ IrArgId ir_stmt_arg_next(const Program* program, IrStmtId stmt, IrArgId id) noex
     return off < ir_stmt_arg_count(program, stmt) ? next : IrArgId{};
 }
 IrArgId ir_stmt_arg_second(const Program* program, IrStmtId stmt) noexcept { return ir_stmt_arg_next(program, stmt, ir_stmt_arg_first(program, stmt)); }
-U32 ir_stmt_count(const Program* program) noexcept { return program == nullptr ? 0 : program->stmt_count; }
-U32 ir_atom_count(const Program* program) noexcept { return program == nullptr ? 0 : program->atom_count; }
-U32 ir_slot_count(const Program* program) noexcept { return program == nullptr ? 0 : program->slot_count; }
-U32 ir_param_count(const Program* program) noexcept { return program == nullptr ? 0 : program->param_count; }
-U32 ir_sprite_count(const Program* program) noexcept { return program == nullptr ? 0 : program->sprite_count; }
-U32 ir_routine_count(const Program* program) noexcept { return program == nullptr ? 0 : program->routine_count; }
-U32 ir_class_count(const Program* program) noexcept { return program == nullptr ? 0 : program->class_count; }
-U32 ir_buf_count(const Program* program) noexcept { return program == nullptr ? 0 : program->buf_count; }
-I64 ir_class_word(IrClassId id) noexcept { return ir_class_none(id) ? static_cast<I64>(id_none()) : static_cast<I64>(ir_class_idx(id)); }
-IrClassId ir_class_from_word(I64 word) noexcept { return word < 0 ? IrClassId{} : ir_class_from_idx(static_cast<U32>(word)); }
 Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept { return stmt_has_flag(ir_stmt_flags(program, id), bit); }
 IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept {
     for (IrParamId p = ir_sprite_param_first(program, sprite); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {
@@ -278,7 +268,7 @@ Void ir_sprite_map_set(IdMap* map, IrSpriteId id, const Void* value) noexcept { 
 Void ir_sprite_map_get(const IdMap* map, IrSpriteId id, Void* value) noexcept { id_map_get_raw(map, ir_sprite_idx(id), value); }
 Void ir_routine_map_set(IdMap* map, IrRoutineId id, const Void* value) noexcept { id_map_set_raw(map, ir_routine_idx(id), value); }
 Void ir_routine_map_get(const IdMap* map, IrRoutineId id, Void* value) noexcept { id_map_get_raw(map, ir_routine_idx(id), value); }
-Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept {
+static Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept {
     if (program == nullptr) return Status::BadArg;
     if (stmt_count > program->stmt_count || arg_count > program->arg_count || atom_count > program->atom_count) return Status::BadArg;
     program->stmt_count = stmt_count;
@@ -305,6 +295,5 @@ Void program_mark_slots_indexed(Program* program) noexcept { if (program != null
 Bool program_slots_indexed(const Program* program) noexcept { return program != nullptr && program->slots_indexed != 0; }
 SymTab* program_syms(const Program* program) noexcept { return program == nullptr ? nullptr : program->syms; }
 Arena* program_arena(const Program* program) noexcept { return program == nullptr ? nullptr : program->arena; }
-U8* program_stmt_bt_col(Program* program) noexcept { return program == nullptr ? nullptr : program->stmt_bt; }
 
 } // namespace pe

@@ -196,13 +196,6 @@ Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) 
     return false;
 }
 
-ScopeId scope_unit(ArcState* st, U8 unit_kind, UnitId unit) noexcept {
-    const Ast* ast = arc_ast(st);
-    if (ast == nullptr || ast_names(ast) == nullptr) return ScopeId{};
-    if (unit_kind == static_cast<U8>(AstUnitKind::Routine)) return scope_for_routine(ast_names(ast), unit_as_routine(unit));
-    return scope_for_sprite(ast_names(ast), unit_as_sprite(unit));
-}
-
 static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, ParseError* error) noexcept {
     IdBitSet seen{};
     AstStmtList stack{};

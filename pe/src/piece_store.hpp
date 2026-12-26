@@ -1,5 +1,6 @@
 #pragma once
 #include "pe/piece.hpp"
+#include "id_none.hpp"
 
 namespace pe {
 

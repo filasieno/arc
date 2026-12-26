@@ -23,49 +23,6 @@ struct AtomJobs {
     Value value;
 };
 
-static Status grow_u32(Arena* arena, U32** ptr, U32 old_cap, U32 new_cap) noexcept {
-    U32* next = static_cast<U32*>(arena_alloc(arena, sizeof(U32) * new_cap, 4));
-    if (next == nullptr) return Status::Full;
-    for (U32 i = 0; i < old_cap; ++i) next[i] = (*ptr)[i];
-    *ptr = next;
-    return Status::Ok;
-}
-
-static Status grow_sym(Arena* arena, SymId** ptr, U32 old_cap, U32 new_cap) noexcept {
-    SymId* next = static_cast<SymId*>(arena_alloc(arena, sizeof(SymId) * new_cap, 4));
-    if (next == nullptr) return Status::Full;
-    for (U32 i = 0; i < old_cap; ++i) next[i] = (*ptr)[i];
-    *ptr = next;
-    return Status::Ok;
-}
-
-static Status grow_env(Cesk* m, U32 need) noexcept {
-    if (need <= m->env_cap) return Status::Ok;
-    U32 cap = m->env_cap == 0 ? 8u : m->env_cap;
-    while (cap < need) cap *= 2u;
-    if (grow_sym(m->arena, &m->env_name, m->env_count, cap) != Status::Ok) return Status::Full;
-    if (grow_u32(m->arena, &m->env_addr, m->env_count, cap) != Status::Ok) return Status::Full;
-    m->env_cap = cap;
-    return Status::Ok;
-}
-
-static Status grow_store(Cesk* m, U32 need) noexcept {
-    if (need <= m->store_cap) return Status::Ok;
-    U32 cap = m->store_cap == 0 ? 16u : m->store_cap;
-    while (cap < need) cap *= 2u;
-    I64* data = static_cast<I64*>(arena_alloc(m->arena, sizeof(I64) * cap, 8));
-    U8* kind = static_cast<U8*>(arena_alloc(m->arena, cap, 1));
-    if (data == nullptr || kind == nullptr) return Status::Full;
-    for (U32 i = 0; i < m->store_count; ++i) {
-        data[i] = m->store_data[i];
-        kind[i] = m->store_kind[i];
-    }
-    m->store_data = data;
-    m->store_kind = kind;
-    m->store_cap = cap;
-    return Status::Ok;
-}
-
 struct SpriteFrame {
     IrSpriteId sprite;
     IrStmtId pc;
@@ -83,8 +40,8 @@ struct MachineExt {
     U32 snap_count;
     U32 snap_cap;
     SymId* snap_name;
-    U32* snap_addr;
-    U32 frame_base;
+    PieceAddr* snap_addr;
+    PieceAddr frame_base;
     IrClassId frame_class;
     IrStmtId pred_label;
     IrStmtId cur_label;
@@ -96,7 +53,8 @@ struct MachineExt {
     IrStmtId* trace;
     U32 trace_cap;
     U32 trace_n;
-    U32* frame_base_tab;
+    PieceAddr* frame_base_tab;
+    IrClassId* frame_class_tab;
     U32 frame_base_n;
     U32 frame_base_cap;
     Cell* compact_cells;
@@ -154,11 +112,30 @@ static Status env_bind_slot(Cesk* m, IrSlotId slot, StoreAddr addr) noexcept {
     return Status::Ok;
 }
 
-static U32 cesk_store_index(StoreAddr addr) noexcept { return static_cast<U32>(piece_addr_payload(piece_addr_store(addr))); }
+static PieceAddr cesk_addr(StoreAddr addr) noexcept { return piece_addr_store(addr); }
 
-static StoreAddr cesk_store_addr(U32 idx) noexcept { return store_addr_piece(piece_addr_from_payload(static_cast<I64>(idx))); }
+static StoreAddr cesk_store(PieceAddr addr) noexcept { return store_addr_piece(addr); }
 
-static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
+static Value cesk_frame_value(PieceAddr base) noexcept {
+    Cell cell = piece_addr_cell(base, static_cast<U8>(ValKind::Frame));
+    Value v{cell.data, cell.kind};
+    return v;
+}
+
+static Bool cesk_value_addr(Value v, PieceAddr* out) noexcept {
+    if (v.kind != static_cast<U8>(ValKind::Frame) && v.kind != static_cast<U8>(ValKind::Addr)) return false;
+    return piece_cell_addr(Cell{v.data, v.kind}, out);
+}
+
+static IrClassId cesk_frame_class(Cesk* m, PieceAddr base) noexcept {
+    MachineExt* ext = ext_of(m);
+    for (U32 i = 0; i < ext->frame_base_n; ++i) {
+        if (ext->frame_base_tab[i] == base) return ext->frame_class_tab[i];
+    }
+    return IrClassId{};
+}
+
+static Status store_alloc(Cesk* m, Value v, PieceAddr* addr) noexcept {
     Cell cell{v.data, v.kind};
     PieceRoot next{};
     PieceAddr at{};
@@ -166,53 +143,50 @@ static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     if (st != Status::Ok) return st;
     m->store_root = next;
     m->store_count = piece_length(ext_of(m)->store, m->store_root);
-    if (addr != nullptr) *addr = static_cast<U32>(piece_addr_payload(at));
+    if (addr != nullptr) *addr = at;
     return Status::Ok;
 }
 
-static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
+static Status store_read(Cesk* m, PieceAddr addr, Value* out) noexcept {
     Cell cell{};
-    Status st = piece_get(ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell);
+    Status st = piece_get(ext_of(m)->store, m->store_root, addr, &cell);
     if (st != Status::Ok) return st;
     out->data = cell.data;
     out->kind = cell.kind;
     return Status::Ok;
 }
 
-static Status store_write(Cesk* m, U32 addr, Value v) noexcept {
+static Status store_write(Cesk* m, PieceAddr addr, Value v) noexcept {
     Cell cell{v.data, v.kind};
     PieceRoot next{};
-    Status st = piece_set(ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), cell, &next);
+    Status st = piece_set(ext_of(m)->store, m->store_root, addr, cell, &next);
     if (st != Status::Ok) return st;
     m->store_root = next;
     return Status::Ok;
 }
 
 static Status bind_value(Cesk* m, SymId local, Value v) noexcept {
-    U32 addr = 0;
+    PieceAddr addr{};
     Status st = store_alloc(m, v, &addr);
     if (st != Status::Ok) return st;
-    return env_bind(m, local, cesk_store_addr(addr));
+    return env_bind(m, local, cesk_store(addr));
 }
 
-static Status snap_push_env(Cesk* m, U32* begin, U32* count) noexcept {
-    MachineExt* ext = ext_of(m);
-    *begin = ext->snap_count;
-    *count = m->env_count;
-    U32 need = ext->snap_count + m->env_count;
-    if (need > ext->snap_cap) {
-        U32 cap = ext->snap_cap == 0 ? 16u : ext->snap_cap;
-        while (cap < need) cap *= 2u;
-        if (grow_sym(m->arena, &ext->snap_name, ext->snap_count, cap) != Status::Ok) return Status::Full;
-        if (grow_u32(m->arena, &ext->snap_addr, ext->snap_count, cap) != Status::Ok) return Status::Full;
-        ext->snap_cap = cap;
+static U32 cesk_ord_n(PieceAddr addr, U32 count) noexcept {
+    if (piece_addr_none(addr)) return cesk_store_none;
+    U32 n = 0;
+    for (PieceAddr at = piece_addr_begin(); n < count; at = piece_addr_next(at), ++n) {
+        if (at == addr) return n;
     }
-    for (U32 i = 0; i < m->env_count; ++i) {
-        ext->snap_name[ext->snap_count] = m->env_name[i];
-        ext->snap_addr[ext->snap_count] = m->env_addr[i];
-        ext->snap_count += 1;
-    }
-    return Status::Ok;
+    return cesk_store_none;
+}
+
+static U32 cesk_ord(const Cesk* m, PieceAddr addr) noexcept {
+    return m == nullptr ? cesk_store_none : cesk_ord_n(addr, m->store_count);
+}
+
+static PieceAddr cesk_ord_addr(U32 ord) noexcept {
+    return ord == cesk_store_none ? PieceAddr{} : piece_addr_add(piece_addr_begin(), ord);
 }
 
 static Status grow_scratch(Cesk* m, U32 need) noexcept {
@@ -228,20 +202,26 @@ static Status grow_scratch(Cesk* m, U32 need) noexcept {
     return Status::Ok;
 }
 
-static Status note_frame_base(Cesk* m, U32 base) noexcept {
+static Status note_frame_base(Cesk* m, PieceAddr base, IrClassId cls) noexcept {
     MachineExt* ext = ext_of(m);
     for (U32 i = 0; i < ext->frame_base_n; ++i) {
         if (ext->frame_base_tab[i] == base) return Status::Ok;
     }
     if (ext->frame_base_n == ext->frame_base_cap) {
         U32 cap = ext->frame_base_cap == 0 ? 4u : ext->frame_base_cap * 2u;
-        U32* next = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * cap, 4));
-        if (next == nullptr) return Status::Full;
-        for (U32 i = 0; i < ext->frame_base_n; ++i) next[i] = ext->frame_base_tab[i];
+        PieceAddr* next = static_cast<PieceAddr*>(arena_alloc(m->arena, sizeof(PieceAddr) * cap, 4));
+        IrClassId* next_cls = static_cast<IrClassId*>(arena_alloc(m->arena, sizeof(IrClassId) * cap, 4));
+        if (next == nullptr || next_cls == nullptr) return Status::Full;
+        for (U32 i = 0; i < ext->frame_base_n; ++i) {
+            next[i] = ext->frame_base_tab[i];
+            next_cls[i] = ext->frame_class_tab[i];
+        }
         ext->frame_base_tab = next;
+        ext->frame_class_tab = next_cls;
         ext->frame_base_cap = cap;
     }
-    ext->frame_base_tab[ext->frame_base_n++] = base;
+    ext->frame_base_tab[ext->frame_base_n] = base;
+    ext->frame_class_tab[ext->frame_base_n++] = cls;
     return Status::Ok;
 }
 
@@ -292,9 +272,9 @@ static Status snapshot_env_root(Cesk* m, EnvRoot old_root, U32 old_count, EnvBin
     if (binds == nullptr) return Status::Full;
     for (U32 i = 0; i < collected; ++i) {
         binds[i] = ext->env_binds[i];
-        U32 old = cesk_store_index(ext->env_binds[i].addr);
+        U32 old = cesk_ord_n(cesk_addr(ext->env_binds[i].addr), old_count);
         U32 neu = old < old_count && ext->compact_map[old] != cesk_store_none ? ext->compact_map[old] : old;
-        binds[i].addr = cesk_store_addr(neu);
+        binds[i].addr = cesk_store(cesk_ord_addr(neu));
     }
     *binds_out = binds;
     *count_out = collected;
@@ -313,26 +293,23 @@ static Status rebuild_env_from_snapshot(Cesk* m, const EnvBind* binds, U32 count
     return Status::Ok;
 }
 
-static Cell remap_frame_cell(const U32* old_base, const U32* new_base, U32 n, Cell cell) noexcept {
-    if (cell.kind != static_cast<U8>(ValKind::Frame) || cell.data < 0) return cell;
-    U32 base = static_cast<U32>(cell.data);
+static Cell remap_frame_cell(const PieceAddr* old_base, const PieceAddr* new_base, U32 n, Cell cell) noexcept {
+    PieceAddr base{};
+    if (cell.kind != static_cast<U8>(ValKind::Frame) || !piece_cell_addr(cell, &base)) return cell;
     for (U32 f = 0; f < n; ++f) {
-        if (old_base[f] == base) {
-            cell.data = static_cast<I64>(new_base[f]);
-            return cell;
-        }
+        if (old_base[f] == base) return piece_addr_cell(new_base[f], cell.kind);
     }
     return cell;
 }
 
-static U32 buf_desc_at(const Cesk* m, IrBufId buf) noexcept {
-    U32 desc = cesk_store_none;
+static PieceAddr buf_desc_at(const Cesk* m, IrBufId buf) noexcept {
+    PieceAddr desc{};
     const MachineExt* ext = ext_of(const_cast<Cesk*>(m));
     if (id_map_ready(&ext->buf_desc)) ir_buf_map_get(&ext->buf_desc, buf, &desc);
     return desc;
 }
 
-static Void set_buf_desc(Cesk* m, IrBufId buf, U32 desc) noexcept {
+static Void set_buf_desc(Cesk* m, IrBufId buf, PieceAddr desc) noexcept {
     MachineExt* ext = ext_of(m);
     if (id_map_ready(&ext->buf_desc)) ir_buf_map_set(&ext->buf_desc, buf, &desc);
 }
@@ -347,97 +324,108 @@ static Status compact_store(Cesk* m) noexcept {
         if (collect_env_root(m, m->kont[k].env_begin, &collected) != Status::Ok) return Status::Full;
     }
     for (U32 i = 0; i < m->store_count; ++i) ext->compact_map[i] = cesk_store_none;
-    U32* old_base = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->frame_base_n + 1u), 4));
-    U32* new_base = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->frame_base_n + 1u), 4));
+    PieceAddr* old_base = static_cast<PieceAddr*>(arena_alloc(m->arena, sizeof(PieceAddr) * (ext->frame_base_n + 1u), 4));
+    PieceAddr* new_base = static_cast<PieceAddr*>(arena_alloc(m->arena, sizeof(PieceAddr) * (ext->frame_base_n + 1u), 4));
     if (old_base == nullptr || new_base == nullptr) return Status::Full;
     U32 next = 0;
     for (U32 f = 0; f < ext->frame_base_n; ++f) {
-        U32 base = ext->frame_base_tab[f];
+        PieceAddr base = ext->frame_base_tab[f];
         old_base[f] = base;
         new_base[f] = base;
-        if (base >= m->store_count) continue;
+        U32 base_ord = cesk_ord(m, base);
+        if (base_ord == cesk_store_none) continue;
         Value header{};
         if (store_read(m, base, &header) != Status::Ok) continue;
-        if (header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0) continue;
-        IrClassId cls = ir_class_from_word(header.data);
+        if (header.kind != static_cast<U8>(ValKind::Frame)) continue;
+        IrClassId cls = ext->frame_class_tab[f];
         U32 span = 1u;
         if (ir_class_live(m->program, cls)) span += ir_class_slot_count(m->program, cls);
         U32 neu = next;
-        for (U32 i = 0; i < span && base + i < m->store_count; ++i) {
+        for (U32 i = 0; i < span && base_ord + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(ext->store, m->store_root, piece_addr_add(base, i), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = cell;
-            ext->compact_map[base + i] = next;
+            ext->compact_map[base_ord + i] = next;
             ++next;
         }
-        new_base[f] = neu;
-        ext->frame_base_tab[f] = neu;
-        if (ext->frame_base == base) ext->frame_base = neu;
+        new_base[f] = cesk_ord_addr(neu);
+        ext->frame_base_tab[f] = new_base[f];
+        if (ext->frame_base == base) ext->frame_base = new_base[f];
     }
     for (U32 f = 0; f < ext->frame_base_n; ++f) {
-        U32 base = new_base[f];
-        if (base >= next) continue;
-        U32 cls_span = 1u;
-        if (ext->compact_cells[base].kind == static_cast<U8>(ValKind::Frame) && ext->compact_cells[base].data >= 0) {
-            IrClassId cls = ir_class_from_word(ext->compact_cells[base].data);
-            if (ir_class_live(m->program, cls)) cls_span += ir_class_slot_count(m->program, cls);
+        U32 start = 0;
+        Bool found = false;
+        for (U32 i = 0; i < next; ++i) {
+            if (cesk_ord_addr(i) == new_base[f]) {
+                start = i;
+                found = true;
+                break;
+            }
         }
-        for (U32 i = 1; i < cls_span && base + i < next; ++i) {
-            ext->compact_cells[base + i] = remap_frame_cell(old_base, new_base, ext->frame_base_n, ext->compact_cells[base + i]);
+        if (!found) continue;
+        U32 cls_span = 1u;
+        IrClassId cls = ext->frame_class_tab[f];
+        if (ir_class_live(m->program, cls)) cls_span += ir_class_slot_count(m->program, cls);
+        ext->compact_cells[start] = remap_frame_cell(old_base, new_base, ext->frame_base_n, ext->compact_cells[start]);
+        for (U32 i = 1; i < cls_span && start + i < next; ++i) {
+            ext->compact_cells[start + i] = remap_frame_cell(old_base, new_base, ext->frame_base_n, ext->compact_cells[start + i]);
         }
     }
-    U32* old_buf = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
-    U32* new_buf = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
-    U32* old_desc = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
+    PieceAddr* old_buf = static_cast<PieceAddr*>(arena_alloc(m->arena, sizeof(PieceAddr) * (ext->buf_desc_n + 1u), 4));
+    PieceAddr* new_buf = static_cast<PieceAddr*>(arena_alloc(m->arena, sizeof(PieceAddr) * (ext->buf_desc_n + 1u), 4));
+    PieceAddr* old_desc = static_cast<PieceAddr*>(arena_alloc(m->arena, sizeof(PieceAddr) * (ext->buf_desc_n + 1u), 4));
     if (old_buf == nullptr || new_buf == nullptr || old_desc == nullptr) return Status::Full;
     U32 b = 0;
     for (IrBufId buf = ir_buf_first(m->program); !ir_buf_none(buf); buf = ir_next_buf(m->program, buf)) {
-        U32 desc = buf_desc_at(m, buf);
+        PieceAddr desc = buf_desc_at(m, buf);
+        U32 desc_ord = cesk_ord(m, desc);
         old_desc[b] = desc;
-        old_buf[b] = cesk_store_none;
-        new_buf[b] = cesk_store_none;
-        if (desc + 2u >= m->store_count) {
+        old_buf[b] = PieceAddr{};
+        new_buf[b] = PieceAddr{};
+        if (desc_ord == cesk_store_none || desc_ord + 2u >= m->store_count) {
             ++b;
             continue;
         }
         Value base_cell{};
         Value len_cell{};
         Value born_cell{};
-        if (store_read(m, desc, &base_cell) != Status::Ok || store_read(m, desc + 1u, &len_cell) != Status::Ok || store_read(m, desc + 2u, &born_cell) != Status::Ok) return Status::Runtime;
+        if (store_read(m, desc, &base_cell) != Status::Ok || store_read(m, piece_addr_add(desc, 1u), &len_cell) != Status::Ok || store_read(m, piece_addr_add(desc, 2u), &born_cell) != Status::Ok) return Status::Runtime;
         U32 neu_desc = next;
         ext->compact_cells[next++] = Cell{base_cell.data, base_cell.kind};
         ext->compact_cells[next++] = Cell{len_cell.data, len_cell.kind};
         ext->compact_cells[next++] = Cell{born_cell.data, born_cell.kind};
-        ext->compact_map[desc] = neu_desc;
-        ext->compact_map[desc + 1u] = neu_desc + 1u;
-        ext->compact_map[desc + 2u] = neu_desc + 2u;
-        set_buf_desc(m, buf, neu_desc);
-        if (base_cell.data < 0 || len_cell.data < 0) {
+        ext->compact_map[desc_ord] = neu_desc;
+        ext->compact_map[desc_ord + 1u] = neu_desc + 1u;
+        ext->compact_map[desc_ord + 2u] = neu_desc + 2u;
+        set_buf_desc(m, buf, cesk_ord_addr(neu_desc));
+        PieceAddr buf_base{};
+        if (!piece_cell_addr(Cell{base_cell.data, base_cell.kind}, &buf_base) || len_cell.data < 0) {
             ++b;
             continue;
         }
-        U32 base = static_cast<U32>(base_cell.data);
+        U32 base_ord = cesk_ord(m, buf_base);
         U32 len = static_cast<U32>(len_cell.data);
-        old_buf[b] = base;
+        old_buf[b] = buf_base;
         U32 neu = next;
-        for (U32 i = 0; i < len && base + i < m->store_count; ++i) {
+        for (U32 i = 0; i < len && base_ord != cesk_store_none && base_ord + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(ext->store, m->store_root, piece_addr_add(buf_base, i), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
-            ext->compact_map[base + i] = next;
+            ext->compact_map[base_ord + i] = next;
             ++next;
         }
-        new_buf[b] = neu;
-        ext->compact_cells[neu_desc].data = static_cast<I64>(neu);
+        new_buf[b] = cesk_ord_addr(neu);
+        ext->compact_cells[neu_desc] = piece_addr_cell(new_buf[b], ext->compact_cells[neu_desc].kind);
         ++b;
     }
     for (U32 i = 0; i < collected; ++i) {
-        U32 addr = cesk_store_index(ext->env_binds[i].addr);
-        if (addr >= m->store_count || ext->compact_map[addr] != cesk_store_none) continue;
+        PieceAddr addr = cesk_addr(ext->env_binds[i].addr);
+        U32 ord = cesk_ord(m, addr);
+        if (ord == cesk_store_none || ext->compact_map[ord] != cesk_store_none) continue;
         Cell cell{};
-        if (piece_get(ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell) != Status::Ok) return Status::Runtime;
+        if (piece_get(ext->store, m->store_root, addr, &cell) != Status::Ok) return Status::Runtime;
         ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
-        ext->compact_map[addr] = next;
+        ext->compact_map[ord] = next;
         ++next;
     }
     U32 old_count = m->store_count;
@@ -464,51 +452,6 @@ static Status compact_store(Cesk* m) noexcept {
     return Status::Ok;
 }
 
-static Status compact_store_unused(Cesk* m) noexcept {
-    MachineExt* ext = ext_of(m);
-    if (m->store_count == 0) return Status::Ok;
-    U32* map = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * m->store_count, 4));
-    if (map == nullptr) return Status::Full;
-    for (U32 i = 0; i < m->store_count; ++i) map[i] = cesk_store_none;
-    for (U32 i = 0; i < m->env_count; ++i) {
-        if (m->env_addr[i] < m->store_count) map[m->env_addr[i]] = 0;
-    }
-    for (U32 k = 0; k < m->kont_count; ++k) {
-        U32 begin = 0;
-        U32 count = m->kont[k].env_count;
-        for (U32 i = 0; i < count; ++i) {
-            U32 addr = ext->snap_addr[begin + i];
-            if (addr < m->store_count) map[addr] = 0;
-        }
-    }
-    U32 next = 0;
-    for (U32 i = 0; i < m->store_count; ++i) {
-        if (map[i] == cesk_store_none) continue;
-        map[i] = next;
-        m->store_data[next] = m->store_data[i];
-        m->store_kind[next] = m->store_kind[i];
-        ++next;
-    }
-    for (U32 i = 0; i < m->env_count; ++i) m->env_addr[i] = map[m->env_addr[i]];
-    for (U32 i = 0; i < ext->snap_count; ++i) {
-        if (ext->snap_addr[i] < m->store_count && map[ext->snap_addr[i]] != cesk_store_none) ext->snap_addr[i] = map[ext->snap_addr[i]];
-    }
-    m->store_count = next;
-    return Status::Ok;
-}
-
-static Status snap_restore(Cesk* m, U32 begin, U32 count) noexcept {
-    MachineExt* ext = ext_of(m);
-    m->env_count = 0;
-    if (grow_env(m, count) != Status::Ok) return Status::Full;
-    for (U32 i = 0; i < count; ++i) {
-        m->env_name[i] = ext->snap_name[begin + i];
-        m->env_addr[i] = ext->snap_addr[begin + i];
-    }
-    m->env_count = count;
-    return Status::Ok;
-}
-
 static Void atom_eval_int(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
     jobs->value.data = ir_atom_payload(m->program, atom);
     jobs->value.kind = ir_atom_kind(m->program, atom);
@@ -527,8 +470,8 @@ static Void atom_eval_bool(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
 static Void atom_eval_local(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
     SymId name = ir_atom_name(m->program, atom);
     StoreAddr found = env_lookup(m, name);
-    U32 addr = cesk_store_index(found);
-    if (store_addr_none(found) || addr >= m->store_count) {
+    PieceAddr addr = cesk_addr(found);
+    if (store_addr_none(found) || cesk_ord(m, addr) == cesk_store_none) {
         m->status = Status::Runtime;
         return;
     }
@@ -541,31 +484,31 @@ static Bool slot_private_here(Cesk* m, IrSlotId slot) noexcept {
     return ir_slot_sprite(m->program, slot) == m->sprite;
 }
 
-static U32 slot_field_addr(Cesk* m, IrSlotId slot) noexcept { return ext_of(m)->frame_base + ir_slot_offset(m->program, slot); }
+static PieceAddr slot_field_addr(Cesk* m, IrSlotId slot) noexcept { return piece_addr_add(ext_of(m)->frame_base, ir_slot_offset(m->program, slot)); }
 
-static Bool slot_addr_on_frame(Cesk* m, IrSlotId slot, SymId frame_name, U32* addr) noexcept {
+static Bool slot_addr_on_frame(Cesk* m, IrSlotId slot, SymId frame_name, PieceAddr* addr) noexcept {
     if (!slot_private_here(m, slot) || sym_none(frame_name)) return false;
     StoreAddr found = env_lookup(m, frame_name);
     if (store_addr_none(found)) return false;
-    U32 cell = cesk_store_index(found);
+    PieceAddr cell = cesk_addr(found);
     Value frame{};
     if (store_read(m, cell, &frame) != Status::Ok) return false;
-    if (frame.kind != static_cast<U8>(ValKind::Frame) || frame.data < 0) return false;
-    U32 base = static_cast<U32>(frame.data);
-    if (base >= m->store_count) return false;
+    PieceAddr base{};
+    if (!cesk_value_addr(frame, &base)) return false;
+    if (cesk_ord(m, base) == cesk_store_none) return false;
     Value header{};
     if (store_read(m, base, &header) != Status::Ok) return false;
-    if (header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0) return false;
-    if (ir_class_from_word(header.data) != ir_slot_class(m->program, slot)) return false;
-    *addr = base + ir_slot_offset(m->program, slot);
-    return *addr < m->store_count;
+    if (header.kind != static_cast<U8>(ValKind::Frame)) return false;
+    if (cesk_frame_class(m, base) != ir_slot_class(m->program, slot)) return false;
+    *addr = piece_addr_add(base, ir_slot_offset(m->program, slot));
+    return cesk_ord(m, *addr) != cesk_store_none;
 }
 
 static Status alloc_frame_instance(Cesk* m, IrClassId cls, Value* out) noexcept {
     if (!ir_class_live(m->program, cls)) return Status::BadArg;
-    U32 base = m->store_count;
-    Value header{ir_class_word(cls), static_cast<U8>(ValKind::Frame)};
-    U32 addr = 0;
+    PieceAddr base = piece_store_end(ext_of(m)->store, m->store_root);
+    Value header = cesk_frame_value(base);
+    PieceAddr addr{};
     if (store_alloc(m, header, &addr) != Status::Ok || addr != base) return Status::Full;
     U32 field = 0;
     for (IrSlotId slot = ir_slot_first(m->program); !ir_slot_none(slot); slot = ir_next_slot(m->program, slot)) {
@@ -573,26 +516,24 @@ static Status alloc_frame_instance(Cesk* m, IrClassId cls, Value* out) noexcept 
         Value init{0, static_cast<U8>(ValKind::Int)};
         init.data = ir_slot_init_data(m->program, slot);
         init.kind = ir_slot_init_kind(m->program, slot);
-        if (store_alloc(m, init, &addr) != Status::Ok || addr != base + 1u + field) return Status::Full;
+        if (store_alloc(m, init, &addr) != Status::Ok || addr != piece_addr_add(base, 1u + field)) return Status::Full;
         ++field;
     }
     if (field != ir_class_slot_count(m->program, cls)) return Status::Runtime;
-    if (note_frame_base(m, base) != Status::Ok) return Status::Full;
-    out->data = static_cast<I64>(base);
-    out->kind = static_cast<U8>(ValKind::Frame);
+    if (note_frame_base(m, base, cls) != Status::Ok) return Status::Full;
+    *out = cesk_frame_value(base);
     return Status::Ok;
 }
 
 static Bool enter_frame_instance(Cesk* m, Value frame) noexcept {
-    if (frame.kind != static_cast<U8>(ValKind::Frame) || frame.data < 0) return false;
-    U32 base = static_cast<U32>(frame.data);
-    if (base >= m->store_count) return false;
+    PieceAddr base{};
+    if (!cesk_value_addr(frame, &base)) return false;
+    if (cesk_ord(m, base) == cesk_store_none) return false;
     Value header{};
     if (store_read(m, base, &header) != Status::Ok) return false;
-    if (header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0) return false;
-    IrClassId cls = ir_class_from_word(header.data);
+    if (header.kind != static_cast<U8>(ValKind::Frame)) return false;
+    IrClassId cls = cesk_frame_class(m, base);
     if (!ir_sprite_live(m->program, m->sprite) || cls != ir_sprite_class(m->program, m->sprite)) return false;
-    if (base + 1u + ir_class_slot_count(m->program, cls) > m->store_count) return false;
     ext_of(m)->frame_base = base;
     ext_of(m)->frame_class = cls;
     return true;
@@ -601,14 +542,14 @@ static Bool enter_frame_instance(Cesk* m, Value frame) noexcept {
 static Status bind_sprite_slots(Cesk* m) noexcept {
     if (m->unit_kind != static_cast<U8>(UnitKind::Sprite)) return Status::Ok;
     for (IrSlotId slot = ir_sprite_slot_first(m->program, m->sprite); !ir_slot_none(slot); slot = ir_sprite_slot_next(m->program, m->sprite, slot)) {
-        if (env_bind_slot(m, slot, cesk_store_addr(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
+        if (env_bind_slot(m, slot, cesk_store(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
 
 static Void atom_eval_slot(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
     IrSlotId slot = ir_atom_slot(m->program, atom);
-    U32 addr = cesk_store_none;
+    PieceAddr addr{};
     if (!slot_addr_on_frame(m, slot, ir_atom_frame(m->program, atom), &addr)) {
         m->status = Status::Runtime;
         return;
@@ -790,7 +731,7 @@ static Void kernel_store(Cesk* m, IrStmtId pc) noexcept {
     if (ir_atom_live(m->program, b_atom) && ir_atom_op(m->program, b_atom) == static_cast<U8>(AtomOp::Local)) {
         frame_name = ir_atom_name(m->program, b_atom);
     }
-    U32 addr = cesk_store_none;
+    PieceAddr addr{};
     if (!slot_addr_on_frame(m, slot, frame_name, &addr)) {
         m->status = Status::Runtime;
         return;
@@ -990,12 +931,13 @@ static Void kernel_tail_frame(Cesk* m, IrStmtId pc) noexcept {
     U32 target = cesk_store_none;
     IrSpriteId sprite{};
     Value inst = argc != 0 ? args[0] : v;
-    if (inst.kind == static_cast<U8>(ValKind::Frame) && inst.data >= 0) {
-        U32 base = static_cast<U32>(inst.data);
-        if (base < m->store_count) {
+    PieceAddr inst_base{};
+    if (cesk_value_addr(inst, &inst_base)) {
+        PieceAddr base = inst_base;
+        if (cesk_ord(m, base) != cesk_store_none) {
             Value header{};
-            if (store_read(m, base, &header) == Status::Ok && header.kind == static_cast<U8>(ValKind::Frame) && header.data >= 0) {
-                IrClassId cls = ir_class_from_word(header.data);
+            if (store_read(m, base, &header) == Status::Ok && header.kind == static_cast<U8>(ValKind::Frame)) {
+                IrClassId cls = cesk_frame_class(m, base);
                 U32 match_n = 0;
                 U32 other_n = 0;
                 IrSpriteId only{};
@@ -1019,7 +961,8 @@ static Void kernel_tail_frame(Cesk* m, IrStmtId pc) noexcept {
                             else {
                                 Value arg_header{};
                                 IrClassId want_cls = ir_param_class(m->program, param);
-                                if (store_read(m, static_cast<U32>(args[a].data), &arg_header) != Status::Ok || arg_header.kind != static_cast<U8>(ValKind::Frame) || arg_header.data < 0 || ir_class_from_word(arg_header.data) != want_cls) fit = false;
+                                PieceAddr arg_base{};
+                                if (!cesk_value_addr(args[a], &arg_base) || store_read(m, arg_base, &arg_header) != Status::Ok || arg_header.kind != static_cast<U8>(ValKind::Frame) || cesk_frame_class(m, arg_base) != want_cls) fit = false;
                             }
                         } else if (want == static_cast<U8>(Type::Addr)) {
                             if (!addr_arg) fit = false;
@@ -1197,8 +1140,6 @@ static Void kernel_phi(Cesk* m, IrStmtId pc) noexcept {
     advance(m);
 }
 
-static Bool addr_value(Value v) noexcept { return v.kind == static_cast<U8>(ValKind::Addr) || v.kind == static_cast<U8>(ValKind::Frame); }
-
 static Bool buf_atom_id(Cesk* m, IrAtomId atom, IrBufId* id) noexcept {
     if (!ir_atom_live(m->program, atom) || ir_atom_op(m->program, atom) != static_cast<U8>(AtomOp::Buf)) return false;
     IrBufId buf = ir_atom_buf(m->program, atom);
@@ -1207,55 +1148,56 @@ static Bool buf_atom_id(Cesk* m, IrAtomId atom, IrBufId* id) noexcept {
     return true;
 }
 
-static Status buf_read_desc(Cesk* m, IrBufId buf, I64* base, I64* len) noexcept {
+static Status buf_read_desc(Cesk* m, IrBufId buf, PieceAddr* base, I64* len) noexcept {
     if (!ir_buf_live(m->program, buf) || ir_buf_none(buf)) return Status::Runtime;
-    U32 desc = buf_desc_at(m, buf);
-    if (desc == cesk_store_none) return Status::Runtime;
+    PieceAddr desc = buf_desc_at(m, buf);
+    if (piece_addr_none(desc)) return Status::Runtime;
     Value b{};
     Value n{};
     if (store_read(m, desc, &b) != Status::Ok) return Status::Runtime;
-    if (store_read(m, desc + 1u, &n) != Status::Ok) return Status::Runtime;
-    *base = b.data;
+    if (store_read(m, piece_addr_add(desc, 1u), &n) != Status::Ok) return Status::Runtime;
+    if (base != nullptr && !piece_cell_addr(Cell{b.data, b.kind}, base)) *base = PieceAddr{};
     *len = n.data;
     return Status::Ok;
 }
 
-static Status buf_write_desc(Cesk* m, IrBufId buf, I64 base, I64 len) noexcept {
+static Status buf_write_desc(Cesk* m, IrBufId buf, PieceAddr base, I64 len) noexcept {
     if (!ir_buf_live(m->program, buf)) return Status::Runtime;
-    U32 desc = buf_desc_at(m, buf);
-    if (desc == cesk_store_none) return Status::Runtime;
-    Value b{base, static_cast<U8>(ValKind::BufDesc)};
+    PieceAddr desc = buf_desc_at(m, buf);
+    if (piece_addr_none(desc)) return Status::Runtime;
+    Cell encoded = piece_addr_none(base) ? Cell{-1, static_cast<U8>(ValKind::BufDesc)} : piece_addr_cell(base, static_cast<U8>(ValKind::BufDesc));
+    Value b{encoded.data, encoded.kind};
     Value n{len, static_cast<U8>(ValKind::Int)};
     if (store_write(m, desc, b) != Status::Ok) return Status::Runtime;
-    if (store_write(m, desc + 1u, n) != Status::Ok) return Status::Runtime;
+    if (store_write(m, piece_addr_add(desc, 1u), n) != Status::Ok) return Status::Runtime;
     return Status::Ok;
 }
 
 static Status buf_read_born(Cesk* m, IrBufId buf, I64* born) noexcept {
     if (!ir_buf_live(m->program, buf)) return Status::Runtime;
-    U32 desc = buf_desc_at(m, buf);
-    if (desc == cesk_store_none) return Status::Runtime;
+    PieceAddr desc = buf_desc_at(m, buf);
+    if (piece_addr_none(desc)) return Status::Runtime;
     Value v{};
-    if (store_read(m, desc + 2u, &v) != Status::Ok) return Status::Runtime;
+    if (store_read(m, piece_addr_add(desc, 2u), &v) != Status::Ok) return Status::Runtime;
     *born = v.data;
     return Status::Ok;
 }
 
 static Status buf_write_born(Cesk* m, IrBufId buf, I64 born) noexcept {
     if (!ir_buf_live(m->program, buf)) return Status::Runtime;
-    U32 desc = buf_desc_at(m, buf);
-    if (desc == cesk_store_none) return Status::Runtime;
+    PieceAddr desc = buf_desc_at(m, buf);
+    if (piece_addr_none(desc)) return Status::Runtime;
     Value v{born, static_cast<U8>(ValKind::Int)};
-    if (store_write(m, desc + 2u, v) != Status::Ok) return Status::Runtime;
+    if (store_write(m, piece_addr_add(desc, 2u), v) != Status::Ok) return Status::Runtime;
     return Status::Ok;
 }
 
-static Status buf_alloc_cells(Cesk* m, U32 n, U32* base) noexcept {
-    U32 start = m->store_count;
+static Status buf_alloc_cells(Cesk* m, U32 n, PieceAddr* base) noexcept {
+    PieceAddr start = piece_store_end(ext_of(m)->store, m->store_root);
     for (U32 i = 0; i < n; ++i) {
         Value zero{0, static_cast<U8>(ValKind::Int)};
-        U32 addr = 0;
-        if (store_alloc(m, zero, &addr) != Status::Ok || addr != start + i) return Status::Full;
+        PieceAddr addr{};
+        if (store_alloc(m, zero, &addr) != Status::Ok || addr != piece_addr_add(start, i)) return Status::Full;
     }
     *base = start;
     return Status::Ok;
@@ -1264,66 +1206,66 @@ static Status buf_alloc_cells(Cesk* m, U32 n, U32* base) noexcept {
 static Status buf_lazy_init(Cesk* m, IrBufId buf) noexcept {
     if (!ir_buf_live(m->program, buf) || ir_buf_kind(m->program, buf) != static_cast<U8>(BufKind::Lazy)) return Status::Runtime;
     I64 born = 0;
-    I64 base = -1;
+    PieceAddr base{};
     I64 len = 0;
     if (buf_read_born(m, buf, &born) != Status::Ok || buf_read_desc(m, buf, &base, &len) != Status::Ok) return Status::Runtime;
-    if (base >= 0) return Status::Ok;
+    if (!piece_addr_none(base)) return Status::Ok;
     if (born != 0) return Status::Runtime;
-    U32 neu = 0;
+    PieceAddr neu{};
     U32 size = ir_buf_size(m->program, buf);
     if (buf_alloc_cells(m, size, &neu) != Status::Ok) return Status::Full;
-    if (buf_write_desc(m, buf, static_cast<I64>(neu), static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
+    if (buf_write_desc(m, buf, neu, static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
     if (buf_write_born(m, buf, 1) != Status::Ok) return Status::Runtime;
     return Status::Ok;
 }
 
 static Status buf_touch(Cesk* m, IrBufId buf) noexcept {
-    I64 base = -1;
+    PieceAddr base{};
     I64 len = 0;
     if (buf_read_desc(m, buf, &base, &len) != Status::Ok) return Status::Runtime;
-    if (base >= 0) return Status::Ok;
+    if (!piece_addr_none(base)) return Status::Ok;
     return buf_lazy_init(m, buf);
 }
 
 static Status init_buffers(Cesk* m) noexcept {
     MachineExt* ext = ext_of(m);
-    ext->buf_desc_n = ir_buf_count(m->program);
-    if (ir_buf_map_init(&ext->buf_desc, m->program, sizeof(U32)) != Status::Ok) return Status::Full;
+    ext->buf_desc_n = 0;
+    for (IrBufId walk = ir_buf_first(m->program); !ir_buf_none(walk); walk = ir_next_buf(m->program, walk)) ext->buf_desc_n += 1u;
+    if (ir_buf_map_init(&ext->buf_desc, m->program, sizeof(PieceAddr)) != Status::Ok) return Status::Full;
     for (IrBufId buf = ir_buf_first(m->program); !ir_buf_none(buf); buf = ir_next_buf(m->program, buf)) {
-        U32 desc = m->store_count;
+        PieceAddr desc = piece_store_end(ext->store, m->store_root);
         Value base{-1, static_cast<U8>(ValKind::BufDesc)};
         Value len{0, static_cast<U8>(ValKind::Int)};
         Value born{0, static_cast<U8>(ValKind::Int)};
-        U32 addr = 0;
+        PieceAddr addr{};
         if (store_alloc(m, base, &addr) != Status::Ok || addr != desc) return Status::Full;
-        if (store_alloc(m, len, &addr) != Status::Ok || addr != desc + 1u) return Status::Full;
-        if (store_alloc(m, born, &addr) != Status::Ok || addr != desc + 2u) return Status::Full;
+        if (store_alloc(m, len, &addr) != Status::Ok || addr != piece_addr_add(desc, 1u)) return Status::Full;
+        if (store_alloc(m, born, &addr) != Status::Ok || addr != piece_addr_add(desc, 2u)) return Status::Full;
         set_buf_desc(m, buf, desc);
         if (ir_buf_kind(m->program, buf) != static_cast<U8>(BufKind::Fixed)) continue;
-        U32 neu = 0;
+        PieceAddr neu{};
         U32 size = ir_buf_size(m->program, buf);
         if (buf_alloc_cells(m, size, &neu) != Status::Ok) return Status::Full;
-        if (buf_write_desc(m, buf, static_cast<I64>(neu), static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
+        if (buf_write_desc(m, buf, neu, static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
         if (buf_write_born(m, buf, 1) != Status::Ok) return Status::Runtime;
     }
     return Status::Ok;
 }
 
-static Bool buf_index(Cesk* m, IrBufId buf, Value off, U32* at) noexcept {
-    I64 base = -1;
+static Bool buf_index(Cesk* m, IrBufId buf, Value off, PieceAddr* at) noexcept {
+    PieceAddr base{};
     I64 len = 0;
     if (buf_touch(m, buf) != Status::Ok) return false;
     if (buf_read_desc(m, buf, &base, &len) != Status::Ok) return false;
-    if (base < 0 || off.data < 0 || off.data >= len) return false;
-    if (static_cast<U64>(base) + static_cast<U64>(off.data) > 0xffffffffull) return false;
-    *at = static_cast<U32>(base) + static_cast<U32>(off.data);
+    if (piece_addr_none(base) || off.data < 0 || off.data >= len) return false;
+    *at = piece_addr_add(base, static_cast<U32>(off.data));
     return true;
 }
 
 static Void kernel_load(Cesk* m, IrStmtId pc) noexcept {
     Value off{};
     if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &off) != Status::Ok) return;
-    U32 at = 0;
+    PieceAddr at{};
     IrBufId buf{};
     if (buf_atom_id(m, ir_stmt_a_atom(m->program, pc), &buf)) {
         if (!buf_index(m, buf, off, &at)) {
@@ -1333,15 +1275,12 @@ static Void kernel_load(Cesk* m, IrStmtId pc) noexcept {
     } else {
         Value addr{};
         if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &addr) != Status::Ok) return;
-        if (!addr_value(addr) || addr.data < 0 || off.data < 0) {
+        PieceAddr base{};
+        if (!cesk_value_addr(addr, &base) || off.data < 0) {
             m->status = Status::Type;
             return;
         }
-        if (static_cast<U64>(addr.data) + static_cast<U64>(off.data) > 0xffffffffull) {
-            m->status = Status::Runtime;
-            return;
-        }
-        at = static_cast<U32>(addr.data) + static_cast<U32>(off.data);
+        at = piece_addr_add(base, static_cast<U32>(off.data));
     }
     Value v{};
     if (store_read(m, at, &v) != Status::Ok) {
@@ -1366,7 +1305,7 @@ static Void kernel_addr_store(Cesk* m, IrStmtId pc) noexcept {
     Value v{};
     if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &off) != Status::Ok) return;
     if (eval_atom(m, ir_stmt_c_atom(m->program, pc), &v) != Status::Ok) return;
-    U32 at = 0;
+    PieceAddr at{};
     IrBufId buf{};
     if (buf_atom_id(m, ir_stmt_a_atom(m->program, pc), &buf)) {
         if (!buf_index(m, buf, off, &at)) {
@@ -1376,15 +1315,12 @@ static Void kernel_addr_store(Cesk* m, IrStmtId pc) noexcept {
     } else {
         Value addr{};
         if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &addr) != Status::Ok) return;
-        if (!addr_value(addr) || addr.data < 0 || off.data < 0) {
+        PieceAddr base{};
+        if (!cesk_value_addr(addr, &base) || off.data < 0) {
             m->status = Status::Type;
             return;
         }
-        if (static_cast<U64>(addr.data) + static_cast<U64>(off.data) > 0xffffffffull) {
-            m->status = Status::Runtime;
-            return;
-        }
-        at = static_cast<U32>(addr.data) + static_cast<U32>(off.data);
+        at = piece_addr_add(base, static_cast<U32>(off.data));
     }
     if (store_write(m, at, v) != Status::Ok) {
         m->status = Status::Runtime;
@@ -1398,18 +1334,18 @@ static Void kernel_buf_alloc(Cesk* m, IrStmtId pc) noexcept {
     Value size{};
     if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &size) != Status::Ok) return;
     IrBufId buf = ir_stmt_c_buf(m->program, pc);
-    I64 base = -1;
+    PieceAddr base{};
     I64 len = 0;
-    if (size.data < 0 || buf_read_desc(m, buf, &base, &len) != Status::Ok || base >= 0) {
+    if (size.data < 0 || buf_read_desc(m, buf, &base, &len) != Status::Ok || !piece_addr_none(base)) {
         m->status = Status::Runtime;
         return;
     }
-    U32 neu = 0;
+    PieceAddr neu{};
     if (buf_alloc_cells(m, static_cast<U32>(size.data), &neu) != Status::Ok) {
         m->status = Status::Full;
         return;
     }
-    if (buf_write_desc(m, buf, static_cast<I64>(neu), size.data) != Status::Ok || buf_write_born(m, buf, 1) != Status::Ok) {
+    if (buf_write_desc(m, buf, neu, size.data) != Status::Ok || buf_write_born(m, buf, 1) != Status::Ok) {
         m->status = Status::Runtime;
         return;
     }
@@ -1421,13 +1357,13 @@ static Void kernel_buf_realloc(Cesk* m, IrStmtId pc) noexcept {
     Value size{};
     if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &size) != Status::Ok) return;
     IrBufId buf = ir_stmt_c_buf(m->program, pc);
-    I64 base = -1;
+    PieceAddr base{};
     I64 len = 0;
-    if (buf_touch(m, buf) != Status::Ok || size.data < 0 || buf_read_desc(m, buf, &base, &len) != Status::Ok || base < 0) {
+    if (buf_touch(m, buf) != Status::Ok || size.data < 0 || buf_read_desc(m, buf, &base, &len) != Status::Ok || piece_addr_none(base)) {
         m->status = Status::Runtime;
         return;
     }
-    U32 neu = 0;
+    PieceAddr neu{};
     U32 want = static_cast<U32>(size.data);
     if (buf_alloc_cells(m, want, &neu) != Status::Ok) {
         m->status = Status::Full;
@@ -1436,12 +1372,12 @@ static Void kernel_buf_realloc(Cesk* m, IrStmtId pc) noexcept {
     U32 keep = static_cast<U32>(len) < want ? static_cast<U32>(len) : want;
     for (U32 c = 0; c < keep; ++c) {
         Value cell{};
-        if (store_read(m, static_cast<U32>(base) + c, &cell) != Status::Ok || store_write(m, neu + c, cell) != Status::Ok) {
+        if (store_read(m, piece_addr_add(base, c), &cell) != Status::Ok || store_write(m, piece_addr_add(neu, c), cell) != Status::Ok) {
             m->status = Status::Runtime;
             return;
         }
     }
-    if (buf_write_desc(m, buf, static_cast<I64>(neu), size.data) != Status::Ok) {
+    if (buf_write_desc(m, buf, neu, size.data) != Status::Ok) {
         m->status = Status::Runtime;
         return;
     }
@@ -1451,13 +1387,13 @@ static Void kernel_buf_realloc(Cesk* m, IrStmtId pc) noexcept {
 
 static Void kernel_buf_free(Cesk* m, IrStmtId pc) noexcept {
     IrBufId buf = ir_stmt_c_buf(m->program, pc);
-    I64 base = -1;
+    PieceAddr base{};
     I64 len = 0;
-    if (buf_touch(m, buf) != Status::Ok || buf_read_desc(m, buf, &base, &len) != Status::Ok || base < 0) {
+    if (buf_touch(m, buf) != Status::Ok || buf_read_desc(m, buf, &base, &len) != Status::Ok || piece_addr_none(base)) {
         m->status = Status::Runtime;
         return;
     }
-    if (buf_write_desc(m, buf, -1, 0) != Status::Ok) {
+    if (buf_write_desc(m, buf, PieceAddr{}, 0) != Status::Ok) {
         m->status = Status::Runtime;
         return;
     }
@@ -1501,7 +1437,8 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     m->program = program;
     m->arena = arena;
     m->status = Status::Ok;
-    m->slot_count = ir_slot_count(program);
+    m->slot_count = 0;
+    for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) m->slot_count += 1u;
     ext->env = env_alloc(arena);
     ext->store = piece_alloc(arena);
     if (ext->env == nullptr || ext->store == nullptr) return Status::Full;
@@ -1513,13 +1450,13 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     if (!ir_sprite_live(program, sprite_id)) return Status::BadArg;
     Value main_frame{};
     if (alloc_frame_instance(m, ir_sprite_class(program, sprite_id), &main_frame) != Status::Ok) return Status::Full;
-    ext->frame_base = static_cast<U32>(main_frame.data);
+    if (!cesk_value_addr(main_frame, &ext->frame_base)) return Status::Runtime;
     ext->frame_class = ir_sprite_class(program, sprite_id);
     for (U32 i = 0; i < bind_count; ++i) {
         if (!ir_slot_live(program, binds[i].slot)) return Status::BadArg;
         if (ir_slot_class(program, binds[i].slot) != ir_sprite_class(program, sprite_id)) return Status::BadArg;
         Value bound{binds[i].value, binds[i].kind};
-        if (store_write(m, ext->frame_base + ir_slot_offset(program, binds[i].slot), bound) != Status::Ok) return Status::Runtime;
+        if (store_write(m, piece_addr_add(ext->frame_base, ir_slot_offset(program, binds[i].slot)), bound) != Status::Ok) return Status::Runtime;
     }
     if (ir_sprite_param_count(program, sprite_id) == 0 || argc != program_sprite_value_argc(program, sprite_id)) return Status::BadArg;
     m->unit_kind = static_cast<U8>(UnitKind::Sprite);

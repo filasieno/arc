@@ -53,25 +53,10 @@ IrSpriteId program_find_sprite(const Program* program, SymId name) noexcept {
 U32 program_sprite_value_argc(const Program* program, IrSpriteId sprite) noexcept {
     if (program == nullptr || !ir_sprite_live(program, sprite)) return 0;
     U32 n = 0;
-    U32 begin = program->sprite_param_begin[ir_sprite_idx(sprite)];
-    U32 count = program->sprite_param_count[ir_sprite_idx(sprite)];
-    for (U32 i = 0; i < count; ++i) {
-        if (program->param_type[begin + i] != static_cast<U8>(Type::Frame)) ++n;
+    for (IrParamId p = ir_sprite_param_first(program, sprite); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {
+        if (ir_param_type(program, p) != static_cast<U8>(Type::Frame)) ++n;
     }
     return n;
-}
-
-IrParamId program_sprite_value_param(const Program* program, IrSpriteId sprite, U32 value_index) noexcept {
-    if (program == nullptr || !ir_sprite_live(program, sprite)) return IrParamId{};
-    U32 seen = 0;
-    U32 begin = program->sprite_param_begin[ir_sprite_idx(sprite)];
-    U32 count = program->sprite_param_count[ir_sprite_idx(sprite)];
-    for (U32 i = 0; i < count; ++i) {
-        if (program->param_type[begin + i] == static_cast<U8>(Type::Frame)) continue;
-        if (seen == value_index) return ir_param_from_idx(begin + i);
-        ++seen;
-    }
-    return IrParamId{};
 }
 
 IrClassId program_find_class(const Program* program, SymId name) noexcept {

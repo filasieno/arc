@@ -43,6 +43,24 @@ static U32 bta_name_count(const Program* program) noexcept {
     return n;
 }
 
+static U32 bta_stmt_walk(const Program* program) noexcept {
+    U32 n = 0;
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ++n;
+    return n;
+}
+
+static U32 bta_sprite_walk(const Program* program) noexcept {
+    U32 n = 0;
+    for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) ++n;
+    return n;
+}
+
+static U32 bta_routine_walk(const Program* program) noexcept {
+    U32 n = 0;
+    for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) ++n;
+    return n;
+}
+
 static Status bta_name_col(Program* program, U8** col) noexcept {
     if (program == nullptr || col == nullptr) return Status::BadArg;
     return sym_col_init(col, program_arena(program), bta_syms(program));
@@ -468,7 +486,7 @@ static Status lift_dynamic_joins(Program* program, IrStmtId entry, U8* name_bt, 
             if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
         }
     }
-    for (U32 pass = 0; pass < ir_stmt_count(program) + 2u; ++pass) {
+    for (U32 pass = 0; pass < bta_stmt_walk(program) + 2u; ++pass) {
         Bool changed = false;
         bits_clear(&seen);
         ir_stmt_list_clear(&stack);
@@ -557,7 +575,7 @@ static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine
         stmt_map_set(&demand, stmt, ir_stmt_has_flag(program, stmt, DemandDynamic) ? static_cast<U8>(BindTime::Dynamic) : (ir_stmt_has_flag(program, stmt, DemandStatic) ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Infer)));
     }
 
-    for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 4u; ++iter) {
+    for (U32 iter = 0; iter < bta_stmt_walk(program) + bta_name_count(program) + 4u; ++iter) {
         Bool changed = false;
         if (!ir_stmt_list_empty(&jobs.ids[static_cast<U32>(StmtOp::Let)])) changed = kernel_const_let(program, &jobs.ids[static_cast<U32>(StmtOp::Let)], name_bt, slot_bt) || changed;
         for (U32 op = 0; op < static_cast<U32>(StmtOp::Count); ++op) {
@@ -1112,7 +1130,7 @@ static Void stamp_call_flags(Program* program, IdMap* stmt_div, U8* name_bt) noe
 }
 
 static Status congruent_division(Program* program, const IdBitSet* reachable, U8* name_bt, IdMap* slot_bt, IdMap* stmt_div, ParseError* error) noexcept {
-    for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 2u; ++iter) {
+    for (U32 iter = 0; iter < bta_stmt_walk(program) + bta_name_count(program) + 2u; ++iter) {
         Bool changed = false;
         for (IrStmtId pc = ir_stmt_first(program); !ir_stmt_none(pc); pc = ir_next_stmt(program, pc)) {
             if (!ir_stmt_bits_marked(reachable, pc)) {
@@ -1273,7 +1291,7 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
     }
     if (ir_sprite_live(program, main)) enqueue_sprite(&seen_sprite, program, main);
     U32 guard = 0;
-    while ((!ir_sprite_none(pending_sprite(program, &seen_sprite)) || !ir_routine_none(pending_routine(program, &seen_routine))) && guard++ < ir_sprite_count(program) + ir_routine_count(program) + ir_stmt_count(program) + 8u) {
+    while ((!ir_sprite_none(pending_sprite(program, &seen_sprite)) || !ir_routine_none(pending_routine(program, &seen_routine))) && guard++ < bta_sprite_walk(program) + bta_routine_walk(program) + bta_stmt_walk(program) + 8u) {
         while (!ir_routine_none(pending_routine(program, &seen_routine))) {
             IrRoutineId r = pending_routine(program, &seen_routine);
             routine_map_set(&seen_routine, r, 2);
@@ -1490,7 +1508,7 @@ static Status analyze_division_unit(const Program* program, IrStmtId entry, IrRo
     if (ready != Status::Ok) return ready;
     Status collected = collect_unit(const_cast<Program*>(program), entry, &jobs);
     if (collected != Status::Ok) return collected;
-    for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 4u; ++iter) {
+    for (U32 iter = 0; iter < bta_stmt_walk(program) + bta_name_count(program) + 4u; ++iter) {
         Bool changed = false;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (IrStmtId job_pc = ir_stmt_list_first(&jobs.ids[k]); !ir_stmt_none(job_pc); job_pc = ir_stmt_list_next(&jobs.ids[k], job_pc)) {
@@ -1646,7 +1664,7 @@ Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* 
     if (sprite_bits_col(program, &reach_sprite) != Status::Ok || routine_bits_col(program, &reach_routine) != Status::Ok || stmt_bits_col(program, &reachable) != Status::Ok) return Status::Full;
     Status reached = mark_units_from_main(program, &reach_sprite, &reach_routine, &reachable);
     if (reached != Status::Ok) return reached;
-    for (U32 pass = 0; pass < ir_sprite_count(program) + ir_routine_count(program) + 4u; ++pass) {
+    for (U32 pass = 0; pass < bta_sprite_walk(program) + bta_routine_walk(program) + 4u; ++pass) {
         Bool lifted = false;
         for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
             if (!ir_routine_bits_marked(&reach_routine, r)) continue;
