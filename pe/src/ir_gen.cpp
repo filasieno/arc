@@ -1205,7 +1205,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
         ir_set_sprite_slot_begin(program, id, ir_slot_matching(ast, program, ast_sprite_slot_begin(ast, ast_sprite)));
         ast_sprite = ast_next_sprite(ast, ast_sprite);
     }
-    program->slots_indexed = ast->slots_indexed;
+    if (ast_slots_indexed(ast)) program_mark_slots_indexed(program);
     ir_set_main_sprite(program, program_find_sprite(program, ast_sprite_name(ast, ast_main_sprite(ast))));
     if (ir_sprite_none(ir_main_sprite(program))) {
         AstSpriteId main = ast_find_sprite(ast, ast->syms == nullptr ? SymId{0xffffffffu} : sym_find(ast->syms, "main", 4));

@@ -804,8 +804,8 @@ static Status pe_alloc_frame(Pe* pe, IrClassId cls, U32* instance) noexcept {
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         if (ir_slot_class(pe->src, slot) != cls) continue;
         AbsVal init = abs_int(0);
-        if (pe->src->slot_init_data != nullptr && ir_slot_init_kind(pe->src, slot) == static_cast<U8>(ValKind::Bool)) init = abs_bool(ir_slot_init_data(pe->src, slot));
-        else if (pe->src->slot_init_data != nullptr) init = abs_scalar(ir_slot_init_data(pe->src, slot), type_kind(ir_slot_type(pe->src, slot)));
+        if (ir_slot_init_kind(pe->src, slot) == static_cast<U8>(ValKind::Bool)) init = abs_bool(ir_slot_init_data(pe->src, slot));
+        else init = abs_scalar(ir_slot_init_data(pe->src, slot), type_kind(ir_slot_type(pe->src, slot)));
         if (piece_push(&pe->store, pe->piece_root, abs_cell(init), &next, &addr) != Status::Ok || addr != base + 1u + field) return Status::Full;
         pe->piece_root = next;
         ++field;
@@ -987,8 +987,8 @@ static SymId sprite_name_for(Pe* pe, IrSpriteId src_sprite, U32 index) noexcept 
     if (index == 0 && src_sprite == ir_main_sprite(pe->src)) return dst_intern(pe->dst, "main", 4);
     Char buf[64];
     SymId src_name = ir_sprite_name(pe->src, src_sprite);
-    const Char* base = pe->src->syms == nullptr ? "" : sym_text(pe->src->syms, src_name);
-    U32 src_len = pe->src->syms == nullptr ? 0 : sym_len(pe->src->syms, src_name);
+    const Char* base = program_syms(pe->src) == nullptr ? "" : sym_text(program_syms(pe->src), src_name);
+    U32 src_len = program_syms(pe->src) == nullptr ? 0 : sym_len(program_syms(pe->src), src_name);
     U32 n = 0;
     while (n < src_len && n + 8u < sizeof(buf)) {
         buf[n] = base[n];
@@ -1023,7 +1023,7 @@ static Void emit_store_static_slots(Pe* pe) noexcept {
 }
 
 static Void copy_slots_to_residual(Pe* pe) noexcept {
-    pe->dst->slots_indexed = 1;
+    program_mark_slots_indexed(pe->dst);
     for (U32 s = 0; s < ir_sprite_count(pe->src); ++s) {
         // slots are global; residual uses the same slot indices.
     }
@@ -1454,7 +1454,8 @@ static Void pe_begin_routine(Pe* pe, IrRoutineId routine, const AbsVal* args, U3
     finish.saved_head = pe->emit_head;
     finish.saved_tail = pe->emit_tail;
     finish.saved_stmt = ir_stmt_count(pe->dst);
-    finish.saved_arg = pe->dst->arg_count;
+    finish.saved_arg = 0;
+    for (IrArgId arg = ir_arg_first(pe->dst); !ir_arg_none(arg); arg = ir_next_arg(pe->dst, arg)) finish.saved_arg += 1;
     finish.saved_atom = ir_atom_count(pe->dst);
     finish.saved_share = pe->share_n;
     finish.saved_pred = pe->pred_label;
@@ -2340,9 +2341,7 @@ static Void kont_sprite_finish(Pe* pe, const PeKont* k) noexcept {
 
 static Void kont_routine_finish(Pe* pe, const PeKont* k) noexcept {
     if (pe->residualize) {
-        pe->dst->stmt_count = k->saved_stmt;
-        pe->dst->arg_count = k->saved_arg;
-        pe->dst->atom_count = k->saved_atom;
+        program_truncate(pe->dst, k->saved_stmt, k->saved_arg, k->saved_atom);
         pe->share_n = k->saved_share;
         pe->emit_head = k->saved_head;
         pe->emit_tail = k->saved_tail;
@@ -2904,8 +2903,8 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     pe.slot_boot_kind = static_cast<U8*>(arena_alloc(arena, ir_slot_count(program) + 1u, 1));
     if (pe.slot_boot == nullptr || pe.slot_boot_kind == nullptr) return Status::Full;
     for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
-        I64 boot = program->slot_init_data != nullptr ? ir_slot_init_data(program, slot) : 0;
-        U8 boot_kind = program->slot_init_kind != nullptr ? ir_slot_init_kind(program, slot) : static_cast<U8>(ValKind::Int);
+        I64 boot = ir_slot_init_data(program, slot);
+        U8 boot_kind = ir_slot_init_kind(program, slot);
         ir_slot_store(pe.slot_boot, sizeof(I64), slot, &boot);
         ir_slot_store(pe.slot_boot_kind, sizeof(U8), slot, &boot_kind);
     }
@@ -2918,7 +2917,7 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     pe_refresh_slots(&pe);
     for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) copy_routine(&pe, routine);
 
-    residual->slots_indexed = 1;
+    program_mark_slots_indexed(residual);
     pe.slot_map = nullptr;
     pe.residual_unit = IrSpriteId{};
     pe.residual_label = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
@@ -2978,7 +2977,6 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
             if (!binds[b].is_static) continue;
             if (binds[b].slot == slot) bound_static = true;
         }
-        if (!bound_static && program->slot_init_data == nullptr) return Status::BadArg;
         if (!bound_static) {
             // A static slot may keep its constant initializer.
         }
@@ -2990,7 +2988,7 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     Status driven = pe_drive(&pe);
     if (driven != Status::Ok && pe.status == Status::Ok) pe.status = driven;
     ir_set_main_sprite(residual, program_find_sprite(residual, dst_find(residual, "main", 4)));
-    residual->slots_indexed = 1;
+    program_mark_slots_indexed(residual);
     if (pe.status != Status::Ok) return pe.status;
     Status laid = program_layout_classes(residual);
     if (laid != Status::Ok) return laid;

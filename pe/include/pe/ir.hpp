@@ -565,5 +565,7 @@ Void ir_atom_map_get(const struct IdMap* map, IrAtomId id, Void* value) noexcept
 Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept;
 Void program_mark_slots_indexed(Program* program) noexcept;
 Bool program_slots_indexed(const Program* program) noexcept;
+SymTab* program_syms(const Program* program) noexcept;
+Arena* program_arena(const Program* program) noexcept;
 
 } // namespace pe

@@ -1280,7 +1280,7 @@ static Void attach_slots(Ast* ast) noexcept {
         ast_set_slot_sprite(ast, i, sprite);
         if (!ast_sprite_none(sprite)) ast_add_sprite_slot(ast, sprite);
     }
-    ast->slots_indexed = 1;
+    ast_index_slots(ast);
 }
 
 Status frontend_link(ArcState* st, ParseError* error) noexcept {

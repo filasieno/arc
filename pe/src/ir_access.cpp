@@ -296,5 +296,7 @@ Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 ato
 }
 Void program_mark_slots_indexed(Program* program) noexcept { if (program != nullptr) program->slots_indexed = 1; }
 Bool program_slots_indexed(const Program* program) noexcept { return program != nullptr && program->slots_indexed != 0; }
+SymTab* program_syms(const Program* program) noexcept { return program == nullptr ? nullptr : program->syms; }
+Arena* program_arena(const Program* program) noexcept { return program == nullptr ? nullptr : program->arena; }
 
 } // namespace pe
