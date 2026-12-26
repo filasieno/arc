@@ -123,7 +123,7 @@ static Void mark_dynamic(ArcState* state, const Char* name, Bind* binds, U32* bi
     if (dot < len) {
         SymId sname = sym_find(state->program.syms, name, dot);
         SymId vname = sym_find(state->program.syms, name + dot + 1u, len - dot - 1u);
-        U32 slot = program_find_slot(&state->program, sname, vname);
+        U32 slot = program_find_slot(&state->program, sname, vname).idx;
         if (slot != kNone && *bind_n < 32) {
             binds[*bind_n].slot = slot;
             binds[*bind_n].value = 0;
@@ -135,12 +135,12 @@ static Void mark_dynamic(ArcState* state, const Char* name, Bind* binds, U32* bi
     }
     SymId pname = sym_find(state->program.syms, name, len);
     for (U32 p = 0; p < main_n; ++p) {
-        U32 at = program_sprite_value_param(&state->program, state->program.main_sprite, p);
+        U32 at = program_sprite_value_param(&state->program, ir_sprite_id(state->program.main_sprite), p).idx;
         SymId id = at == kNone ? kNoSym : state->program.param_name[at];
         if (id == pname) {
             main_args[p].op = static_cast<U8>(AbsOp::Dynamic);
             main_args[p].payload = 0;
-            main_args[p].atom = program_add_local(&state->program, pname);
+            main_args[p].atom = program_add_local(&state->program, pname).idx;
         }
     }
 }
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (cstr_eq(argv[1], "run")) {
-        U32 expect = program_sprite_value_argc(&state.program, state.program.main_sprite);
+        U32 expect = program_sprite_value_argc(&state.program, ir_sprite_id(state.program.main_sprite));
         U32 nargs = static_cast<U32>(argc - 3);
         if (nargs != expect) {
             fprintf(stderr, "expected %u arguments, got %u\n", expect, nargs);
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         for (U32 i = 0; i < nargs; ++i) {
-            U32 at = program_sprite_value_param(&state.program, state.program.main_sprite, i);
+            U32 at = program_sprite_value_param(&state.program, ir_sprite_id(state.program.main_sprite), i).idx;
             U8 ptype = at == kNone ? static_cast<U8>(Type::Int) : state.program.param_type[at];
             if (!bind_cli_value(argv[i + 3], ptype, &args[i].data, &args[i].kind)) {
                 fprintf(stderr, "bad argument %s\n", argv[i + 3]);
@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
     if (cstr_eq(argv[1], "specialize")) {
         Bind binds[32];
         U32 bind_n = 0;
-        U32 main_n = program_sprite_value_argc(&state.program, state.program.main_sprite);
+        U32 main_n = program_sprite_value_argc(&state.program, ir_sprite_id(state.program.main_sprite));
         AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(&state.arena, sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
         if (main_args == nullptr) {
             arc_close(&state);
@@ -212,9 +212,9 @@ int main(int argc, char** argv) {
         }
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
-            U32 at = program_sprite_value_param(&state.program, state.program.main_sprite, i);
+            U32 at = program_sprite_value_param(&state.program, ir_sprite_id(state.program.main_sprite), i).idx;
             SymId pname = at == kNone ? kNoSym : state.program.param_name[at];
-            main_args[i].atom = program_add_local(&state.program, pname);
+            main_args[i].atom = program_add_local(&state.program, pname).idx;
         }
         for (int i = 3; i < argc; ++i) {
             if (cstr_eq(argv[i], "--static") && i + 1 < argc) {
@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
                 if (dot < eq) {
                     SymId sname = sym_find(state.program.syms, spec, dot);
                     SymId vname = sym_find(state.program.syms, spec + dot + 1u, eq - dot - 1u);
-                    U32 slot = program_find_slot(&state.program, sname, vname);
+                    U32 slot = program_find_slot(&state.program, sname, vname).idx;
                     if (slot != kNone && bind_n < 32) {
                         I64 v = 0;
                         U8 kind = 0;
@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
                 } else {
                     SymId pname = sym_find(state.program.syms, spec, eq);
                     for (U32 p = 0; p < main_n; ++p) {
-                        U32 at = program_sprite_value_param(&state.program, state.program.main_sprite, p);
+                        U32 at = program_sprite_value_param(&state.program, ir_sprite_id(state.program.main_sprite), p).idx;
                         SymId id = at == kNone ? kNoSym : state.program.param_name[at];
                         if (id == pname) {
                             U8 ptype = state.program.param_type[at];
@@ -304,7 +304,7 @@ int main(int argc, char** argv) {
     if (cstr_eq(argv[1], "residual")) {
         Bind binds[32];
         U32 bind_n = 0;
-        U32 main_n = program_sprite_value_argc(&state.program, state.program.main_sprite);
+        U32 main_n = program_sprite_value_argc(&state.program, ir_sprite_id(state.program.main_sprite));
         AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(&state.arena, sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
         if (main_args == nullptr) {
             arc_close(&state);
@@ -312,9 +312,9 @@ int main(int argc, char** argv) {
         }
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
-            U32 at = program_sprite_value_param(&state.program, state.program.main_sprite, i);
+            U32 at = program_sprite_value_param(&state.program, ir_sprite_id(state.program.main_sprite), i).idx;
             SymId pname = at == kNone ? kNoSym : state.program.param_name[at];
-            main_args[i].atom = program_add_local(&state.program, pname);
+            main_args[i].atom = program_add_local(&state.program, pname).idx;
         }
         Program residual{};
         st = arc_specialize(&state, binds, bind_n, main_args, main_n, &residual);

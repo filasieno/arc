@@ -263,7 +263,7 @@ TEST(Bta, DynamicParamStaysResidual) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{4, 0}};
@@ -443,7 +443,7 @@ TEST(Bta, UnreachableRoutineIsNotAnalyzedFromMain) {
                       "  halt 1;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 unused = pe::program_find_routine(&state.program, pe::sym_find(&state.syms, "unused", 6));
+    pe::U32 unused = pe::program_find_routine(&state.program, pe::sym_find(&state.syms, "unused", 6)).idx;
     ASSERT_LT(unused, state.program.routine_count);
     pe::U32 entry = state.program.routine_entry[unused];
     EXPECT_TRUE(pe::stmt_has_flag(state.program.stmt_flags[entry], pe::FlagDynamic));

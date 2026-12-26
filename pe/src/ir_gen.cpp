@@ -177,22 +177,22 @@ static U32 lower_expr(Ast* ast, Program* program, U32 expr, U32* head, U32* tail
         --sp;
         if (!compound) {
             if (op == static_cast<U8>(ExprOp::Int)) {
-                atom[at] = program_add_atom(program, AtomOp::Int, ast->expr_payload[at]);
-                program_set_atom_kind(program, atom[at], ir_kind(ast->expr_kind[at]));
+                atom[at] = program_add_atom(program, AtomOp::Int, ast->expr_payload[at]).idx;
+                program_set_atom_kind(program, ir_atom_id(atom[at]), ir_kind(ast->expr_kind[at]));
             } else if (op == static_cast<U8>(ExprOp::Float)) {
-                atom[at] = program_add_atom(program, AtomOp::Float, ast->expr_payload[at]);
-                program_set_atom_kind(program, atom[at], ir_kind(ast->expr_kind[at]));
+                atom[at] = program_add_atom(program, AtomOp::Float, ast->expr_payload[at]).idx;
+                program_set_atom_kind(program, ir_atom_id(atom[at]), ir_kind(ast->expr_kind[at]));
             } else if (op == static_cast<U8>(ExprOp::Bool)) {
-                atom[at] = program_add_atom(program, AtomOp::Bool, ast->expr_payload[at]);
+                atom[at] = program_add_atom(program, AtomOp::Bool, ast->expr_payload[at]).idx;
             } else if (op == static_cast<U8>(ExprOp::Slot)) {
-                atom[at] = program_add_atom(program, AtomOp::Slot, ast->expr_payload[at]);
+                atom[at] = program_add_atom(program, AtomOp::Slot, ast->expr_payload[at]).idx;
                 if (ast->expr_a[at] < ast->expr_count && ast->expr_op[ast->expr_a[at]] == static_cast<U8>(ExprOp::Local)) {
-                    program_set_atom_frame(program, atom[at], ast->expr_name[ast->expr_a[at]]);
+                    program_set_atom_frame(program, ir_atom_id(atom[at]), ast->expr_name[ast->expr_a[at]]);
                 }
             } else if (op == static_cast<U8>(ExprOp::Buf)) {
-                atom[at] = program_add_atom(program, AtomOp::Buf, ast->expr_payload[at]);
+                atom[at] = program_add_atom(program, AtomOp::Buf, ast->expr_payload[at]).idx;
             } else {
-                atom[at] = program_add_local(program, ast->expr_name[at]);
+                atom[at] = program_add_local(program, ast->expr_name[at]).idx;
             }
             continue;
         }
@@ -223,8 +223,8 @@ static U32 lower_expr(Ast* ast, Program* program, U32 expr, U32* head, U32* tail
         else if (op == static_cast<U8>(ExprOp::Sizeof)) stmt_op = StmtOp::Sizeof;
         else if (op == static_cast<U8>(ExprOp::Comma)) stmt_op = StmtOp::Comma;
         if (op == static_cast<U8>(ExprOp::Sizeof) && ast->expr_a[at] >= ast->expr_count) {
-            atom[at] = program_add_atom(program, AtomOp::Int, ast->expr_payload[at]);
-            program_set_atom_kind(program, atom[at], static_cast<U8>(ValKind::Int));
+            atom[at] = program_add_atom(program, AtomOp::Int, ast->expr_payload[at]).idx;
+            program_set_atom_kind(program, ir_atom_id(atom[at]), static_cast<U8>(ValKind::Int));
             continue;
         }
         if (short_circuit) {
@@ -233,12 +233,12 @@ static U32 lower_expr(Ast* ast, Program* program, U32 expr, U32* head, U32* tail
             SymId yes_exit = fresh_label(program, seq);
             SymId no_exit = fresh_label(program, seq);
             SymId join_lab = fresh_label(program, seq);
-            U32 br = program_add_stmt(program, StmtOp::Br);
+            U32 br = program_add_stmt(program, StmtOp::Br).idx;
             program->stmt_a[br] = atom[ast->expr_a[at]];
-            if (program_set_br(program, br, yes_lab, no_lab) != Status::Ok) return kNone;
+            if (program_set_br(program, ir_stmt_id(br), yes_lab, no_lab) != Status::Ok) return kNone;
             chain_append(program, head, tail, br);
 
-            U32 yes_stmt = program_add_stmt(program, StmtOp::Label);
+            U32 yes_stmt = program_add_stmt(program, StmtOp::Label).idx;
             program->stmt_dst[yes_stmt] = yes_lab;
             chain_append(program, head, tail, yes_stmt);
             U32 yes_atom = kNone;
@@ -247,19 +247,19 @@ static U32 lower_expr(Ast* ast, Program* program, U32 expr, U32* head, U32* tail
             } else if (op == static_cast<U8>(ExprOp::LogAnd)) {
                 yes_atom = lower_expr(ast, program, ast->expr_b[at], head, tail, seq);
             } else {
-                yes_atom = program_add_atom(program, AtomOp::Bool, 1);
+                yes_atom = program_add_atom(program, AtomOp::Bool, 1).idx;
             }
-            U32 yes_jmp_exit = program_add_stmt(program, StmtOp::Jmp);
+            U32 yes_jmp_exit = program_add_stmt(program, StmtOp::Jmp).idx;
             program->stmt_sym[yes_jmp_exit] = yes_exit;
             chain_append(program, head, tail, yes_jmp_exit);
-            U32 yes_exit_stmt = program_add_stmt(program, StmtOp::Label);
+            U32 yes_exit_stmt = program_add_stmt(program, StmtOp::Label).idx;
             program->stmt_dst[yes_exit_stmt] = yes_exit;
             chain_append(program, head, tail, yes_exit_stmt);
-            U32 yes_jmp_join = program_add_stmt(program, StmtOp::Jmp);
+            U32 yes_jmp_join = program_add_stmt(program, StmtOp::Jmp).idx;
             program->stmt_sym[yes_jmp_join] = join_lab;
             chain_append(program, head, tail, yes_jmp_join);
 
-            U32 no_stmt = program_add_stmt(program, StmtOp::Label);
+            U32 no_stmt = program_add_stmt(program, StmtOp::Label).idx;
             program->stmt_dst[no_stmt] = no_lab;
             chain_append(program, head, tail, no_stmt);
             U32 no_atom = kNone;
@@ -268,35 +268,35 @@ static U32 lower_expr(Ast* ast, Program* program, U32 expr, U32* head, U32* tail
             } else if (op == static_cast<U8>(ExprOp::LogOr)) {
                 no_atom = lower_expr(ast, program, ast->expr_b[at], head, tail, seq);
             } else {
-                no_atom = program_add_atom(program, AtomOp::Bool, 0);
+                no_atom = program_add_atom(program, AtomOp::Bool, 0).idx;
             }
-            U32 no_jmp_exit = program_add_stmt(program, StmtOp::Jmp);
+            U32 no_jmp_exit = program_add_stmt(program, StmtOp::Jmp).idx;
             program->stmt_sym[no_jmp_exit] = no_exit;
             chain_append(program, head, tail, no_jmp_exit);
-            U32 no_exit_stmt = program_add_stmt(program, StmtOp::Label);
+            U32 no_exit_stmt = program_add_stmt(program, StmtOp::Label).idx;
             program->stmt_dst[no_exit_stmt] = no_exit;
             chain_append(program, head, tail, no_exit_stmt);
-            U32 no_jmp_join = program_add_stmt(program, StmtOp::Jmp);
+            U32 no_jmp_join = program_add_stmt(program, StmtOp::Jmp).idx;
             program->stmt_sym[no_jmp_join] = join_lab;
             chain_append(program, head, tail, no_jmp_join);
 
-            U32 join_stmt = program_add_stmt(program, StmtOp::Label);
+            U32 join_stmt = program_add_stmt(program, StmtOp::Label).idx;
             program->stmt_dst[join_stmt] = join_lab;
             chain_append(program, head, tail, join_stmt);
             SymId tmp = fresh_tmp(program, seq);
-            U32 phi = program_add_stmt(program, StmtOp::Phi);
+            U32 phi = program_add_stmt(program, StmtOp::Phi).idx;
             program->stmt_dst[phi] = tmp;
             program->stmt_type[phi] = ir_type(ast->expr_type[at]);
             program->stmt_arg_begin[phi] = program->arg_count;
-            program_add_phi_pred(program, yes_atom, yes_exit);
-            program_add_phi_pred(program, no_atom, no_exit);
+            program_add_phi_pred(program, ir_atom_id(yes_atom), yes_exit);
+            program_add_phi_pred(program, ir_atom_id(no_atom), no_exit);
             program->stmt_arg_count[phi] = 2;
             chain_append(program, head, tail, phi);
-            atom[at] = program_add_local(program, tmp);
+            atom[at] = program_add_local(program, tmp).idx;
             continue;
         }
         SymId tmp = fresh_tmp(program, seq);
-        U32 st = program_add_stmt(program, stmt_op);
+        U32 st = program_add_stmt(program, stmt_op).idx;
         program->stmt_dst[st] = tmp;
         if (ast->expr_a[at] < ast->expr_count) program->stmt_a[st] = atom[ast->expr_a[at]];
         if (ast->expr_b[at] < ast->expr_count) program->stmt_b[st] = atom[ast->expr_b[at]];
@@ -304,7 +304,7 @@ static U32 lower_expr(Ast* ast, Program* program, U32 expr, U32* head, U32* tail
         if (op == static_cast<U8>(ExprOp::Sizeof)) program->stmt_c[st] = static_cast<U32>(ast->expr_payload[at]);
         program->stmt_type[st] = ir_type(ast->expr_type[at]);
         chain_append(program, head, tail, st);
-        atom[at] = program_add_local(program, tmp);
+        atom[at] = program_add_local(program, tmp).idx;
     }
     return atom[expr];
 }
@@ -319,7 +319,7 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
         U32 head = kNone;
         U32 tail = kNone;
         U8 op = ast->stmt_op[i];
-        U32 st = program_add_stmt(program, ir_stmt_op(op));
+        U32 st = program_add_stmt(program, ir_stmt_op(op)).idx;
         if (st == kNone) return Status::Full;
         map[i] = st;
         body[i] = st;
@@ -343,8 +343,8 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
             program->stmt_arg_begin[st] = program->arg_count;
             for (U32 a = 0; a < ast->stmt_arg_count[i]; ++a) {
                 U32 atom = lower_expr(ast, program, ast->arg_expr[ast->stmt_arg_begin[i] + a], &head, &tail, &seq);
-                if (op == static_cast<U8>(AstStmtOp::Phi)) program_add_phi_pred(program, atom, ast->arg_pred[ast->stmt_arg_begin[i] + a]);
-                else program_add_arg(program, atom);
+                if (op == static_cast<U8>(AstStmtOp::Phi)) program_add_phi_pred(program, ir_atom_id(atom), ast->arg_pred[ast->stmt_arg_begin[i] + a]);
+                else program_add_arg(program, ir_atom_id(atom));
             }
             program->stmt_arg_count[st] = ast->stmt_arg_count[i];
         }
@@ -362,7 +362,7 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
             program->stmt_b[st] = map[ast->stmt_b[i]];
             program->stmt_c[st] = map[ast->stmt_c[i]];
         } else if (ast->stmt_op[i] == static_cast<U8>(AstStmtOp::Br)) {
-            if (program_set_br(program, st, ast->stmt_sym[i], ast->stmt_dst[i]) != Status::Ok) return Status::Full;
+            if (program_set_br(program, ir_stmt_id(st), ast->stmt_sym[i], ast->stmt_dst[i]) != Status::Ok) return Status::Full;
         }
     }
     for (U32 r = 0; r < program->routine_count; ++r) program->routine_entry[r] = ast->routine_entry[r] == kNone ? kNone : map[ast->routine_entry[r]];
@@ -403,7 +403,7 @@ static Status resolve_calls(Program* program, ParseError* error) noexcept {
     for (U32 i = 0; i < program->stmt_count; ++i) {
         U8 op = program->stmt_op[i];
         if (op == static_cast<U8>(StmtOp::Call)) {
-            if (program_find_sprite(program, program->stmt_sym[i]) != kNone) {
+            if (program_find_sprite(program, program->stmt_sym[i]).idx != kNone) {
                 if (error != nullptr) {
                     const Char* msg = "sprite calls must use tail";
                     U32 n = 0;
@@ -415,7 +415,7 @@ static Status resolve_calls(Program* program, ParseError* error) noexcept {
                 }
                 return Status::Parse;
             }
-            U32 routine = program_find_routine(program, program->stmt_sym[i]);
+            U32 routine = program_find_routine(program, program->stmt_sym[i]).idx;
             if (routine == kNone) {
                 if (error != nullptr) {
                     error->message[0] = 'u';
@@ -439,7 +439,7 @@ static Status resolve_calls(Program* program, ParseError* error) noexcept {
             }
             program->stmt_c[i] = routine;
         } else if (op == static_cast<U8>(StmtOp::Let) && program->stmt_type[i] == static_cast<U8>(Type::Frame)) {
-            U32 cls = program_find_class(program, program->stmt_sym[i]);
+            U32 cls = program_find_class(program, program->stmt_sym[i]).idx;
             if (cls == kNone) {
                 if (error != nullptr) {
                     const Char* msg = "unknown sprite class";
@@ -454,7 +454,7 @@ static Status resolve_calls(Program* program, ParseError* error) noexcept {
             }
             program->stmt_c[i] = cls;
         } else if (op == static_cast<U8>(StmtOp::Alloc)) {
-            U32 cls = program_find_class(program, program->stmt_sym[i]);
+            U32 cls = program_find_class(program, program->stmt_sym[i]).idx;
             if (cls == kNone) {
                 if (error != nullptr) {
                     const Char* msg = "unknown sprite class";
@@ -469,10 +469,10 @@ static Status resolve_calls(Program* program, ParseError* error) noexcept {
             }
             program->stmt_c[i] = cls;
         } else if (op == static_cast<U8>(StmtOp::Frame) || op == static_cast<U8>(StmtOp::Tail)) {
-            U32 sprite = program_find_sprite(program, program->stmt_sym[i]);
+            U32 sprite = program_find_sprite(program, program->stmt_sym[i]).idx;
             if (sprite == kNone && op == static_cast<U8>(StmtOp::Tail)) {
                 program->stmt_op[i] = static_cast<U8>(StmtOp::TailFrame);
-                program->stmt_a[i] = program_add_local(program, program->stmt_sym[i]);
+                program->stmt_a[i] = program_add_local(program, program->stmt_sym[i]).idx;
                 program->stmt_c[i] = kNone;
                 continue;
             }
@@ -1154,12 +1154,12 @@ static Status typecheck_chain(Program* program, U32 pc, const TypeEnv* env, U8 r
 
 static Status copy_decls(Ast* ast, Program* program) noexcept {
     for (U32 c = 0; c < ast->class_count; ++c) {
-        U32 id = program_add_class(program, ast->class_name[c]);
+        U32 id = program_add_class(program, ast->class_name[c]).idx;
         if (id == kNone) return Status::Full;
         program->class_slot_count[id] = ast->class_slot_count[c];
     }
     for (U32 b = 0; b < ast->buf_count; ++b) {
-        U32 id = program_add_buf(program, ast->buf_name[b]);
+        U32 id = program_add_buf(program, ast->buf_name[b]).idx;
         if (id == kNone) return Status::Full;
         program->buf_bt[id] = ir_bind(ast->buf_bt[b]);
         program->buf_kind[id] = ir_buf_kind(ast->buf_kind[b]);
@@ -1172,7 +1172,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
         program->param_bt[p] = ir_bind(ast->param_bt[p]);
     }
     for (U32 r = 0; r < ast->routine_count; ++r) {
-        U32 id = program_add_routine(program, ast->routine_name[r]);
+        U32 id = program_add_routine(program, ast->routine_name[r]).idx;
         if (id == kNone) return Status::Full;
         program->routine_param_begin[id] = ast->routine_param_begin[r];
         program->routine_param_count[id] = ast->routine_param_count[r];
@@ -1180,7 +1180,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
         program->routine_entry[id] = ast->routine_entry[r];
     }
     for (U32 s = 0; s < ast->sprite_count; ++s) {
-        U32 id = program_add_sprite(program, ast->sprite_name[s]);
+        U32 id = program_add_sprite(program, ast->sprite_name[s]).idx;
         if (id == kNone) return Status::Full;
         program->sprite_param_begin[id] = ast->sprite_param_begin[s];
         program->sprite_param_count[id] = ast->sprite_param_count[s];
@@ -1191,7 +1191,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
         program->sprite_origin[id] = s;
     }
     for (U32 i = 0; i < ast->slot_count; ++i) {
-        if (program_add_slot(program, ast->slot_sprite[i], ast->slot_name[i]) != Status::Ok) return Status::Full;
+        if (program_add_slot(program, ir_sprite_id(ast->slot_sprite[i]), ast->slot_name[i]) != Status::Ok) return Status::Full;
         program->slot_sprite[i] = ast->slot_sprite[i];
         program->slot_owner_name[i] = ast->slot_owner_name[i];
         program->slot_class[i] = ast->slot_class[i];

@@ -34,7 +34,7 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     Status timed = program_bta(st, error);
     if (timed != Status::Ok) return timed;
     SymId main_name = st->program.syms == nullptr ? kNoSym : sym_find(st->program.syms, "main", 4);
-    st->program.main_sprite = program_find_sprite(&st->program, main_name);
+    st->program.main_sprite = program_find_sprite(&st->program, main_name).idx;
     return program_validate(&st->program);
 }
 

@@ -38,6 +38,5 @@ Bool sym_eq(SymId a, SymId b) noexcept;
 Bool sym_none(SymId id) noexcept;
 SymId sym_from_off(U32 off) noexcept;
 U32 name_key(SymId id) noexcept;
-U32 name_avl_key(SymId id) noexcept;
 
 } // namespace pe

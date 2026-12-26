@@ -38,7 +38,7 @@ TEST(Peval, DynamicMainArgResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{8, 0}};
@@ -264,7 +264,7 @@ TEST(Peval, StaticBindSurvivesFrameEntry) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
     ASSERT_NE(slot, pe::kNone);
     pe::Bind bind{};
     bind.slot = slot;
@@ -331,7 +331,7 @@ TEST(Peval, PrintedResidualKeepsFrameSlotBind) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
     ASSERT_NE(slot, pe::kNone);
     pe::Bind bind{};
     bind.slot = slot;
@@ -471,7 +471,7 @@ TEST(Peval, FreshAllocIgnoresMainFrameBind) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
     ASSERT_NE(slot, pe::kNone);
     pe::Bind bind{};
     bind.slot = slot;
@@ -544,7 +544,7 @@ TEST(Peval, SharedCallsDoNotIgnoreBufferWrites) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{9, 0}};
@@ -576,7 +576,7 @@ TEST(Peval, ResidualizedUnfoldDoesNotShareRolledBackCall) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{3, 0}};

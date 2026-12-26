@@ -9,6 +9,42 @@ namespace pe {
 
 struct ScopeGraph;
 
+struct AstExprId {
+    U32 idx;
+};
+
+struct AstStmtId {
+    U32 idx;
+};
+
+struct AstRoutineId {
+    U32 idx;
+};
+
+struct AstSpriteId {
+    U32 idx;
+};
+
+struct AstClassId {
+    U32 idx;
+};
+
+struct AstBufId {
+    U32 idx;
+};
+
+struct AstParamId {
+    U32 idx;
+};
+
+struct AstSlotId {
+    U32 idx;
+};
+
+struct AstArgId {
+    U32 idx;
+};
+
 enum class ExprOp : U8 { Int = 0, Float = 1, Bool = 2, Local = 3, Slot = 4, Add = 5, Sub = 6, Mul = 7, Eq = 8, Lt = 9, Div = 10, Mod = 11, Ne = 12, Gt = 13, Le = 14, Ge = 15, Shl = 16, Shr = 17, BitAnd = 18, BitXor = 19, BitOr = 20, LogAnd = 21, LogOr = 22, Neg = 23, Not = 24, BitNot = 25, Pos = 26, Select = 27, Cast = 28, Sizeof = 29, Comma = 30, Buf = 31 };
 
 inline Bool expr_is_bin(U8 op) noexcept {
@@ -83,14 +119,6 @@ enum class AstType : U8 { Int = 0, Bool = 1, Frame = 2, Addr = 3, I8 = 4, I16 = 
 enum class AstBindTime : U8 { Infer = 0, Static = 1, Dynamic = 2 };
 
 enum class AstBufKind : U8 { Explicit = 0, Lazy = 1, Fixed = 2 };
-
-struct ExpId {
-    U32 idx;
-};
-
-struct AstStmtId {
-    U32 idx;
-};
 
 struct Ast {
     Arena* arena;
@@ -182,26 +210,59 @@ struct Ast {
 };
 
 Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept;
-U32 ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept;
-U32 ast_add_local(Ast* ast, SymId name) noexcept;
-U32 ast_add_stmt(Ast* ast, AstStmtOp op) noexcept;
-Status ast_add_arg(Ast* ast, U32 expr, SymId pred) noexcept;
-U32 ast_add_routine(Ast* ast, SymId name) noexcept;
-U32 ast_add_sprite(Ast* ast, SymId name) noexcept;
-U32 ast_add_class(Ast* ast, SymId name) noexcept;
-U32 ast_add_buf(Ast* ast, SymId name) noexcept;
+AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept;
+AstExprId ast_add_local(Ast* ast, SymId name) noexcept;
+AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept;
+Status ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept;
+AstRoutineId ast_add_routine(Ast* ast, SymId name) noexcept;
+AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept;
+AstClassId ast_add_class(Ast* ast, SymId name) noexcept;
+AstBufId ast_add_buf(Ast* ast, SymId name) noexcept;
 Status ast_add_param(Ast* ast, SymId name) noexcept;
 Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept;
 Status ast_layout_classes(Ast* ast) noexcept;
-U32 ast_find_routine(const Ast* ast, SymId name) noexcept;
-U32 ast_find_sprite(const Ast* ast, SymId name) noexcept;
-U32 ast_find_class(const Ast* ast, SymId name) noexcept;
-U32 ast_find_buf(const Ast* ast, SymId name) noexcept;
-U32 ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept;
+AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept;
+AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept;
+AstClassId ast_find_class(const Ast* ast, SymId name) noexcept;
+AstBufId ast_find_buf(const Ast* ast, SymId name) noexcept;
+AstSlotId ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept;
 Status ast_typecheck(Ast* ast, ParseError* error) noexcept;
-inline U32 exp_idx(ExpId id) noexcept { return id.idx; }
-inline U32 ast_stmt_idx(AstStmtId id) noexcept { return id.idx; }
-inline ExpId exp_id(U32 idx) noexcept { return ExpId{idx}; }
+inline constexpr AstExprId kNoAstExpr{kNone};
+inline constexpr AstStmtId kNoAstStmt{kNone};
+inline constexpr AstRoutineId kNoAstRoutine{kNone};
+inline constexpr AstSpriteId kNoAstSprite{kNone};
+inline constexpr AstClassId kNoAstClass{kNone};
+inline constexpr AstBufId kNoAstBuf{kNone};
+inline constexpr AstParamId kNoAstParam{kNone};
+inline constexpr AstSlotId kNoAstSlot{kNone};
+inline constexpr AstArgId kNoAstArg{kNone};
+inline Bool ast_expr_none(AstExprId id) noexcept { return id.idx == kNone; }
+inline Bool ast_stmt_none(AstStmtId id) noexcept { return id.idx == kNone; }
+inline Bool ast_routine_none(AstRoutineId id) noexcept { return id.idx == kNone; }
+inline Bool ast_sprite_none(AstSpriteId id) noexcept { return id.idx == kNone; }
+inline Bool ast_class_none(AstClassId id) noexcept { return id.idx == kNone; }
+inline Bool ast_buf_none(AstBufId id) noexcept { return id.idx == kNone; }
+inline Bool ast_slot_none(AstSlotId id) noexcept { return id.idx == kNone; }
+inline Bool operator==(AstExprId a, AstExprId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstExprId a, AstExprId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(AstStmtId a, AstStmtId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstStmtId a, AstStmtId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(AstRoutineId a, AstRoutineId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstRoutineId a, AstRoutineId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(AstSpriteId a, AstSpriteId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstSpriteId a, AstSpriteId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(AstClassId a, AstClassId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstClassId a, AstClassId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(AstBufId a, AstBufId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstBufId a, AstBufId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(AstSlotId a, AstSlotId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(AstSlotId a, AstSlotId b) noexcept { return a.idx != b.idx; }
+inline AstExprId ast_expr_id(U32 idx) noexcept { return AstExprId{idx}; }
 inline AstStmtId ast_stmt_id(U32 idx) noexcept { return AstStmtId{idx}; }
+inline AstRoutineId ast_routine_id(U32 idx) noexcept { return AstRoutineId{idx}; }
+inline AstSpriteId ast_sprite_id(U32 idx) noexcept { return AstSpriteId{idx}; }
+inline AstClassId ast_class_id(U32 idx) noexcept { return AstClassId{idx}; }
+inline AstBufId ast_buf_id(U32 idx) noexcept { return AstBufId{idx}; }
+inline AstSlotId ast_slot_id(U32 idx) noexcept { return AstSlotId{idx}; }
 
 } // namespace pe

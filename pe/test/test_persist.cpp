@@ -1,23 +1,23 @@
 #include "pe/api.hpp"
-#include "pe/avl.hpp"
+#include "pe/env.hpp"
 #include "pe/piece.hpp"
 
 #include <cstring>
 #include <gtest/gtest.h>
 
-TEST(Avl, InsertKeepsPreviousRoot) {
+TEST(Env, InsertKeepsPreviousRoot) {
     pe::Arena arena{};
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::AvlTree tree{};
-    ASSERT_EQ(pe::avl_init(&tree, &arena), pe::Status::Ok);
-    pe::U32 root0 = pe::kNone;
-    pe::U32 root1 = pe::kNone;
-    pe::U32 root2 = pe::kNone;
-    ASSERT_EQ(pe::avl_insert(&tree, root0, 1, 10, &root1), pe::Status::Ok);
-    ASSERT_EQ(pe::avl_insert(&tree, root1, 2, 20, &root2), pe::Status::Ok);
-    EXPECT_EQ(pe::avl_find(&tree, root1, 1), 10u);
-    EXPECT_EQ(pe::avl_find(&tree, root1, 2), pe::kNone);
-    EXPECT_EQ(pe::avl_find(&tree, root2, 2), 20u);
+    pe::Env env{};
+    ASSERT_EQ(pe::env_init(&env, &arena), pe::Status::Ok);
+    pe::EnvRoot root0 = pe::kNoEnv;
+    pe::EnvRoot root1 = pe::kNoEnv;
+    pe::EnvRoot root2 = pe::kNoEnv;
+    ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key(1), pe::store_addr(10), &root1), pe::Status::Ok);
+    ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key(2), pe::store_addr(20), &root2), pe::Status::Ok);
+    EXPECT_EQ(pe::env_find(&env, root1, pe::env_key(1)).idx, 10u);
+    EXPECT_TRUE(pe::store_addr_none(pe::env_find(&env, root1, pe::env_key(2))));
+    EXPECT_EQ(pe::env_find(&env, root2, pe::env_key(2)).idx, 20u);
     pe::arena_destroy(&arena);
 }
 

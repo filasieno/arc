@@ -1063,7 +1063,7 @@ static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach
     U32 sprite_n = 0;
     U32 routine_n = 0;
     U32 main = program->main_sprite;
-    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4));
+    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4)).idx;
     if (main < program->sprite_count) {
         reach_sprite[main] = 1;
         sprite_work[sprite_n++] = main;
@@ -1166,7 +1166,7 @@ Status program_bta_tables(Program* program, ParseError* error) noexcept {
     U32 sprite_n = 0;
     U32 routine_n = 0;
     U32 main = program->main_sprite;
-    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4));
+    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4)).idx;
     if (main < program->sprite_count) enqueue_unit(sprite_work, &sprite_n, program->sprite_count, seen_sprite, main);
     U32 guard = 0;
     while ((sprite_n != 0 || routine_n != 0) && guard++ < program->sprite_count + program->routine_count + program->stmt_count + 8u) {
@@ -1503,7 +1503,7 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
         else param_div[i] = static_cast<U8>(BindTime::Static);
     }
     U32 main = program->main_sprite;
-    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4));
+    if (main >= program->sprite_count) main = program_find_sprite(program, sym_find(program->syms, "main", 4)).idx;
     if (main < program->sprite_count) {
         param_div[program->sprite_param_begin[main]] = static_cast<U8>(BindTime::Static);
         U32 value_i = 0;

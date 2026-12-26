@@ -41,8 +41,6 @@ SymId sym_from_off(U32 off) noexcept { return SymId{off}; }
 
 U32 name_key(SymId id) noexcept { return id.off; }
 
-U32 name_avl_key(SymId id) noexcept { return id.off; }
-
 Status sym_init(SymTab* tab, Arena* arena) noexcept {
     if (tab == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(tab, 0, sizeof(SymTab));

@@ -377,10 +377,10 @@ TEST(Parse, ScopeGraphResolvesRoutineName) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     ASSERT_NE(state.ast.names, nullptr);
-    pe::U32 root = state.ast.names->root;
+    pe::ScopeId root = state.ast.names->root;
     pe::SymId name = pe::sym_find(&state.syms, "inc", 3);
-    pe::U32 decl = pe::scope_resolve(&state.ast, root, name, pe::NameNs::Routine);
-    EXPECT_NE(decl, pe::kNone);
+    pe::DefId decl = pe::scope_resolve(&state.ast, root, name, pe::NameNs::Routine);
+    EXPECT_FALSE(pe::def_none(decl));
     pe::arc_close(&state);
 }
 
@@ -457,8 +457,8 @@ TEST(Parse, ClassFieldsComeFromTargetSprites) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     EXPECT_EQ(state.program.class_count, 2u);
-    pe::U32 stream = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "stream", 6));
-    pe::U32 pipe = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "pipe", 4));
+    pe::U32 stream = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "stream", 6)).idx;
+    pe::U32 pipe = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "pipe", 4)).idx;
     ASSERT_NE(stream, pe::kNone);
     ASSERT_NE(pipe, pe::kNone);
     EXPECT_EQ(state.program.class_slot_count[stream], 1u);

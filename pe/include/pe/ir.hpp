@@ -103,19 +103,39 @@ enum StmtFlag : U32 {
     FlagLift = 1024u,
 };
 
-inline U32 demand_flags(U8 bt) noexcept {
-    if (bt == static_cast<U8>(BindTime::Static)) return DemandStatic;
-    if (bt == static_cast<U8>(BindTime::Dynamic)) return DemandDynamic;
-    return 0;
-}
-
-inline Bool stmt_has_flag(U32 flags, U32 bit) noexcept { return (flags & bit) != 0; }
-
-struct AtomId {
+struct IrAtomId {
     U32 idx;
 };
 
-struct StmtId {
+struct IrStmtId {
+    U32 idx;
+};
+
+struct IrRoutineId {
+    U32 idx;
+};
+
+struct IrSpriteId {
+    U32 idx;
+};
+
+struct IrClassId {
+    U32 idx;
+};
+
+struct IrBufId {
+    U32 idx;
+};
+
+struct IrParamId {
+    U32 idx;
+};
+
+struct IrSlotId {
+    U32 idx;
+};
+
+struct IrArgId {
     U32 idx;
 };
 
@@ -219,37 +239,82 @@ struct Bind {
     U8 is_static;
 };
 
-Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept;
-U32 program_find_routine(const Program* program, SymId name) noexcept;
-U32 program_find_sprite(const Program* program, SymId name) noexcept;
-U32 program_find_class(const Program* program, SymId name) noexcept;
-U32 program_find_buf(const Program* program, SymId name) noexcept;
-U32 program_find_slot(const Program* program, SymId sprite_name, SymId var_name) noexcept;
-U32 program_sprite_value_argc(const Program* program, U32 sprite) noexcept;
-U32 program_sprite_value_param(const Program* program, U32 sprite, U32 value_index) noexcept;
+inline U32 demand_flags(U8 bt) noexcept {
+    if (bt == static_cast<U8>(BindTime::Static)) return DemandStatic;
+    if (bt == static_cast<U8>(BindTime::Dynamic)) return DemandDynamic;
+    return 0;
+}
 
-U32 program_add_atom(Program* program, AtomOp op, I64 payload) noexcept;
-U32 program_add_local(Program* program, SymId name) noexcept;
-Void program_set_atom_kind(Program* program, U32 atom, U8 kind) noexcept;
-Void program_set_atom_frame(Program* program, U32 atom, SymId frame) noexcept;
-U32 program_add_stmt(Program* program, StmtOp op) noexcept;
-Status program_add_arg(Program* program, U32 atom) noexcept;
-U32 program_add_routine(Program* program, SymId name) noexcept;
-U32 program_add_sprite(Program* program, SymId name) noexcept;
-U32 program_add_class(Program* program, SymId name) noexcept;
-U32 program_add_buf(Program* program, SymId name) noexcept;
+inline Bool stmt_has_flag(U32 flags, U32 bit) noexcept { return (flags & bit) != 0; }
+
+Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept;
+IrRoutineId program_find_routine(const Program* program, SymId name) noexcept;
+IrSpriteId program_find_sprite(const Program* program, SymId name) noexcept;
+IrClassId program_find_class(const Program* program, SymId name) noexcept;
+IrBufId program_find_buf(const Program* program, SymId name) noexcept;
+IrSlotId program_find_slot(const Program* program, SymId sprite_name, SymId var_name) noexcept;
+U32 program_sprite_value_argc(const Program* program, IrSpriteId sprite) noexcept;
+IrParamId program_sprite_value_param(const Program* program, IrSpriteId sprite, U32 value_index) noexcept;
+
+IrAtomId program_add_atom(Program* program, AtomOp op, I64 payload) noexcept;
+IrAtomId program_add_local(Program* program, SymId name) noexcept;
+Void program_set_atom_kind(Program* program, IrAtomId atom, U8 kind) noexcept;
+Void program_set_atom_frame(Program* program, IrAtomId atom, SymId frame) noexcept;
+IrStmtId program_add_stmt(Program* program, StmtOp op) noexcept;
+Status program_add_arg(Program* program, IrAtomId atom) noexcept;
+IrRoutineId program_add_routine(Program* program, SymId name) noexcept;
+IrSpriteId program_add_sprite(Program* program, SymId name) noexcept;
+IrClassId program_add_class(Program* program, SymId name) noexcept;
+IrBufId program_add_buf(Program* program, SymId name) noexcept;
 Status program_add_param(Program* program, SymId name) noexcept;
-Status program_add_slot(Program* program, U32 sprite, SymId var_name) noexcept;
+Status program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
 Status program_layout_classes(Program* program) noexcept;
-Status program_add_phi_arg(Program* program, U32 atom, U32 pred) noexcept;
-Status program_add_phi_pred(Program* program, U32 atom, SymId pred) noexcept;
-Status program_set_br(Program* program, U32 br, SymId then_name, SymId else_name) noexcept;
+Status program_add_phi_arg(Program* program, IrAtomId atom, IrStmtId pred) noexcept;
+Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcept;
+Status program_set_br(Program* program, IrStmtId br, SymId then_name, SymId else_name) noexcept;
 
 Status program_validate(const Program* program) noexcept;
 Status program_check(Program* program) noexcept;
-inline U32 atom_idx(AtomId id) noexcept { return id.idx; }
-inline U32 stmt_idx(StmtId id) noexcept { return id.idx; }
-inline AtomId atom_id(U32 idx) noexcept { return AtomId{idx}; }
-inline StmtId stmt_id(U32 idx) noexcept { return StmtId{idx}; }
+inline constexpr IrAtomId kNoIrAtom{kNone};
+inline constexpr IrStmtId kNoIrStmt{kNone};
+inline constexpr IrRoutineId kNoIrRoutine{kNone};
+inline constexpr IrSpriteId kNoIrSprite{kNone};
+inline constexpr IrClassId kNoIrClass{kNone};
+inline constexpr IrBufId kNoIrBuf{kNone};
+inline constexpr IrParamId kNoIrParam{kNone};
+inline constexpr IrSlotId kNoIrSlot{kNone};
+inline constexpr IrArgId kNoIrArg{kNone};
+inline Bool ir_atom_none(IrAtomId id) noexcept { return id.idx == kNone; }
+inline Bool ir_stmt_none(IrStmtId id) noexcept { return id.idx == kNone; }
+inline Bool ir_routine_none(IrRoutineId id) noexcept { return id.idx == kNone; }
+inline Bool ir_sprite_none(IrSpriteId id) noexcept { return id.idx == kNone; }
+inline Bool ir_class_none(IrClassId id) noexcept { return id.idx == kNone; }
+inline Bool ir_buf_none(IrBufId id) noexcept { return id.idx == kNone; }
+inline Bool ir_param_none(IrParamId id) noexcept { return id.idx == kNone; }
+inline Bool ir_slot_none(IrSlotId id) noexcept { return id.idx == kNone; }
+inline Bool operator==(IrAtomId a, IrAtomId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrAtomId a, IrAtomId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrStmtId a, IrStmtId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrStmtId a, IrStmtId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrRoutineId a, IrRoutineId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrRoutineId a, IrRoutineId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrSpriteId a, IrSpriteId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrSpriteId a, IrSpriteId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrClassId a, IrClassId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrClassId a, IrClassId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrBufId a, IrBufId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrBufId a, IrBufId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrParamId a, IrParamId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrParamId a, IrParamId b) noexcept { return a.idx != b.idx; }
+inline Bool operator==(IrSlotId a, IrSlotId b) noexcept { return a.idx == b.idx; }
+inline Bool operator!=(IrSlotId a, IrSlotId b) noexcept { return a.idx != b.idx; }
+inline IrAtomId ir_atom_id(U32 idx) noexcept { return IrAtomId{idx}; }
+inline IrStmtId ir_stmt_id(U32 idx) noexcept { return IrStmtId{idx}; }
+inline IrRoutineId ir_routine_id(U32 idx) noexcept { return IrRoutineId{idx}; }
+inline IrSpriteId ir_sprite_id(U32 idx) noexcept { return IrSpriteId{idx}; }
+inline IrClassId ir_class_id(U32 idx) noexcept { return IrClassId{idx}; }
+inline IrBufId ir_buf_id(U32 idx) noexcept { return IrBufId{idx}; }
+inline IrParamId ir_param_id(U32 idx) noexcept { return IrParamId{idx}; }
+inline IrSlotId ir_slot_id(U32 idx) noexcept { return IrSlotId{idx}; }
 
 } // namespace pe

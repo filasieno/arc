@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pe/env.hpp"
 #include "pe/ir.hpp"
 #include "pe/num.hpp"
 #include "pe/sym.hpp"
@@ -16,7 +17,7 @@ struct Kont {
     U32 unit;
     U32 pc;
     SymId dst_local;
-    U32 env_begin;
+    EnvRoot env_begin;
     U32 env_count;
 };
 
@@ -28,7 +29,7 @@ struct Cesk {
     U32 unit;
     U32 pc;
 
-    U32 env_root;
+    EnvRoot env_root;
     U32 env_count;
     SymId* env_name;
     U32* env_addr;
