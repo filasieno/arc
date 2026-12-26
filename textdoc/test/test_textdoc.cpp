@@ -9,7 +9,13 @@
 
 using namespace textdoc;
 
-static ArcState* fresh() { return arc_state_create(); }
+static constexpr U64 kTestArenaBytes = 10ull * 1024ull * 1024ull;
+
+static ArcState* fresh() {
+    ArcState* state = arc_state_create_cap(kTestArenaBytes);
+    arc_state_prefault(state);
+    return state;
+}
 
 static void open_text(ArcState* state, const char* text) {
     store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, strlen(text), strlen(text));

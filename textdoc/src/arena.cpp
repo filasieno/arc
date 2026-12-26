@@ -16,6 +16,7 @@ struct Arena {
     ArenaBlock* current;
     ArenaBlock* blocks;
     U64 used;
+    U64 block_cap;
 };
 
 static U64 align_up(U64 value, U64 align) {
@@ -44,11 +45,12 @@ static void arena_block_destroy(ArenaBlock* block) {
     munmap(block, 4096);
 }
 
-Arena* arena_create() {
+Arena* arena_create_cap(U64 cap) {
     void* meta = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (meta == MAP_FAILED) return nullptr;
     Arena* arena = (Arena*)meta;
-    ArenaBlock* block = arena_block_create(64ull * 1024ull * 1024ull);
+    if (cap < 4096) cap = 4096;
+    ArenaBlock* block = arena_block_create(cap);
     if (!block) {
         munmap(meta, 4096);
         return nullptr;
@@ -56,7 +58,20 @@ Arena* arena_create() {
     arena->current = block;
     arena->blocks = block;
     arena->used = 0;
+    arena->block_cap = cap;
     return arena;
+}
+
+Arena* arena_create() {
+    return arena_create_cap(64ull * 1024ull * 1024ull);
+}
+
+void arena_prefault(Arena* arena) {
+    if (!arena) return;
+    for (ArenaBlock* block = arena->blocks; block; block = block->next) {
+        for (U64 i = 0; i < block->cap; i += 4096) block->base[i] = block->base[i];
+        if (block->cap) block->base[block->cap - 1] = block->base[block->cap - 1];
+    }
 }
 
 void arena_destroy(Arena* arena) {
@@ -76,7 +91,7 @@ void* arena_alloc(Arena* arena, U64 size, U64 align) {
     U64 start = align_up(block->used, align);
     U64 end = start + size;
     if (end > block->cap) {
-        U64 new_cap = 64ull * 1024ull * 1024ull;
+        U64 new_cap = arena->block_cap ? arena->block_cap : 64ull * 1024ull * 1024ull;
         U64 need = size + align;
         while (need > new_cap) new_cap *= 2;
         ArenaBlock* next = arena_block_create(new_cap);

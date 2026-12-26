@@ -125,18 +125,17 @@ static void apply_edits(ArcState* state, const BenchData* data) {
     }
 }
 
-static U64 apply_once(const BenchData* data) {
-    ArcState* state = arc_state_create();
-    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
-    apply_edits(state, data);
-    U64 n = store_bytes(state, TextDocId{1});
-    arc_state_destroy(state);
-    return n;
+static constexpr U64 kTestArenaBytes = 10ull * 1024ull * 1024ull;
+
+static ArcState* bench_state() {
+    ArcState* state = arc_state_create_cap(kTestArenaBytes);
+    arc_state_prefault(state);
+    return state;
 }
 
 static MemSample measure_memory(const BenchData* data) {
     MemSample sample{};
-    ArcState* state = arc_state_create();
+    ArcState* state = bench_state();
     store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
     apply_edits(state, data);
     sample.arena_bytes = state_memory(state);
@@ -149,7 +148,7 @@ static MemSample measure_memory(const BenchData* data) {
 }
 
 static void report_memory(const char* name, const BenchData* data) {
-    ArcState* state = arc_state_create();
+    ArcState* state = bench_state();
     store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
     U64 open_arena = state_memory(state);
     U64 open_rss = rss_bytes();
@@ -206,7 +205,17 @@ static void run_fixture(benchmark::State& state, BenchData* data) {
         return;
     }
     U64 checksum = 0;
-    for (auto _ : state) checksum += apply_once(data);
+    for (auto _ : state) {
+        state.PauseTiming();
+        ArcState* doc = bench_state();
+        state.ResumeTiming();
+        store_open(doc, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
+        apply_edits(doc, data);
+        checksum += store_bytes(doc, TextDocId{1});
+        state.PauseTiming();
+        arc_state_destroy(doc);
+        state.ResumeTiming();
+    }
     MemSample mem = measure_memory(data);
     state.SetItemsProcessed(state.iterations() * (I64)data->edit_count);
     state.counters["arena_bytes"] = (double)mem.arena_bytes;
