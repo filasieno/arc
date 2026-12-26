@@ -100,6 +100,15 @@ static JsonValue* parse_number(Parser* p) {
         n = n * 10 + (p->s[p->i] - '0');
         p->i++;
     }
+    if (p->i < p->n && p->s[p->i] == '.') {
+        p->i++;
+        while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9') p->i++;
+    }
+    if (p->i < p->n && (p->s[p->i] == 'e' || p->s[p->i] == 'E')) {
+        p->i++;
+        if (p->i < p->n && (p->s[p->i] == '+' || p->s[p->i] == '-')) p->i++;
+        while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9') p->i++;
+    }
     JsonValue* v = make(p, JsonKind::Number);
     v->num = sign * n;
     return v;

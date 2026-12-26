@@ -44,8 +44,11 @@ test: all oracle-deps
 
 bench: all oracle-deps build/bench_textdoc
 	node harness/gen-bench-edits.mjs
-	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
+	node harness/gen-bench-20k.mjs
+	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=Thousand
+	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=TwentyK
 	node harness/bench-oracle.mjs
+	node --expose-gc harness/bench-oracle.mjs bench/edits-20k-multiline-deletes.json
 
 clean:
 	rm -rf build
