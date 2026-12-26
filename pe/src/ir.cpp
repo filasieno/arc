@@ -196,7 +196,7 @@ Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcep
     IrArgId arg = program_add_arg(program, atom);
     if (ir_arg_none(arg)) return Status::Full;
     program->arg_pred_name[IrStore::arg(arg)] = pred;
-    program->arg_pred[IrStore::arg(arg)] = pred.off;
+    program->arg_pred[IrStore::arg(arg)] = id_none();
     return Status::Ok;
 }
 

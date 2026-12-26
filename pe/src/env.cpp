@@ -1,4 +1,6 @@
 #include "pe/env.hpp"
+#include "pe/ir.hpp"
+#include "pe/sym.hpp"
 
 namespace pe {
 
@@ -117,6 +119,12 @@ Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* n
 }
 
 U32 env_count(const Env* env) noexcept { return env == nullptr ? 0 : env->count; }
+
+EnvKey env_key_sym(SymId name) noexcept { return env_key(name_key(name)); }
+
+EnvKey env_key_slot(IrSlotId slot) noexcept { return env_key(ir_slot_key(slot)); }
+
+U32 store_addr_get(StoreAddr addr) noexcept { return addr.idx; }
 
 EnvNode env_node(const Env* env, EnvRoot root) noexcept {
     EnvNode empty{};

@@ -121,8 +121,8 @@ static Void mark_dynamic(ArcState* state, const Char* name, Bind* binds, U32* bi
     U32 len = cstr_len(name);
     while (dot < len && name[dot] != '.') ++dot;
     if (dot < len) {
-        SymId sname = sym_find(state->program.syms, name, dot);
-        SymId vname = sym_find(state->program.syms, name + dot + 1u, len - dot - 1u);
+        SymId sname = sym_find(program_syms(&state->program), name, dot);
+        SymId vname = sym_find(program_syms(&state->program), name + dot + 1u, len - dot - 1u);
         IrSlotId slot = program_find_slot(&state->program, sname, vname);
         if (!ir_slot_none(slot) && *bind_n < 32) {
             binds[*bind_n].slot = slot;
@@ -133,7 +133,7 @@ static Void mark_dynamic(ArcState* state, const Char* name, Bind* binds, U32* bi
         }
         return;
     }
-    SymId pname = sym_find(state->program.syms, name, len);
+    SymId pname = sym_find(program_syms(&state->program), name, len);
     for (U32 p = 0; p < main_n; ++p) {
         IrParamId at = program_sprite_value_param(&state->program, ir_main_sprite(&state->program), p);
         SymId id = ir_param_none(at) ? SymId{0xffffffffu} : ir_param_name(&state->program, at);
@@ -229,8 +229,8 @@ int main(int argc, char** argv) {
                 U32 dot = 0;
                 while (dot < eq && spec[dot] != '.') ++dot;
                 if (dot < eq) {
-                    SymId sname = sym_find(state.program.syms, spec, dot);
-                    SymId vname = sym_find(state.program.syms, spec + dot + 1u, eq - dot - 1u);
+                    SymId sname = sym_find(program_syms(&state.program), spec, dot);
+                    SymId vname = sym_find(program_syms(&state.program), spec + dot + 1u, eq - dot - 1u);
                     IrSlotId slot = program_find_slot(&state.program, sname, vname);
                     if (!ir_slot_none(slot) && bind_n < 32) {
                         I64 v = 0;
@@ -247,7 +247,7 @@ int main(int argc, char** argv) {
                         ++bind_n;
                     }
                 } else {
-                    SymId pname = sym_find(state.program.syms, spec, eq);
+                    SymId pname = sym_find(program_syms(&state.program), spec, eq);
                     for (U32 p = 0; p < main_n; ++p) {
                         IrParamId at = program_sprite_value_param(&state.program, ir_main_sprite(&state.program), p);
                         SymId id = ir_param_none(at) ? SymId{0xffffffffu} : ir_param_name(&state.program, at);

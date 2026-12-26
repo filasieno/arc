@@ -329,7 +329,7 @@ static SymId dst_find(const Program* dst, const Char* text, U32 len) noexcept {
 static SymId dst_intern_src(Pe* pe, SymId src_name) noexcept {
     const Program* src = pe->src;
     if (src == nullptr || program_syms(src) == nullptr || sym_none(src_name)) return SymId{0xffffffffu};
-    if (sym_index(program_syms(src), src_name) == id_none()) return SymId{0xffffffffu};
+    if (sym_none(src_name) || sym_len(program_syms(src), src_name) == 0) return SymId{0xffffffffu};
     return dst_intern(pe->dst, sym_text(program_syms(src), src_name), sym_len(program_syms(src), src_name));
 }
 
@@ -386,8 +386,8 @@ static IrAtomId pe_slot_atom(Pe* pe, IrSlotId src_slot, SymId frame_name) noexce
 static IrAtomId pe_dst_frame_atom(Pe* pe) noexcept;
 
 static AbsVal local_get(Pe* pe, SymId name) noexcept {
-    StoreAddr found = env_find(&pe->env, pe->env_root, env_key(name_key(name)));
-    U32 addr = found.idx;
+    StoreAddr found = env_find(&pe->env, pe->env_root, env_key_sym(name));
+    U32 addr = store_addr_get(found);
     if (store_addr_none(found)) {
         pe->status = Status::Runtime;
         return abs_int(0);
@@ -399,19 +399,19 @@ static AbsVal local_get(Pe* pe, SymId name) noexcept {
     }
     AbsVal v = cell_abs(cell);
     if (!abs_static(v)) v.atom = pe_atom_at(pe, addr);
-    StoreAddr inst = env_find(&pe->env, pe->frame_local_root, env_key(name_key(name)));
-    if (!store_addr_none(inst)) return abs_frame(inst.idx, v.atom);
+    StoreAddr inst = env_find(&pe->env, pe->frame_local_root, env_key_sym(name));
+    if (!store_addr_none(inst)) return abs_frame(store_addr_get(inst), v.atom);
     return v;
 }
 
 static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     U32 addr = 0;
-    EnvRoot next = EnvRoot{0xffffffffu};
+    EnvRoot next = env_root_none();
     AbsVal stored = val;
     if (val.op == static_cast<U8>(AbsOp::Frame)) {
         if (ir_atom_none(stored.atom)) stored.atom = program_add_local(pe->dst, dst_intern_src(pe, name));
         stored.op = static_cast<U8>(AbsOp::Dynamic);
-        if (env_insert(&pe->env, pe->frame_local_root, env_key(name_key(name)), store_addr(static_cast<U32>(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
+        if (env_insert(&pe->env, pe->frame_local_root, env_key_sym(name), store_addr(static_cast<U32>(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
             pe->status = Status::Full;
             return;
         }
@@ -424,7 +424,7 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     }
     pe->piece_root = piece_next;
     pe_note_atom(pe, addr, stored.atom);
-    if (env_insert(&pe->env, pe->env_root, env_key(name_key(name)), store_addr(addr), &next) != Status::Ok) {
+    if (env_insert(&pe->env, pe->env_root, env_key_sym(name), store_addr(addr), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
@@ -435,8 +435,8 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
 static Status pe_bind_sprite_slots(Pe* pe, IrSpriteId sprite) noexcept {
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         if (ir_slot_sprite(pe->src, slot) != sprite) continue;
-        EnvRoot next = EnvRoot{0xffffffffu};
-        if (env_insert(&pe->env, pe->env_root, env_key(pe_slot_key(slot)), store_addr(pe->frame_base + ir_slot_offset(pe->src, slot)), &next) != Status::Ok) return Status::Full;
+        EnvRoot next = env_root_none();
+        if (env_insert(&pe->env, pe->env_root, env_key_slot(slot), store_addr(pe->frame_base + ir_slot_offset(pe->src, slot)), &next) != Status::Ok) return Status::Full;
         pe->env_root = next;
     }
     return Status::Ok;
@@ -897,7 +897,12 @@ static Status pe_enqueue_block(Pe* pe, IrStmtId pc, IrStmtId patch_stmt, U8 patc
 
 static U32 key_hash(const Program* src, IrSpriteId sprite, const AbsVal* slots, const AbsVal* extras, U32 extra_n) noexcept {
     SymId sprite_name = ir_sprite_name(src, sprite);
-    U32 h = hash_mix(2166136261u, sprite_name.off);
+    U32 h = 2166136261u;
+    if (program_syms(src) != nullptr && !sym_none(sprite_name)) {
+        const Char* text = sym_text(program_syms(src), sprite_name);
+        U32 n = sym_len(program_syms(src), sprite_name);
+        for (U32 i = 0; i < n; ++i) h = hash_mix(h, static_cast<U8>(text[i]));
+    }
     for (IrSlotId slot = ir_slot_first(src); !ir_slot_none(slot); slot = ir_next_slot(src, slot)) {
         AbsVal value{};
         ir_slot_load(slots, sizeof(AbsVal), slot, &value);
@@ -1214,8 +1219,8 @@ static IrSpriteId pe_begin_sprite(Pe* pe, IrSpriteId sprite, const AbsVal* extra
     finish.saved_tail = pe->emit_tail;
     finish.label_copy = pe->residual_label;
     pe->sprite = sprite;
-    pe->env_root = EnvRoot{0xffffffffu};
-    pe->frame_local_root = EnvRoot{0xffffffffu};
+    pe->env_root = env_root_none();
+    pe->frame_local_root = env_root_none();
     pe->local_count = 0;
     IrSlotId* saved_map = pe->slot_map;
     IrSpriteId saved_residual = pe->residual_unit;
@@ -1351,7 +1356,13 @@ static AbsVal emit_residual_call(Pe* pe, IrRoutineId routine, const AbsVal* args
         pe->status = Status::Full;
         return abs_dyn(IrAtomId{});
     }
-    U32 hash = hash_mix(2166136261u, ir_routine_name(pe->src, routine).off);
+    U32 hash = 2166136261u;
+    SymId routine_name = ir_routine_name(pe->src, routine);
+    if (program_syms(pe->src) != nullptr && !sym_none(routine_name)) {
+        const Char* text = sym_text(program_syms(pe->src), routine_name);
+        U32 n = sym_len(program_syms(pe->src), routine_name);
+        for (U32 i = 0; i < n; ++i) hash = hash_mix(hash, static_cast<U8>(text[i]));
+    }
     for (U32 a = 0; a < argc; ++a) {
         atoms[a] = residual_atom(pe, force_dyn(pe, args[a]));
         hash = hash_mix(hash, args[a].op);
@@ -1466,7 +1477,7 @@ static Void pe_begin_routine(Pe* pe, IrRoutineId routine, const AbsVal* args, U3
     finish.routine = routine;
     finish.extras = const_cast<AbsVal*>(args);
     finish.extra_n = argc;
-    pe->env_root = EnvRoot{0xffffffffu};
+    pe->env_root = env_root_none();
     pe->local_count = 0;
     pe->pred_label = IrStmtId{};
     pe->cur_label = IrStmtId{};
@@ -2878,9 +2889,9 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     pe.slots = static_cast<AbsVal*>(arena_alloc(arena, sizeof(AbsVal) * (ir_slot_count(program) + 1u), alignof(AbsVal)));
     if (pe.slots == nullptr) return Status::Full;
     if (env_init(&pe.env, arena) != Status::Ok || piece_init(&pe.store, arena) != Status::Ok) return Status::Full;
-    pe.env_root = EnvRoot{0xffffffffu};
+    pe.env_root = env_root_none();
     pe.piece_root = id_none();
-    pe.frame_local_root = EnvRoot{0xffffffffu};
+    pe.frame_local_root = env_root_none();
     pe.frame_base = 0;
     pe.sprite = ir_main_sprite(program);
     for (IrClassId cls = ir_class_first(program); !ir_class_none(cls); cls = ir_next_class(program, cls)) {

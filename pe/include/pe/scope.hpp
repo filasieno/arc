@@ -163,6 +163,7 @@ ScopeId use_scope(const ScopeGraph* graph, UseId id) noexcept;
 SymId use_name(const ScopeGraph* graph, UseId id) noexcept;
 U8 use_ns(const ScopeGraph* graph, UseId id) noexcept;
 DefId use_decl(const ScopeGraph* graph, UseId id) noexcept;
+Void use_set_decl(ScopeGraph* graph, UseId id, DefId decl) noexcept;
 ScopeId scope_parent(const ScopeGraph* graph, ScopeId id) noexcept;
 DefId def_next_in_scope(const ScopeGraph* graph, DefId id) noexcept;
 SymId def_name(const ScopeGraph* graph, DefId id) noexcept;

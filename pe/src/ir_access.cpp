@@ -276,16 +276,46 @@ IrSlotId ir_sprite_slot_next(const Program* program, IrSpriteId sprite, IrSlotId
 }
 Status ir_stmt_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->stmt_count); }
 Status ir_atom_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->atom_count); }
+Status ir_slot_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->slot_count); }
+Status ir_param_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->param_count); }
+Status ir_buf_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->buf_count); }
+Status ir_sprite_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->sprite_count); }
+Status ir_routine_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->routine_count); }
 Void ir_stmt_bits_mark(IdBitSet* set, IrStmtId id) noexcept { id_bitset_mark_raw(set, IrStore::stmt(id)); }
 Bool ir_stmt_bits_marked(const IdBitSet* set, IrStmtId id) noexcept { return id_bitset_marked_raw(set, IrStore::stmt(id)); }
 Void ir_atom_bits_mark(IdBitSet* set, IrAtomId id) noexcept { id_bitset_mark_raw(set, IrStore::atom(id)); }
 Bool ir_atom_bits_marked(const IdBitSet* set, IrAtomId id) noexcept { return id_bitset_marked_raw(set, IrStore::atom(id)); }
+Void ir_slot_bits_mark(IdBitSet* set, IrSlotId id) noexcept { id_bitset_mark_raw(set, IrStore::slot(id)); }
+Bool ir_slot_bits_marked(const IdBitSet* set, IrSlotId id) noexcept { return id_bitset_marked_raw(set, IrStore::slot(id)); }
+Void ir_param_bits_mark(IdBitSet* set, IrParamId id) noexcept { id_bitset_mark_raw(set, IrStore::param(id)); }
+Bool ir_param_bits_marked(const IdBitSet* set, IrParamId id) noexcept { return id_bitset_marked_raw(set, IrStore::param(id)); }
+Void ir_buf_bits_mark(IdBitSet* set, IrBufId id) noexcept { id_bitset_mark_raw(set, IrStore::buf(id)); }
+Bool ir_buf_bits_marked(const IdBitSet* set, IrBufId id) noexcept { return id_bitset_marked_raw(set, IrStore::buf(id)); }
+Void ir_sprite_bits_mark(IdBitSet* set, IrSpriteId id) noexcept { id_bitset_mark_raw(set, IrStore::sprite(id)); }
+Bool ir_sprite_bits_marked(const IdBitSet* set, IrSpriteId id) noexcept { return id_bitset_marked_raw(set, IrStore::sprite(id)); }
+Void ir_routine_bits_mark(IdBitSet* set, IrRoutineId id) noexcept { id_bitset_mark_raw(set, IrStore::routine(id)); }
+Bool ir_routine_bits_marked(const IdBitSet* set, IrRoutineId id) noexcept { return id_bitset_marked_raw(set, IrStore::routine(id)); }
 Status ir_stmt_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->stmt_count); }
 Status ir_atom_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->atom_count); }
+Status ir_slot_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->slot_count); }
+Status ir_param_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->param_count); }
+Status ir_buf_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->buf_count); }
+Status ir_sprite_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->sprite_count); }
+Status ir_routine_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->routine_count); }
 Void ir_stmt_map_set(IdMap* map, IrStmtId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::stmt(id), value); }
 Void ir_stmt_map_get(const IdMap* map, IrStmtId id, Void* value) noexcept { id_map_get_raw(map, IrStore::stmt(id), value); }
 Void ir_atom_map_set(IdMap* map, IrAtomId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::atom(id), value); }
 Void ir_atom_map_get(const IdMap* map, IrAtomId id, Void* value) noexcept { id_map_get_raw(map, IrStore::atom(id), value); }
+Void ir_slot_map_set(IdMap* map, IrSlotId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::slot(id), value); }
+Void ir_slot_map_get(const IdMap* map, IrSlotId id, Void* value) noexcept { id_map_get_raw(map, IrStore::slot(id), value); }
+Void ir_param_map_set(IdMap* map, IrParamId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::param(id), value); }
+Void ir_param_map_get(const IdMap* map, IrParamId id, Void* value) noexcept { id_map_get_raw(map, IrStore::param(id), value); }
+Void ir_buf_map_set(IdMap* map, IrBufId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::buf(id), value); }
+Void ir_buf_map_get(const IdMap* map, IrBufId id, Void* value) noexcept { id_map_get_raw(map, IrStore::buf(id), value); }
+Void ir_sprite_map_set(IdMap* map, IrSpriteId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::sprite(id), value); }
+Void ir_sprite_map_get(const IdMap* map, IrSpriteId id, Void* value) noexcept { id_map_get_raw(map, IrStore::sprite(id), value); }
+Void ir_routine_map_set(IdMap* map, IrRoutineId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::routine(id), value); }
+Void ir_routine_map_get(const IdMap* map, IrRoutineId id, Void* value) noexcept { id_map_get_raw(map, IrStore::routine(id), value); }
 Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept {
     if (program == nullptr) return Status::BadArg;
     if (stmt_count > program->stmt_count || arg_count > program->arg_count || atom_count > program->atom_count) return Status::BadArg;

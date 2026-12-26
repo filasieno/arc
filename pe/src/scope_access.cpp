@@ -47,6 +47,7 @@ ScopeId use_scope(const ScopeGraph* graph, UseId id) noexcept { return use_live(
 SymId use_name(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_name[ScopeStore::use(id)] : SymId{0xffffffffu}; }
 U8 use_ns(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_ns[ScopeStore::use(id)] : 0; }
 DefId use_decl(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_decl[ScopeStore::use(id)] : DefId{}; }
+Void use_set_decl(ScopeGraph* graph, UseId id, DefId decl) noexcept { if (use_live(graph, id)) graph->ref_decl[ScopeStore::use(id)] = decl; }
 ScopeId scope_parent(const ScopeGraph* graph, ScopeId id) noexcept { return scope_live(graph, id) ? graph->scope_parent[ScopeStore::scope(id)] : ScopeId{}; }
 DefId def_next_in_scope(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_next[ScopeStore::def(id)] : DefId{}; }
 SymId def_name(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_name[ScopeStore::def(id)] : SymId{0xffffffffu}; }

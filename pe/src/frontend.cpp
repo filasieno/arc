@@ -1129,7 +1129,7 @@ struct PendingSlot {
 };
 
 Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
-    if (st == nullptr || src == nullptr || st->ast.syms == nullptr) return Status::BadArg;
+    if (st == nullptr || src == nullptr || ast_syms(&st->ast) == nullptr) return Status::BadArg;
     Ast* ast = &st->ast;
     Parser p{};
     p.ast = ast;

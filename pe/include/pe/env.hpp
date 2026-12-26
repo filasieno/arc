@@ -4,6 +4,9 @@
 
 namespace pe {
 
+struct SymId;
+struct IrSlotId;
+
 struct EnvRoot {
     U32 idx;
 };
@@ -48,5 +51,9 @@ inline Bool operator!=(StoreAddr a, StoreAddr b) noexcept { return a.idx != b.id
 inline EnvRoot env_root(U32 idx) noexcept { return EnvRoot{idx}; }
 inline EnvKey env_key(U32 bits) noexcept { return EnvKey{bits}; }
 inline StoreAddr store_addr(U32 idx) noexcept { return StoreAddr{idx}; }
+inline EnvRoot env_root_none() noexcept { return EnvRoot{id_none()}; }
+EnvKey env_key_sym(SymId name) noexcept;
+EnvKey env_key_slot(IrSlotId slot) noexcept;
+U32 store_addr_get(StoreAddr addr) noexcept;
 
 } // namespace pe
