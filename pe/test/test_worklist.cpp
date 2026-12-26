@@ -10,10 +10,10 @@ TEST(Worklist, MainSeedsPendingSpecialization) {
                       "sprite main(stream frame) {\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    EXPECT_EQ(residual.sprite_count, 1u);
+    EXPECT_EQ(pe::ir_sprite_count(&residual), 1u);
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -34,20 +34,20 @@ TEST(Worklist, MarkedTailReusesResidualUnit) {
                       "    tail loop(frame, k);\n"
                       "  }\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::U32 loop_units = 0;
-    for (pe::U32 i = 0; i < residual.sprite_count; ++i) {
-        if (residual.sprite_origin[i] != residual.main_sprite) ++loop_units;
+    for (pe::IrSpriteId i = pe::ir_sprite_first(&residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(&residual, i)) {
+        if (pe::ir_sprite_origin(&residual, i) != pe::ir_main_sprite(&residual)) ++loop_units;
     }
     EXPECT_EQ(loop_units, 1u);
     pe::Value args[1] = {{3, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, pe::arc_program(&state), args, 1, &source), pe::Status::Ok);
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, specialized.data);
     pe::arc_close(&state);
@@ -66,14 +66,14 @@ TEST(Worklist, PolyvariantStaticArgsMakeDistinctUnits) {
                       "  worker.v = k;\n"
                       "  halt worker.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::U32 workers = 0;
-    for (pe::U32 i = 0; i < residual.sprite_count; ++i) {
-        if (i != residual.main_sprite) ++workers;
+    for (pe::IrSpriteId i = pe::ir_sprite_first(&residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(&residual, i)) {
+        if (i != pe::ir_main_sprite(&residual)) ++workers;
     }
     EXPECT_EQ(workers, 2u);
     pe::Value args[1] = {{0, 0}};
@@ -94,7 +94,7 @@ TEST(Worklist, DynamicBranchSpecializesBothSuccessors) {
                       "  if n = 0 then halt 1;\n"
                       "  else halt 2;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
@@ -102,12 +102,12 @@ TEST(Worklist, DynamicBranchSpecializesBothSuccessors) {
     pe::Value args[1] = {{0, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, pe::arc_program(&state), args, 1, &source), pe::Status::Ok);
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 1);
     EXPECT_EQ(specialized.data, source.data);
     args[0].data = 5;
-    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, pe::arc_program(&state), args, 1, &source), pe::Status::Ok);
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 2);
     EXPECT_EQ(specialized.data, source.data);
@@ -132,12 +132,12 @@ TEST(Worklist, DynamicBranchEnqueuesBothCallees) {
                       "  right.v = 2;\n"
                       "  halt right.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
-    EXPECT_EQ(residual.sprite_count, 3u);
+    EXPECT_EQ(pe::ir_sprite_count(&residual), 3u);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
     ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
@@ -158,9 +158,9 @@ TEST(Worklist, UnreachableSpriteIsAbsentFromResidual) {
                       "sprite unused(stream frame) {\n"
                       "  halt 9;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    EXPECT_EQ(residual.sprite_count, 1u);
+    EXPECT_EQ(pe::ir_sprite_count(&residual), 1u);
     pe::arc_close(&state);
 }

@@ -58,4 +58,11 @@ Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const Abs
     return pe_specialize(st, binds, bind_count, main_args, main_argc, residual);
 }
 
+Arena* arc_arena(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->arena; }
+SymTab* arc_syms(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->syms; }
+Ast* arc_ast(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->ast; }
+Program* arc_program(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->program; }
+ParseError* arc_error(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->error; }
+ScopeGraph* arc_scopes(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->scopes; }
+
 } // namespace pe

@@ -39,5 +39,11 @@ Status arc_load(ArcState* st, const Char* src, U32 len) noexcept;
 Status arc_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept;
 Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept;
 Status arc_source(const ArcState* st, U32 root, Char* out, U32 cap, U32* len) noexcept;
+Arena* arc_arena(ArcState* st) noexcept;
+SymTab* arc_syms(ArcState* st) noexcept;
+Ast* arc_ast(ArcState* st) noexcept;
+Program* arc_program(ArcState* st) noexcept;
+ParseError* arc_error(ArcState* st) noexcept;
+ScopeGraph* arc_scopes(ArcState* st) noexcept;
 
 } // namespace pe

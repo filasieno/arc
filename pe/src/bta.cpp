@@ -1,7 +1,7 @@
 #include "pe/api.hpp"
 #include "pe/bta.hpp"
+#include "pe/mem.hpp"
 #include "pe/sym.hpp"
-#include "ir_store.hpp"
 
 namespace pe {
 
@@ -18,7 +18,7 @@ namespace pe {
 enum class Bt : U8 { Static = 0, Dynamic = 1 };
 
 struct BtaJobs {
-    U32* ids[static_cast<U32>(StmtOp::Count)];
+    IrStmtId* ids[static_cast<U32>(StmtOp::Count)];
     U32 count[static_cast<U32>(StmtOp::Count)];
 };
 
@@ -34,315 +34,361 @@ static Void bta_error(ParseError* error, const Char* msg) noexcept {
 
 static Bt join_bt(Bt a, Bt b) noexcept { return a == Bt::Dynamic || b == Bt::Dynamic ? Bt::Dynamic : Bt::Static; }
 
-static U32 ncount(const Program* program) noexcept {
-    return program == nullptr || program_syms(program) == nullptr ? 0 : program_syms(program)->sym_count;
+static const SymTab* bta_syms(const Program* program) noexcept { return program_syms(program); }
+
+static U32 bta_name_count(const Program* program) noexcept {
+    const SymTab* tab = bta_syms(program);
+    U32 n = 0;
+    if (tab == nullptr) return 0;
+    for (SymId name = sym_first(tab); !sym_none(name); name = sym_next(tab, name)) ++n;
+    return n;
 }
 
-static U32 nix(const Program* program, SymId name) noexcept {
-    if (program == nullptr || program_syms(program) == nullptr) return id_none();
-    return sym_index(program_syms(program), name);
+static Status bta_name_col(Program* program, U8** col) noexcept {
+    if (program == nullptr || col == nullptr) return Status::BadArg;
+    return sym_col_init(col, program_arena(program), bta_syms(program));
 }
 
-static Bt atom_bt(const Program* program, const U8* name_bt, const U8* slot_bt, U32 atom) noexcept {
-    if (atom >= ir_atom_count(program)) return Bt::Dynamic;
-    U8 op = ir_atom_op(program, IrStore::make_atom(atom));
+static U8 name_get(const Program* program, const U8* col, SymId name) noexcept { return sym_col_get(bta_syms(program), col, name); }
+
+static Void name_set(const Program* program, U8* col, SymId name, U8 value) noexcept { sym_col_set(bta_syms(program), col, name, value); }
+
+static Void name_fill(const Program* program, U8* col, U8 value) noexcept {
+    const SymTab* tab = bta_syms(program);
+    if (tab == nullptr || col == nullptr) return;
+    for (SymId name = sym_first(tab); !sym_none(name); name = sym_next(tab, name)) sym_col_set(tab, col, name, value);
+}
+
+static Void name_copy(const Program* program, U8* dst, const U8* src) noexcept {
+    const SymTab* tab = bta_syms(program);
+    if (tab == nullptr || dst == nullptr || src == nullptr) return;
+    for (SymId name = sym_first(tab); !sym_none(name); name = sym_next(tab, name)) sym_col_set(tab, dst, name, sym_col_get(tab, src, name));
+}
+
+static Bool name_known(const Program* program, SymId name) noexcept {
+    const SymTab* tab = bta_syms(program);
+    if (tab == nullptr || sym_none(name)) return false;
+    for (SymId cur = sym_first(tab); !sym_none(cur); cur = sym_next(tab, cur)) {
+        if (cur == name) return true;
+    }
+    return false;
+}
+
+static Status bta_jobs_init(Program* program, BtaJobs* jobs) noexcept {
+    if (program == nullptr || jobs == nullptr) return Status::BadArg;
+    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
+        jobs->ids[k] = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
+        jobs->count[k] = 0;
+        if (jobs->ids[k] == nullptr) return Status::Full;
+    }
+    return Status::Ok;
+}
+
+static U8* stmt_u8_col(Program* program) noexcept {
+    U8* col = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    if (col != nullptr) mem_set(col, 0, ir_stmt_count(program));
+    return col;
+}
+
+static Bt atom_bt(const Program* program, const U8* name_bt, const U8* slot_bt, IrAtomId atom) noexcept {
+    if (!ir_atom_live(program, atom)) return Bt::Dynamic;
+    U8 op = ir_atom_op(program, atom);
     if (op == static_cast<U8>(AtomOp::Int) || op == static_cast<U8>(AtomOp::Bool) || op == static_cast<U8>(AtomOp::Float)) return Bt::Static;
     if (op == static_cast<U8>(AtomOp::Local)) {
-        U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(atom)));
-        if (name >= ncount(program)) return Bt::Dynamic;
-        return static_cast<Bt>(name_bt[name]);
+        SymId name = ir_atom_name(program, atom);
+        if (!name_known(program, name)) return Bt::Dynamic;
+        return static_cast<Bt>(name_get(program, name_bt, name));
     }
     if (op == static_cast<U8>(AtomOp::Slot)) {
-        U32 slot = static_cast<U32>(ir_atom_payload(program, IrStore::make_atom(atom)));
-        if (slot >= ir_slot_count(program)) return Bt::Dynamic;
-        Bt got = static_cast<Bt>(slot_bt[slot]);
-        U32 frame = nix(program, ir_atom_frame(program, IrStore::make_atom(atom)));
-        if (frame >= ncount(program)) return Bt::Dynamic;
-        return join_bt(got, static_cast<Bt>(name_bt[frame]));
+        IrSlotId slot = ir_atom_slot(program, atom);
+        if (!ir_slot_live(program, slot)) return Bt::Dynamic;
+        Bt got = static_cast<Bt>(ir_slot_byte(slot_bt, slot));
+        SymId frame = ir_atom_frame(program, atom);
+        if (!name_known(program, frame)) return Bt::Dynamic;
+        return join_bt(got, static_cast<Bt>(name_get(program, name_bt, frame)));
     }
     if (op == static_cast<U8>(AtomOp::Buf)) {
-        U32 buf = static_cast<U32>(ir_atom_payload(program, IrStore::make_atom(atom)));
-        if (buf >= ir_buf_count(program)) return Bt::Dynamic;
-        if (ir_buf_bt(program, IrStore::make_buf(buf)) == static_cast<U8>(BindTime::Dynamic)) return Bt::Dynamic;
+        IrBufId buf = ir_atom_buf(program, atom);
+        if (!ir_buf_live(program, buf)) return Bt::Dynamic;
+        if (ir_buf_bt(program, buf) == static_cast<U8>(BindTime::Dynamic)) return Bt::Dynamic;
         return Bt::Static;
     }
     return Bt::Dynamic;
 }
 
-static Status collect_unit(Program* program, U32 entry, BtaJobs* jobs) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-    U32* stack = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+static Status collect_unit(Program* program, IrStmtId entry, BtaJobs* jobs) noexcept {
+    U8* seen = stmt_u8_col(program);
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     if (seen == nullptr || stack == nullptr) return Status::Full;
-    mem_set(seen, 0, ir_stmt_count(program));
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) jobs->count[k] = 0;
     U32 sp = 0;
-    if (entry != id_none()) stack[sp++] = entry;
+    if (!ir_stmt_none(entry)) stack[sp++] = entry;
     while (sp != 0) {
-        U32 pc = stack[--sp];
-        if (pc == id_none() || pc >= ir_stmt_count(program) || seen[pc]) continue;
-        seen[pc] = 1;
-        U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+        IrStmtId pc = stack[--sp];
+        if (ir_stmt_none(pc) || !ir_stmt_live(program, pc) || ir_stmt_marked(seen, pc)) continue;
+        ir_stmt_mark(seen, pc);
+        U8 op = ir_stmt_op(program, pc);
         if (op >= static_cast<U8>(StmtOp::Count)) return Status::BadArg;
         jobs->ids[op][jobs->count[op]++] = pc;
         if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-            stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-            stack[sp++] = IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)));
+            stack[sp++] = ir_stmt_b_stmt(program, pc);
+            stack[sp++] = ir_stmt_c_stmt(program, pc);
         } else if (op == static_cast<U8>(StmtOp::Jmp)) {
-            stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-        } else if (IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc))) != id_none()) {
-            stack[sp++] = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
+            stack[sp++] = ir_stmt_b_stmt(program, pc);
+        } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+            stack[sp++] = ir_stmt_next(program, pc);
         }
     }
     return Status::Ok;
 }
 
-static Bool kernel_const_let(Program* program, const U32* jobs, U32 count, U8* name_bt, U8* slot_bt) noexcept {
+static Bool kernel_const_let(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, U8* slot_bt) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        Bt got = atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) == Bt::Static && got == Bt::Dynamic) {
-            name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        IrStmtId pc = jobs[i];
+        Bt got = atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
+        if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+        SymId name = ir_stmt_dst(program, pc);
+        if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) == Bt::Static && got == Bt::Dynamic) {
+            name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
             changed = true;
         }
-        ir_set_stmt_bt(program, IrStore::make_stmt(pc), got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+        ir_set_stmt_bt(program, pc, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
         (void)slot_bt;
     }
     return changed;
 }
 
-static Bool kernel_bin(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt) noexcept {
+static Bool kernel_bin(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        Bt got = join_bt(atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != got) {
-            if (static_cast<Bt>(name_bt[name]) == Bt::Static || got == Bt::Dynamic) {
-                name_bt[name] = static_cast<U8>(got);
+        IrStmtId pc = jobs[i];
+        Bt got = join_bt(atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)), atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
+        if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+        SymId name = ir_stmt_dst(program, pc);
+        if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) != got) {
+            if (static_cast<Bt>(name_get(program, name_bt, name)) == Bt::Static || got == Bt::Dynamic) {
+                name_set(program, name_bt, name, static_cast<U8>(got));
                 changed = true;
             }
         }
         U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-        if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != static_cast<U8>(BindTime::Dynamic) && ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+        if (ir_stmt_bt(program, pc) != static_cast<U8>(BindTime::Dynamic) && ir_stmt_bt(program, pc) != want) {
+            ir_set_stmt_bt(program, pc, want);
             changed = true;
         }
     }
     return changed;
 }
 
-static Bool kernel_phi(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt) noexcept {
+static Bool kernel_phi(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Bt got = Bt::Static;
-        for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) {
-            got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
+        for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) {
+            got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
         }
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic) || stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), FlagGeneralize)) got = Bt::Dynamic;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
-            name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        if (ir_stmt_has_flag(program, pc, DemandDynamic) || ir_stmt_has_flag(program, pc, FlagGeneralize)) got = Bt::Dynamic;
+        SymId name = ir_stmt_dst(program, pc);
+        if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) != Bt::Dynamic && got == Bt::Dynamic) {
+            name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
             changed = true;
-        } else if (name < ncount(program) && name_bt[name] != static_cast<U8>(got) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic) {
-            name_bt[name] = static_cast<U8>(got);
+        } else if (name_known(program, name) && name_get(program, name_bt, name) != static_cast<U8>(got) && static_cast<Bt>(name_get(program, name_bt, name)) != Bt::Dynamic) {
+            name_set(program, name_bt, name, static_cast<U8>(got));
             changed = true;
         }
         U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-        if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+        if (ir_stmt_bt(program, pc) != want) {
+            ir_set_stmt_bt(program, pc, want);
             changed = true;
         }
     }
     return changed;
 }
 
-static U32 buf_of_atom(const Program* program, U32 atom) noexcept {
-    if (atom >= ir_atom_count(program) || ir_atom_op(program, IrStore::make_atom(atom)) != static_cast<U8>(AtomOp::Buf)) return id_none();
-    U32 buf = static_cast<U32>(ir_atom_payload(program, IrStore::make_atom(atom)));
-    return buf < ir_buf_count(program) ? buf : id_none();
+static IrBufId buf_of_atom(const Program* program, IrAtomId atom) noexcept {
+    if (!ir_atom_live(program, atom) || ir_atom_op(program, atom) != static_cast<U8>(AtomOp::Buf)) return IrBufId{};
+    IrBufId buf = ir_atom_buf(program, atom);
+    return ir_buf_live(program, buf) ? buf : IrBufId{};
 }
 
-static Bt buf_bt_of(const Program* program, U32 buf, const U8* live_bt) noexcept {
-    if (buf >= ir_buf_count(program)) return Bt::Dynamic;
-    if (ir_buf_bt(program, IrStore::make_buf(buf)) == static_cast<U8>(BindTime::Dynamic)) return Bt::Dynamic;
-    if (live_bt != nullptr && live_bt[buf] == static_cast<U8>(Bt::Dynamic)) return Bt::Dynamic;
+static Bt buf_bt_of(const Program* program, IrBufId buf, const U8* live_bt) noexcept {
+    if (!ir_buf_live(program, buf)) return Bt::Dynamic;
+    if (ir_buf_bt(program, buf) == static_cast<U8>(BindTime::Dynamic)) return Bt::Dynamic;
+    if (live_bt != nullptr && ir_buf_byte(live_bt, buf) == static_cast<U8>(Bt::Dynamic)) return Bt::Dynamic;
     return Bt::Static;
 }
 
-static Bool kernel_load(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* live_buf) noexcept {
+static Bool kernel_load(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* live_buf) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        Bt got = join_bt(atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-        U32 buf = buf_of_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-        if (buf != id_none()) got = join_bt(got, buf_bt_of(program, buf, live_buf));
+        IrStmtId pc = jobs[i];
+        Bt got = join_bt(atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)), atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
+        IrBufId buf = buf_of_atom(program, ir_stmt_a_atom(program, pc));
+        if (!ir_buf_none(buf)) got = join_bt(got, buf_bt_of(program, buf, live_buf));
         // Memory is dynamic unless both address and offset are static and the
         // loaded cell was written by a static store. Conservative: load is dynamic
         // when address or offset is dynamic; otherwise keep the join.
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-        if (got == Bt::Dynamic && buf != id_none() && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-            live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+        if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+        if (got == Bt::Dynamic && !ir_buf_none(buf) && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+            ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
             changed = true;
         }
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
-            name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        SymId name = ir_stmt_dst(program, pc);
+        if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) != Bt::Dynamic && got == Bt::Dynamic) {
+            name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
             changed = true;
-        } else if (name < ncount(program) && static_cast<Bt>(name_bt[name]) == Bt::Static && got == Bt::Static) {
+        } else if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) == Bt::Static && got == Bt::Static) {
         }
-        ir_set_stmt_bt(program, IrStore::make_stmt(pc), got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+        ir_set_stmt_bt(program, pc, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
     }
     return changed;
 }
 
-static Bool kernel_store(Program* program, const U32* jobs, U32 count, U8* name_bt, U8* slot_bt) noexcept {
+static Bool kernel_store(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, U8* slot_bt) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 slot = IrStore::slot(ir_stmt_slot(program, IrStore::make_stmt(pc)));
-        if (slot >= ir_slot_count(program)) continue;
-        Bt got = atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-        if (IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))) < ir_atom_count(program)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-        if (ir_slot_bt(program, IrStore::make_slot(slot)) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
-        if (slot_bt[slot] != static_cast<U8>(got) && static_cast<Bt>(slot_bt[slot]) != Bt::Dynamic) {
-            slot_bt[slot] = static_cast<U8>(got);
+        IrStmtId pc = jobs[i];
+        IrSlotId slot = ir_stmt_slot(program, pc);
+        if (!ir_slot_live(program, slot)) continue;
+        Bt got = atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
+        if (ir_atom_live(program, ir_stmt_b_atom(program, pc))) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
+        if (ir_slot_bt(program, slot) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
+        if (ir_slot_byte(slot_bt, slot) != static_cast<U8>(got) && static_cast<Bt>(ir_slot_byte(slot_bt, slot)) != Bt::Dynamic) {
+            ir_slot_set_byte(slot_bt, slot, static_cast<U8>(got));
             changed = true;
-        } else if (static_cast<Bt>(slot_bt[slot]) != Bt::Dynamic && got == Bt::Dynamic) {
-            slot_bt[slot] = static_cast<U8>(Bt::Dynamic);
+        } else if (static_cast<Bt>(ir_slot_byte(slot_bt, slot)) != Bt::Dynamic && got == Bt::Dynamic) {
+            ir_slot_set_byte(slot_bt, slot, static_cast<U8>(Bt::Dynamic));
             changed = true;
         }
         U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-        if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+        if (ir_stmt_bt(program, pc) != want) {
+            ir_set_stmt_bt(program, pc, want);
             changed = true;
         }
     }
     return changed;
 }
 
-static Bool kernel_addr_store(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* live_buf) noexcept {
+static Bool kernel_addr_store(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* live_buf) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 buf = buf_of_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-        if (buf == id_none()) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), static_cast<U8>(BindTime::Dynamic));
+        IrStmtId pc = jobs[i];
+        IrBufId buf = buf_of_atom(program, ir_stmt_a_atom(program, pc));
+        if (ir_buf_none(buf)) {
+            ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Dynamic));
             continue;
         }
-        Bt got = join_bt(buf_bt_of(program, buf, live_buf), join_bt(atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))), atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_c_atom(program, IrStore::make_stmt(pc))))));
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-        if (got == Bt::Dynamic && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-            live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+        Bt got = join_bt(buf_bt_of(program, buf, live_buf), join_bt(atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)), atom_bt(program, name_bt, slot_bt, ir_stmt_c_atom(program, pc))));
+        if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+        if (got == Bt::Dynamic && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+            ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
             changed = true;
         }
         U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-        if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+        if (ir_stmt_bt(program, pc) != want) {
+            ir_set_stmt_bt(program, pc, want);
             changed = true;
         }
     }
     return changed;
 }
 
-static Bool kernel_buf_op(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* live_buf, Bool sized) noexcept {
+static Bool kernel_buf_op(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* live_buf, Bool sized) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 buf = IrStore::buf(ir_stmt_c_buf(program, IrStore::make_stmt(pc)));
+        IrStmtId pc = jobs[i];
+        IrBufId buf = ir_stmt_c_buf(program, pc);
         Bt got = buf_bt_of(program, buf, live_buf);
-        if (sized) got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))));
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-        if (got == Bt::Dynamic && buf < ir_buf_count(program) && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-            live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+        if (sized) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)));
+        if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+        if (got == Bt::Dynamic && ir_buf_live(program, buf) && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+            ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
             changed = true;
         }
         U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-        if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+        if (ir_stmt_bt(program, pc) != want) {
+            ir_set_stmt_bt(program, pc, want);
             changed = true;
         }
     }
     return changed;
 }
 
-static Bool kernel_call(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, const U8* routine_bt) noexcept {
+static Bool kernel_call(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, const U8* routine_bt) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Bt got = Bt::Static;
-        U32 routine = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
-        if (routine < ir_routine_count(program)) got = static_cast<Bt>(routine_bt[routine]);
-        for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) {
-            got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
+        IrRoutineId routine = ir_stmt_c_routine(program, pc);
+        if (ir_routine_live(program, routine)) got = static_cast<Bt>(ir_routine_byte(routine_bt, routine));
+        for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) {
+            got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
         }
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && got == Bt::Dynamic) {
-            name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+        SymId name = ir_stmt_dst(program, pc);
+        if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) != Bt::Dynamic && got == Bt::Dynamic) {
+            name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
             changed = true;
-        } else if (name < ncount(program) && static_cast<Bt>(name_bt[name]) != Bt::Dynamic && name_bt[name] != static_cast<U8>(got)) {
-            name_bt[name] = static_cast<U8>(got);
+        } else if (name_known(program, name) && static_cast<Bt>(name_get(program, name_bt, name)) != Bt::Dynamic && name_get(program, name_bt, name) != static_cast<U8>(got)) {
+            name_set(program, name_bt, name, static_cast<U8>(got));
             changed = true;
         }
         U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-        if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-            ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+        if (ir_stmt_bt(program, pc) != want) {
+            ir_set_stmt_bt(program, pc, want);
             changed = true;
         }
     }
     return changed;
 }
 
-static Bool kernel_ctrl(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* dyn_ctrl) noexcept {
+static Bool kernel_ctrl(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* dyn_ctrl) noexcept {
     Bool changed = false;
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        if (atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))) == Bt::Dynamic && dyn_ctrl[pc] == 0) {
-            dyn_ctrl[pc] = 1;
+        IrStmtId pc = jobs[i];
+        if (atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)) == Bt::Dynamic && ir_stmt_byte(dyn_ctrl, pc) == 0) {
+            ir_stmt_set_byte(dyn_ctrl, pc, 1);
             changed = true;
         }
-        ir_set_stmt_bt(program, IrStore::make_stmt(pc), dyn_ctrl[pc] ? static_cast<U8>(BindTime::Dynamic) : static_cast<U8>(BindTime::Static));
+        ir_set_stmt_bt(program, pc, ir_stmt_byte(dyn_ctrl, pc) ? static_cast<U8>(BindTime::Dynamic) : static_cast<U8>(BindTime::Static));
     }
     return changed;
 }
 
 static Status check_static_demands(Program* program, const U8* name_bt, const U8* slot_bt, const U8* reachable, ParseError* error) noexcept {
-    for (U32 i = 0; i < ir_param_count(program); ++i) {
-        if (ir_param_bt(program, IrStore::make_param(i)) != static_cast<U8>(BindTime::Static)) continue;
-        U32 name = nix(program, ir_param_name(program, IrStore::make_param(i)));
-        if (name < ncount(program) && name_bt[name] != static_cast<U8>(Bt::Static)) {
+    for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) {
+        if (ir_param_bt(program, param) != static_cast<U8>(BindTime::Static)) continue;
+        SymId name = ir_param_name(program, param);
+        if (name_known(program, name) && name_get(program, name_bt, name) != static_cast<U8>(Bt::Static)) {
             bta_error(error, "static annotation expects a constant");
             return Status::Parse;
         }
     }
-    for (U32 i = 0; i < ir_slot_count(program); ++i) {
-        if (ir_slot_bt(program, IrStore::make_slot(i)) != static_cast<U8>(BindTime::Static)) continue;
-        if (slot_bt[i] != static_cast<U8>(Bt::Static)) {
+    for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
+        if (ir_slot_bt(program, slot) != static_cast<U8>(BindTime::Static)) continue;
+        if (ir_slot_byte(slot_bt, slot) != static_cast<U8>(Bt::Static)) {
             bta_error(error, "static annotation expects a constant");
             return Status::Parse;
         }
     }
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (!stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), DemandStatic)) continue;
-        if (ir_stmt_bt(program, IrStore::make_stmt(i)) != static_cast<U8>(BindTime::Static)) {
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (!ir_stmt_has_flag(program, stmt, DemandStatic)) continue;
+        if (ir_stmt_bt(program, stmt) != static_cast<U8>(BindTime::Static)) {
             bta_error(error, "static annotation expects a constant");
             return Status::Parse;
         }
     }
-    for (U32 b = 0; b < ir_buf_count(program); ++b) {
-        if (ir_buf_bt(program, IrStore::make_buf(b)) != static_cast<U8>(BindTime::Static)) continue;
-        for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-            U8 op = ir_stmt_op(program, IrStore::make_stmt(i));
+    for (IrBufId buf = ir_buf_first(program); !ir_buf_none(buf); buf = ir_next_buf(program, buf)) {
+        if (ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static)) continue;
+        for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+            U8 op = ir_stmt_op(program, stmt);
             Bool uses = false;
-            if ((op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc)) && IrStore::buf(ir_stmt_c_buf(program, IrStore::make_stmt(i))) == b) uses = true;
-            if ((op == static_cast<U8>(StmtOp::Load) || op == static_cast<U8>(StmtOp::AddrStore)) && buf_of_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i)))) == b) uses = true;
-            if (reachable != nullptr && !reachable[i]) continue;
-            if (uses && ir_stmt_bt(program, IrStore::make_stmt(i)) == static_cast<U8>(BindTime::Dynamic)) {
+            if ((op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc)) && ir_stmt_c_buf(program, stmt) == buf) uses = true;
+            if ((op == static_cast<U8>(StmtOp::Load) || op == static_cast<U8>(StmtOp::AddrStore)) && buf_of_atom(program, ir_stmt_a_atom(program, stmt)) == buf) uses = true;
+            if (reachable != nullptr && !ir_stmt_marked(reachable, stmt)) continue;
+            if (uses && ir_stmt_bt(program, stmt) == static_cast<U8>(BindTime::Dynamic)) {
                 bta_error(error, "static annotation expects a constant");
                 return Status::Parse;
             }
@@ -352,146 +398,150 @@ static Status check_static_demands(Program* program, const U8* name_bt, const U8
     return Status::Ok;
 }
 
-static Status lift_dynamic_joins(Program* program, U32 entry, U8* name_bt, U8* stmt_div) noexcept {
-    U8* dyn = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-    U32* stack = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-    U32* phi_jobs = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+static Status lift_dynamic_joins(Program* program, IrStmtId entry, U8* name_bt, U8* stmt_div) noexcept {
+    U8* dyn = stmt_u8_col(program);
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
+    IrStmtId* phi_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     if (dyn == nullptr || stack == nullptr || phi_jobs == nullptr) return Status::Full;
-    mem_set(dyn, 0, ir_stmt_count(program));
     U32 phi_n = 0;
     U32 sp = 0;
-    if (entry != id_none()) stack[sp++] = entry;
-    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    if (!ir_stmt_none(entry)) stack[sp++] = entry;
+    U8* seen = stmt_u8_col(program);
     if (seen == nullptr) return Status::Full;
-    mem_set(seen, 0, ir_stmt_count(program));
     while (sp != 0) {
-        U32 pc = stack[--sp];
-        if (pc == id_none() || pc >= ir_stmt_count(program) || seen[pc]) continue;
-        seen[pc] = 1;
-        U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+        IrStmtId pc = stack[--sp];
+        if (ir_stmt_none(pc) || !ir_stmt_live(program, pc) || ir_stmt_marked(seen, pc)) continue;
+        ir_stmt_mark(seen, pc);
+        U8 op = ir_stmt_op(program, pc);
         if (op == static_cast<U8>(StmtOp::Phi)) phi_jobs[phi_n++] = pc;
-        Bool here = dyn[pc] || ((op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) && stmt_div[pc] == static_cast<U8>(BindTime::Dynamic));
-        if (here) dyn[pc] = 1;
+        Bool here = ir_stmt_marked(dyn, pc) || ((op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) && ir_stmt_byte(stmt_div, pc) == static_cast<U8>(BindTime::Dynamic));
+        if (here) ir_stmt_mark(dyn, pc);
         if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
             if (here) {
-                if (IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program)) dyn[IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)))] = 1;
-                if (IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program)) dyn[IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)))] = 1;
+                if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) ir_stmt_mark(dyn, ir_stmt_b_stmt(program, pc));
+                if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc))) ir_stmt_mark(dyn, ir_stmt_c_stmt(program, pc));
             }
-            stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-            stack[sp++] = IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)));
+            stack[sp++] = ir_stmt_b_stmt(program, pc);
+            stack[sp++] = ir_stmt_c_stmt(program, pc);
         } else if (op == static_cast<U8>(StmtOp::Jmp)) {
-            if (here && IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program)) dyn[IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)))] = 1;
-            stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-        } else if (IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc))) != id_none()) {
-            if (here) dyn[IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)))] = 1;
-            stack[sp++] = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
+            if (here && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) ir_stmt_mark(dyn, ir_stmt_b_stmt(program, pc));
+            stack[sp++] = ir_stmt_b_stmt(program, pc);
+        } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+            if (here) ir_stmt_mark(dyn, ir_stmt_next(program, pc));
+            stack[sp++] = ir_stmt_next(program, pc);
         }
     }
     for (U32 pass = 0; pass < ir_stmt_count(program) + 2u; ++pass) {
         Bool changed = false;
         mem_set(seen, 0, ir_stmt_count(program));
         sp = 0;
-        if (entry != id_none()) stack[sp++] = entry;
+        if (!ir_stmt_none(entry)) stack[sp++] = entry;
         while (sp != 0) {
-            U32 pc = stack[--sp];
-            if (pc == id_none() || pc >= ir_stmt_count(program) || seen[pc]) continue;
-            seen[pc] = 1;
-            U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
-            Bool here = dyn[pc] != 0;
+            IrStmtId pc = stack[--sp];
+            if (ir_stmt_none(pc) || !ir_stmt_live(program, pc) || ir_stmt_marked(seen, pc)) continue;
+            ir_stmt_mark(seen, pc);
+            U8 op = ir_stmt_op(program, pc);
+            Bool here = ir_stmt_marked(dyn, pc);
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                if (here || stmt_div[pc] == static_cast<U8>(BindTime::Dynamic)) {
-                    if (IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program) && !dyn[IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)))]) {
-                        dyn[IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)))] = 1;
+                if (here || ir_stmt_byte(stmt_div, pc) == static_cast<U8>(BindTime::Dynamic)) {
+                    if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_marked(dyn, ir_stmt_b_stmt(program, pc))) {
+                        ir_stmt_mark(dyn, ir_stmt_b_stmt(program, pc));
                         changed = true;
                     }
-                    if (IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program) && !dyn[IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)))]) {
-                        dyn[IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)))] = 1;
+                    if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc)) && !ir_stmt_marked(dyn, ir_stmt_c_stmt(program, pc))) {
+                        ir_stmt_mark(dyn, ir_stmt_c_stmt(program, pc));
                         changed = true;
                     }
                 }
-                stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-                stack[sp++] = IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)));
+                stack[sp++] = ir_stmt_b_stmt(program, pc);
+                stack[sp++] = ir_stmt_c_stmt(program, pc);
             } else if (op == static_cast<U8>(StmtOp::Jmp)) {
-                if (here && IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program) && !dyn[IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)))]) {
-                    dyn[IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)))] = 1;
+                if (here && ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_marked(dyn, ir_stmt_b_stmt(program, pc))) {
+                    ir_stmt_mark(dyn, ir_stmt_b_stmt(program, pc));
                     changed = true;
                 }
-                stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-            } else if (IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc))) != id_none()) {
-                if (here && !dyn[IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)))]) {
-                    dyn[IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)))] = 1;
+                stack[sp++] = ir_stmt_b_stmt(program, pc);
+            } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+                if (here && !ir_stmt_marked(dyn, ir_stmt_next(program, pc))) {
+                    ir_stmt_mark(dyn, ir_stmt_next(program, pc));
                     changed = true;
                 }
-                stack[sp++] = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
+                stack[sp++] = ir_stmt_next(program, pc);
             }
         }
         if (!changed) break;
     }
     for (U32 i = 0; i < phi_n; ++i) {
-        U32 pc = phi_jobs[i];
-        if (!dyn[pc]) continue;
-        stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        if (name < ncount(program)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+        IrStmtId pc = phi_jobs[i];
+        if (!ir_stmt_marked(dyn, pc)) continue;
+        ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
+        SymId name = ir_stmt_dst(program, pc);
+        if (name_known(program, name)) name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
     }
     return Status::Ok;
 }
 
-static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 param_count, const U8* param_eff, U8* name_bt, U8* slot_bt, U8* routine_bt, U32 routine, U8* live_buf, ParseError* error) noexcept {
-    for (U32 n = 0; n < ncount(program); ++n) name_bt[n] = static_cast<U8>(Bt::Static);
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (ir_stmt_op(program, IrStore::make_stmt(i)) != static_cast<U8>(StmtOp::Phi) || !stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), FlagGeneralize)) continue;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-        if (name < ncount(program)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+static Status analyze_unit(Program* program, IrStmtId entry, IrRoutineId routine, IrSpriteId sprite, const U8* param_eff, U8* name_bt, U8* slot_bt, U8* routine_bt, U8* live_buf, ParseError* error) noexcept {
+    name_fill(program, name_bt, static_cast<U8>(Bt::Static));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_op(program, stmt) != static_cast<U8>(StmtOp::Phi) || !ir_stmt_has_flag(program, stmt, FlagGeneralize)) continue;
+        SymId name = ir_stmt_dst(program, stmt);
+        if (name_known(program, name)) name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
     }
-    for (U32 i = 0; i < param_count; ++i) {
-        U32 at = param_begin + i;
-        U32 name = nix(program, ir_param_name(program, IrStore::make_param(at)));
-        if (name >= ncount(program)) continue;
-        if (param_eff[at] == static_cast<U8>(BindTime::Static)) name_bt[name] = static_cast<U8>(Bt::Static);
-        else name_bt[name] = static_cast<U8>(Bt::Dynamic);
+    if (ir_routine_live(program, routine)) {
+        for (IrParamId at = ir_routine_param_first(program, routine); !ir_param_none(at); at = ir_routine_param_next(program, routine, at)) {
+            SymId name = ir_param_name(program, at);
+            if (!name_known(program, name)) continue;
+            if (ir_param_byte(param_eff, at) == static_cast<U8>(BindTime::Static)) name_set(program, name_bt, name, static_cast<U8>(Bt::Static));
+            else name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
+        }
+    } else if (ir_sprite_live(program, sprite)) {
+        for (IrParamId at = ir_sprite_param_first(program, sprite); !ir_param_none(at); at = ir_sprite_param_next(program, sprite, at)) {
+            SymId name = ir_param_name(program, at);
+            if (!name_known(program, name)) continue;
+            if (ir_param_byte(param_eff, at) == static_cast<U8>(BindTime::Static)) name_set(program, name_bt, name, static_cast<U8>(Bt::Static));
+            else name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
+        }
     }
     BtaJobs jobs{};
-    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-        if (jobs.ids[k] == nullptr) return Status::Full;
-    }
+    Status ready = bta_jobs_init(program, &jobs);
+    if (ready != Status::Ok) return ready;
     Status collected = collect_unit(program, entry, &jobs);
     if (collected != Status::Ok) return collected;
-    U8* unit_reach = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    U8* unit_reach = stmt_u8_col(program);
     if (unit_reach == nullptr) return Status::Full;
-    mem_set(unit_reach, 0, ir_stmt_count(program));
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        for (U32 j = 0; j < jobs.count[k]; ++j) unit_reach[jobs.ids[k][j]] = 1;
+        for (U32 j = 0; j < jobs.count[k]; ++j) ir_stmt_mark(unit_reach, jobs.ids[k][j]);
     }
-    U8* dyn_ctrl = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    U8* dyn_ctrl = stmt_u8_col(program);
     if (dyn_ctrl == nullptr) return Status::Full;
-    mem_set(dyn_ctrl, 0, ir_stmt_count(program));
     U8* demand = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
     if (demand == nullptr) return Status::Full;
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) demand[i] = stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), DemandDynamic) ? static_cast<U8>(BindTime::Dynamic) : (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), DemandStatic) ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Infer));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        ir_stmt_set_byte(demand, stmt, ir_stmt_has_flag(program, stmt, DemandDynamic) ? static_cast<U8>(BindTime::Dynamic) : (ir_stmt_has_flag(program, stmt, DemandStatic) ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Infer)));
+    }
 
-    for (U32 iter = 0; iter < ir_stmt_count(program) + ncount(program) + 4u; ++iter) {
+    for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 4u; ++iter) {
         Bool changed = false;
         if (jobs.count[static_cast<U32>(StmtOp::Let)]) changed = kernel_const_let(program, jobs.ids[static_cast<U32>(StmtOp::Let)], jobs.count[static_cast<U32>(StmtOp::Let)], name_bt, slot_bt) || changed;
         for (U32 op = 0; op < static_cast<U32>(StmtOp::Count); ++op) {
             if (!stmt_is_bin(static_cast<U8>(op)) && !stmt_is_unary(static_cast<U8>(op)) && !stmt_is_cast(static_cast<U8>(op)) && !stmt_is_sizeof(static_cast<U8>(op)) && !stmt_is_comma(static_cast<U8>(op)) && op != static_cast<U32>(StmtOp::Select)) continue;
             if (jobs.count[op] == 0) continue;
             for (U32 i = 0; i < jobs.count[op]; ++i) {
-                U32 pc = jobs.ids[op][i];
-                Bt got = IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))) == id_none() ? Bt::Static : atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-                if (stmt_is_bin(static_cast<U8>(op)) || stmt_is_comma(static_cast<U8>(op)) || op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-                if (op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_c_atom(program, IrStore::make_stmt(pc)))));
+                IrStmtId pc = jobs.ids[op][i];
+                Bt got = ir_atom_none(ir_stmt_a_atom(program, pc)) ? Bt::Static : atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
+                if (stmt_is_bin(static_cast<U8>(op)) || stmt_is_comma(static_cast<U8>(op)) || op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
+                if (op == static_cast<U32>(StmtOp::Select)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_stmt_c_atom(program, pc)));
                 if (stmt_is_sizeof(static_cast<U8>(op))) got = Bt::Static;
-                if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
-                U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                if (name < ncount(program) && name_bt[name] != static_cast<U8>(got)) {
-                    name_bt[name] = static_cast<U8>(got);
+                if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
+                SymId name = ir_stmt_dst(program, pc);
+                if (name_known(program, name) && name_get(program, name_bt, name) != static_cast<U8>(got)) {
+                    name_set(program, name_bt, name, static_cast<U8>(got));
                     changed = true;
                 }
                 U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-                if (ir_stmt_bt(program, IrStore::make_stmt(pc)) != want) {
-                    ir_set_stmt_bt(program, IrStore::make_stmt(pc), want);
+                if (ir_stmt_bt(program, pc) != want) {
+                    ir_set_stmt_bt(program, pc, want);
                     changed = true;
                 }
             }
@@ -508,120 +558,126 @@ static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 par
         if (jobs.count[static_cast<U32>(StmtOp::Br)]) changed = kernel_ctrl(program, jobs.ids[static_cast<U32>(StmtOp::Br)], jobs.count[static_cast<U32>(StmtOp::Br)], name_bt, slot_bt, dyn_ctrl) || changed;
         if (jobs.count[static_cast<U32>(StmtOp::Alloc)]) {
             for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Alloc)]; ++i) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Alloc)][i];
-                U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                if (name < ncount(program) && name_bt[name] != static_cast<U8>(Bt::Static)) {
-                    name_bt[name] = static_cast<U8>(Bt::Static);
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Alloc)][i];
+                SymId name = ir_stmt_dst(program, pc);
+                if (name_known(program, name) && name_get(program, name_bt, name) != static_cast<U8>(Bt::Static)) {
+                    name_set(program, name_bt, name, static_cast<U8>(Bt::Static));
                     changed = true;
                 }
-                ir_set_stmt_bt(program, IrStore::make_stmt(pc), static_cast<U8>(BindTime::Static));
+                ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Static));
             }
         }
         if (jobs.count[static_cast<U32>(StmtOp::Label)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Label)]; ++i) ir_set_stmt_bt(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Label)][i]), static_cast<U8>(BindTime::Static));
+            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Label)]; ++i) ir_set_stmt_bt(program, jobs.ids[static_cast<U32>(StmtOp::Label)][i], static_cast<U8>(BindTime::Static));
         }
         if (jobs.count[static_cast<U32>(StmtOp::Jmp)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Jmp)]; ++i) ir_set_stmt_bt(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Jmp)][i]), static_cast<U8>(BindTime::Static));
+            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Jmp)]; ++i) ir_set_stmt_bt(program, jobs.ids[static_cast<U32>(StmtOp::Jmp)][i], static_cast<U8>(BindTime::Static));
         }
         if (jobs.count[static_cast<U32>(StmtOp::Frame)]) {
-            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++i) ir_set_stmt_bt(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Frame)][i]), static_cast<U8>(BindTime::Static));
+            for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++i) ir_set_stmt_bt(program, jobs.ids[static_cast<U32>(StmtOp::Frame)][i], static_cast<U8>(BindTime::Static));
         }
         if (jobs.count[static_cast<U32>(StmtOp::Halt)]) {
             for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Halt)]; ++i) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Halt)][i];
-                ir_set_stmt_bt(program, IrStore::make_stmt(pc), atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))) == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Halt)][i];
+                ir_set_stmt_bt(program, pc, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)) == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
         if (jobs.count[static_cast<U32>(StmtOp::Return)]) {
             for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Return)]; ++i) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Return)][i];
-                ir_set_stmt_bt(program, IrStore::make_stmt(pc), atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))) == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Return)][i];
+                ir_set_stmt_bt(program, pc, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)) == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
         if (jobs.count[static_cast<U32>(StmtOp::Tail)]) {
             for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++i) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][i];
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][i];
                 Bt got = Bt::Static;
-                for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
-                ir_set_stmt_bt(program, IrStore::make_stmt(pc), got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+                for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
+                ir_set_stmt_bt(program, pc, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
         if (jobs.count[static_cast<U32>(StmtOp::TailFrame)]) {
             for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::TailFrame)]; ++i) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::TailFrame)][i];
-                Bt got = atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-                for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) got = join_bt(got, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
-                ir_set_stmt_bt(program, IrStore::make_stmt(pc), got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::TailFrame)][i];
+                Bt got = atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc));
+                for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) got = join_bt(got, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
+                ir_set_stmt_bt(program, pc, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
             }
         }
         if (!changed) break;
     }
 
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (demand[i] != static_cast<U8>(BindTime::Static)) continue;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-        if (name < ncount(program) && name_bt[name] != static_cast<U8>(Bt::Static)) {
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_byte(demand, stmt) != static_cast<U8>(BindTime::Static)) continue;
+        SymId name = ir_stmt_dst(program, stmt);
+        if (name_known(program, name) && name_get(program, name_bt, name) != static_cast<U8>(Bt::Static)) {
             bta_error(error, "static annotation expects a constant");
             return Status::Parse;
         }
     }
-    if (routine < ir_routine_count(program)) {
+    if (ir_routine_live(program, routine)) {
         Bt result = Bt::Static;
         for (U32 i = 0; i < jobs.count[static_cast<U32>(StmtOp::Return)]; ++i) {
-            U32 pc = jobs.ids[static_cast<U32>(StmtOp::Return)][i];
-            result = join_bt(result, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))));
+            IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Return)][i];
+            result = join_bt(result, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)));
         }
-        if (routine_bt[routine] != static_cast<U8>(result)) routine_bt[routine] = static_cast<U8>(result);
+        if (ir_routine_byte(routine_bt, routine) != static_cast<U8>(result)) ir_routine_set_byte(routine_bt, routine, static_cast<U8>(result));
     }
     Status lifted = lift_dynamic_joins(program, entry, name_bt, program_stmt_bt_col(program));
     if (lifted != Status::Ok) return lifted;
     return check_static_demands(program, name_bt, slot_bt, unit_reach, error);
 }
 
-static Status join_call_jobs(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* param_eff, ParseError* error) noexcept {
+static Status join_call_jobs(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* param_eff, ParseError* error) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        if (IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc))) >= ir_routine_count(program)) continue;
-        U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
-        for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-            Bt arg = atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-            U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a;
-            if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) continue;
-            if (arg == Bt::Dynamic && ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Static)) {
-                bta_error(error, "static annotation expects a constant");
-                return Status::Parse;
+        IrStmtId pc = jobs[i];
+        IrRoutineId callee = ir_stmt_c_routine(program, pc);
+        if (!ir_routine_live(program, callee)) continue;
+        IrArgId arg = ir_stmt_arg_first(program, pc);
+        IrParamId at = ir_routine_param_first(program, callee);
+        while (!ir_arg_none(arg) && !ir_param_none(at)) {
+            Bt got = atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg));
+            if (ir_param_bt(program, at) != static_cast<U8>(BindTime::Dynamic)) {
+                if (got == Bt::Dynamic && ir_param_bt(program, at) == static_cast<U8>(BindTime::Static)) {
+                    bta_error(error, "static annotation expects a constant");
+                    return Status::Parse;
+                }
+                if (got == Bt::Dynamic) ir_param_set_byte(param_eff, at, static_cast<U8>(BindTime::Dynamic));
             }
-            if (arg == Bt::Dynamic) param_eff[at] = static_cast<U8>(BindTime::Dynamic);
+            arg = ir_stmt_arg_next(program, pc, arg);
+            at = ir_routine_param_next(program, callee, at);
         }
     }
     return Status::Ok;
 }
 
-static Status join_tail_jobs(Program* program, const U32* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* param_eff, ParseError* error) noexcept {
+static Status join_tail_jobs(Program* program, const IrStmtId* jobs, U32 count, U8* name_bt, const U8* slot_bt, U8* param_eff, ParseError* error) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        if (IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc))) >= ir_sprite_count(program)) continue;
-        U32 callee = IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc)));
-        for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_sprite_param_count(program, IrStore::make_sprite(callee)); ++a) {
-            Bt arg = atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-            U32 at = IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(callee))) + a;
-            if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) continue;
-            if (arg == Bt::Dynamic && ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Static)) {
-                bta_error(error, "static annotation expects a constant");
-                return Status::Parse;
+        IrStmtId pc = jobs[i];
+        IrSpriteId callee = ir_stmt_c_sprite(program, pc);
+        if (!ir_sprite_live(program, callee)) continue;
+        IrArgId arg = ir_stmt_arg_first(program, pc);
+        IrParamId at = ir_sprite_param_first(program, callee);
+        while (!ir_arg_none(arg) && !ir_param_none(at)) {
+            Bt got = atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg));
+            if (ir_param_bt(program, at) != static_cast<U8>(BindTime::Dynamic)) {
+                if (got == Bt::Dynamic && ir_param_bt(program, at) == static_cast<U8>(BindTime::Static)) {
+                    bta_error(error, "static annotation expects a constant");
+                    return Status::Parse;
+                }
+                if (got == Bt::Dynamic) ir_param_set_byte(param_eff, at, static_cast<U8>(BindTime::Dynamic));
             }
-            if (arg == Bt::Dynamic) param_eff[at] = static_cast<U8>(BindTime::Dynamic);
+            arg = ir_stmt_arg_next(program, pc, arg);
+            at = ir_sprite_param_next(program, callee, at);
         }
     }
     return Status::Ok;
 }
 
-static Status join_unit_calls(Program* program, U32 entry, U8* name_bt, const U8* slot_bt, U8* param_eff, ParseError* error) noexcept {
+static Status join_unit_calls(Program* program, IrStmtId entry, U8* name_bt, const U8* slot_bt, U8* param_eff, ParseError* error) noexcept {
     BtaJobs jobs{};
-    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-        if (jobs.ids[k] == nullptr) return Status::Full;
-    }
+    Status ready = bta_jobs_init(program, &jobs);
+    if (ready != Status::Ok) return ready;
     Status collected = collect_unit(program, entry, &jobs);
     if (collected != Status::Ok) return collected;
     Status calls = join_call_jobs(program, jobs.ids[static_cast<U32>(StmtOp::Call)], jobs.count[static_cast<U32>(StmtOp::Call)], name_bt, slot_bt, param_eff, error);
@@ -629,118 +685,118 @@ static Status join_unit_calls(Program* program, U32 entry, U8* name_bt, const U8
     return join_tail_jobs(program, jobs.ids[static_cast<U32>(StmtOp::Tail)], jobs.count[static_cast<U32>(StmtOp::Tail)], name_bt, slot_bt, param_eff, error);
 }
 
-static Status enqueue_unit(U32* work, U32* work_n, U32 cap, U8* seen, U32 id) noexcept {
-    if (id >= cap || seen[id]) return Status::Ok;
-    seen[id] = 1;
+static Status enqueue_sprite(IrSpriteId* work, U32* work_n, U8* seen, const Program* program, IrSpriteId id) noexcept {
+    if (!ir_sprite_live(program, id) || ir_sprite_byte(seen, id)) return Status::Ok;
+    ir_sprite_set_byte(seen, id, 1);
     work[(*work_n)++] = id;
     return Status::Ok;
 }
 
-static Bool atom_is_static_bound(const Program* program, const U8* name_bt, U32 atom) noexcept {
-    if (atom >= ir_atom_count(program)) return false;
-    U8 op = ir_atom_op(program, IrStore::make_atom(atom));
+static Bool atom_is_static_bound(const Program* program, const U8* name_bt, IrAtomId atom) noexcept {
+    if (!ir_atom_live(program, atom)) return false;
+    U8 op = ir_atom_op(program, atom);
     if (op == static_cast<U8>(AtomOp::Int) || op == static_cast<U8>(AtomOp::Bool)) return true;
     if (op != static_cast<U8>(AtomOp::Local) || name_bt == nullptr) return false;
-    U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(atom)));
-    if (name >= ncount(program) || name_bt[name] != static_cast<U8>(Bt::Static)) return false;
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (nix(program, ir_stmt_dst(program, IrStore::make_stmt(i))) != name) continue;
-        U8 sop = ir_stmt_op(program, IrStore::make_stmt(i));
+    SymId name = ir_atom_name(program, atom);
+    if (!name_known(program, name) || name_get(program, name_bt, name) != static_cast<U8>(Bt::Static)) return false;
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_dst(program, stmt) != name) continue;
+        U8 sop = ir_stmt_op(program, stmt);
         if (sop == static_cast<U8>(StmtOp::Phi) || sop == static_cast<U8>(StmtOp::Add) || sop == static_cast<U8>(StmtOp::Sub) || sop == static_cast<U8>(StmtOp::Mul) || sop == static_cast<U8>(StmtOp::Shl)) return false;
     }
     return true;
 }
 
-static Bool atom_is_name(const Program* program, U32 atom, U32 name) noexcept {
-    return atom < ir_atom_count(program) && ir_atom_op(program, IrStore::make_atom(atom)) == static_cast<U8>(AtomOp::Local) && nix(program, ir_atom_name(program, IrStore::make_atom(atom))) == name;
+static Bool atom_is_name(const Program* program, IrAtomId atom, SymId name) noexcept {
+    return ir_atom_live(program, atom) && ir_atom_op(program, atom) == static_cast<U8>(AtomOp::Local) && ir_atom_name(program, atom) == name;
 }
 
-static Bool cfg_reaches(const Program* program, U32 start, U32 header, U32 sprite, Bool* loops, Bool* exits) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-    U32* stack = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+static Bool cfg_reaches(const Program* program, IrStmtId start, IrStmtId header, IrSpriteId sprite, Bool* loops, Bool* exits) noexcept {
+    U8* seen = stmt_u8_col(const_cast<Program*>(program));
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     if (seen == nullptr || stack == nullptr) return false;
-    mem_set(seen, 0, ir_stmt_count(program));
     U32 sp = 0;
-    if (start < ir_stmt_count(program)) stack[sp++] = start;
+    if (ir_stmt_live(program, start)) stack[sp++] = start;
     *loops = false;
     *exits = false;
     while (sp != 0) {
-        U32 pc = stack[--sp];
-        if (pc >= ir_stmt_count(program) || seen[pc]) continue;
-        seen[pc] = 1;
+        IrStmtId pc = stack[--sp];
+        if (!ir_stmt_live(program, pc) || ir_stmt_marked(seen, pc)) continue;
+        ir_stmt_mark(seen, pc);
         if (pc == header) {
             *loops = true;
             continue;
         }
-        U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+        U8 op = ir_stmt_op(program, pc);
         if (op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Return)) {
             *exits = true;
             continue;
         }
         if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame)) {
-            if (op == static_cast<U8>(StmtOp::Tail) && IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc))) == sprite) *loops = true;
+            if (op == static_cast<U8>(StmtOp::Tail) && ir_stmt_c_sprite(program, pc) == sprite) *loops = true;
             else *exits = true;
             continue;
         }
-        if (op == static_cast<U8>(StmtOp::Jmp) && IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program)) stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
+        if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) stack[sp++] = ir_stmt_b_stmt(program, pc);
         else if (op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) {
-            if (IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program)) stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-            if (IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc))) < ir_stmt_count(program)) stack[sp++] = IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)));
-        } else if (IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc))) != id_none()) stack[sp++] = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
+            if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) stack[sp++] = ir_stmt_b_stmt(program, pc);
+            if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc))) stack[sp++] = ir_stmt_c_stmt(program, pc);
+        } else if (!ir_stmt_none(ir_stmt_next(program, pc))) stack[sp++] = ir_stmt_next(program, pc);
     }
     return true;
 }
 
-static Bool branch_controls_loop_exit(const Program* program, U32 branch, U32 header, U32 sprite) noexcept {
+static Bool branch_controls_loop_exit(const Program* program, IrStmtId branch, IrStmtId header, IrSpriteId sprite) noexcept {
     Bool then_loops = false;
     Bool then_exits = false;
     Bool else_loops = false;
     Bool else_exits = false;
-    if (!cfg_reaches(program, IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(branch))), header, sprite, &then_loops, &then_exits)) return false;
-    if (!cfg_reaches(program, IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(branch))), header, sprite, &else_loops, &else_exits)) return false;
+    if (!cfg_reaches(program, ir_stmt_b_stmt(program, branch), header, sprite, &then_loops, &then_exits)) return false;
+    if (!cfg_reaches(program, ir_stmt_c_stmt(program, branch), header, sprite, &else_loops, &else_exits)) return false;
     Bool then_pure = then_exits && !then_loops;
     Bool else_pure = else_exits && !else_loops;
     return (then_pure && else_loops) || (else_pure && then_loops);
 }
 
-static U32 phi_loop_header(const Program* program, U32 phi_pc) noexcept {
-    for (U32 pc = 0; pc < ir_stmt_count(program); ++pc) {
-        if (ir_stmt_op(program, IrStore::make_stmt(pc)) != static_cast<U8>(StmtOp::Label)) continue;
-        U32 at = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
-        while (at < ir_stmt_count(program) && ir_stmt_op(program, IrStore::make_stmt(at)) == static_cast<U8>(StmtOp::Phi)) {
+static IrStmtId phi_loop_header(const Program* program, IrStmtId phi_pc) noexcept {
+    for (IrStmtId pc = ir_stmt_first(program); !ir_stmt_none(pc); pc = ir_next_stmt(program, pc)) {
+        if (ir_stmt_op(program, pc) != static_cast<U8>(StmtOp::Label)) continue;
+        IrStmtId at = ir_stmt_next(program, pc);
+        while (ir_stmt_live(program, at) && ir_stmt_op(program, at) == static_cast<U8>(StmtOp::Phi)) {
             if (at == phi_pc) return pc;
-            at = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(at)));
+            at = ir_stmt_next(program, at);
         }
     }
     return phi_pc;
 }
 
-static U32 sprite_of_header(const Program* program, U32 header) noexcept {
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
+static IrSpriteId sprite_of_header(const Program* program, IrStmtId header) noexcept {
+    for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
         Bool loops = false;
         Bool exits = false;
-        if (cfg_reaches(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), header, s, &loops, &exits) && (loops || IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))) == header)) return s;
+        if (cfg_reaches(program, ir_sprite_entry(program, sprite), header, sprite, &loops, &exits) && (loops || ir_sprite_entry(program, sprite) == header)) return sprite;
     }
-    return id_none();
+    return IrSpriteId{};
 }
 
-static Bool name_controls_exit(const Program* program, U32 name, U32 header, U32 sprite) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
-    U32* stack = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ncount(program) + 1u), 4));
-    if (seen == nullptr || stack == nullptr || name >= ncount(program)) return false;
-    mem_set(seen, 0, ncount(program));
+static Bool name_controls_exit(const Program* program, SymId name, IrStmtId header, IrSpriteId sprite) noexcept {
+    U8* seen = nullptr;
+    if (bta_name_col(const_cast<Program*>(program), &seen) != Status::Ok) return false;
+    SymId* stack = static_cast<SymId*>(arena_alloc(program_arena(program), sizeof(SymId) * (bta_name_count(program) + 1u), 4));
+    if (seen == nullptr || stack == nullptr || !name_known(program, name)) return false;
+    name_fill(program, seen, 0);
     U32 sp = 0;
     stack[sp++] = name;
-    seen[name] = 1;
+    name_set(program, seen, name, 1);
     while (sp != 0) {
-        U32 cur = stack[--sp];
-        for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-            U8 op = ir_stmt_op(program, IrStore::make_stmt(i));
-            if ((op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) && atom_is_name(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i))), cur) && branch_controls_loop_exit(program, i, header, sprite)) return true;
-            if (op != static_cast<U8>(StmtOp::Let) || !atom_is_name(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i))), cur)) continue;
-            U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-            if (dst < ncount(program) && !seen[dst]) {
-                seen[dst] = 1;
+        SymId cur = stack[--sp];
+        for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+            U8 op = ir_stmt_op(program, stmt);
+            if ((op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::If)) && atom_is_name(program, ir_stmt_a_atom(program, stmt), cur) && branch_controls_loop_exit(program, stmt, header, sprite)) return true;
+            if (op != static_cast<U8>(StmtOp::Let) || !atom_is_name(program, ir_stmt_a_atom(program, stmt), cur)) continue;
+            SymId dst = ir_stmt_dst(program, stmt);
+            if (name_known(program, dst) && name_get(program, seen, dst) == 0) {
+                name_set(program, seen, dst, 1);
                 stack[sp++] = dst;
             }
         }
@@ -748,28 +804,28 @@ static Bool name_controls_exit(const Program* program, U32 name, U32 header, U32
     return false;
 }
 
-static Bool phi_controls_exit(const Program* program, U32 phi_pc, const U8* name_bt) noexcept {
-    U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(phi_pc)));
-    U32 header = phi_loop_header(program, phi_pc);
-    U32 sprite = sprite_of_header(program, header);
-    for (U32 c = 0; c < ir_stmt_count(program); ++c) {
-        U8 cop = ir_stmt_op(program, IrStore::make_stmt(c));
+static Bool phi_controls_exit(const Program* program, IrStmtId phi_pc, const U8* name_bt) noexcept {
+    SymId dst = ir_stmt_dst(program, phi_pc);
+    IrStmtId header = phi_loop_header(program, phi_pc);
+    IrSpriteId sprite = sprite_of_header(program, header);
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        U8 cop = ir_stmt_op(program, stmt);
         if (cop != static_cast<U8>(StmtOp::Eq) && cop != static_cast<U8>(StmtOp::Ne) && cop != static_cast<U8>(StmtOp::Lt) && cop != static_cast<U8>(StmtOp::Gt) && cop != static_cast<U8>(StmtOp::Le) && cop != static_cast<U8>(StmtOp::Ge)) continue;
-        Bool left_phi = atom_is_name(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(c))), dst);
-        Bool right_phi = atom_is_name(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(c))), dst);
-        if (!((left_phi && atom_is_static_bound(program, name_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(c))))) || (right_phi && atom_is_static_bound(program, name_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(c))))))) continue;
-        if (name_controls_exit(program, nix(program, ir_stmt_dst(program, IrStore::make_stmt(c))), header, sprite)) return true;
+        Bool left_phi = atom_is_name(program, ir_stmt_a_atom(program, stmt), dst);
+        Bool right_phi = atom_is_name(program, ir_stmt_b_atom(program, stmt), dst);
+        if (!((left_phi && atom_is_static_bound(program, name_bt, ir_stmt_b_atom(program, stmt))) || (right_phi && atom_is_static_bound(program, name_bt, ir_stmt_a_atom(program, stmt))))) continue;
+        if (name_controls_exit(program, ir_stmt_dst(program, stmt), header, sprite)) return true;
     }
     return false;
 }
 
-static Bool phi_same_preds(const Program* program, U32 a, U32 b) noexcept {
-    if (ir_stmt_arg_count(program, IrStore::make_stmt(a)) == 0 || ir_stmt_arg_count(program, IrStore::make_stmt(a)) != ir_stmt_arg_count(program, IrStore::make_stmt(b))) return false;
-    for (U32 i = 0; i < ir_stmt_arg_count(program, IrStore::make_stmt(a)); ++i) {
-        U32 pred = IrStore::stmt(ir_arg_pred(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(a))) + i)));
+static Bool phi_same_preds(const Program* program, IrStmtId a, IrStmtId b) noexcept {
+    if (ir_arg_none(ir_stmt_arg_first(program, a)) || ir_stmt_arg_count(program, a) != ir_stmt_arg_count(program, b)) return false;
+    for (IrArgId left = ir_stmt_arg_first(program, a); !ir_arg_none(left); left = ir_stmt_arg_next(program, a, left)) {
+        IrStmtId pred = ir_arg_pred(program, left);
         Bool found = false;
-        for (U32 j = 0; j < ir_stmt_arg_count(program, IrStore::make_stmt(b)); ++j) {
-            if (IrStore::stmt(ir_arg_pred(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(b))) + j))) == pred) found = true;
+        for (IrArgId right = ir_stmt_arg_first(program, b); !ir_arg_none(right); right = ir_stmt_arg_next(program, b, right)) {
+            if (ir_arg_pred(program, right) == pred) found = true;
         }
         if (!found) return false;
     }
@@ -777,123 +833,121 @@ static Bool phi_same_preds(const Program* program, U32 a, U32 b) noexcept {
 }
 
 static Status mark_finite_and_dead(Program* program, const U8* reachable, U8* name_bt, U8* stmt_div) noexcept {
-    U8* live_name = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
-    U32* phi_jobs = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-    U32* grow_jobs = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-    U32* cmp_jobs = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+    U8* live_name = nullptr;
+    if (bta_name_col(program, &live_name) != Status::Ok) return Status::Full;
+    IrStmtId* phi_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
+    IrStmtId* grow_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
+    IrStmtId* cmp_jobs = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     U8* phi_grows = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
     U8* phi_bounded = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
     if (live_name == nullptr || phi_jobs == nullptr || grow_jobs == nullptr || cmp_jobs == nullptr || phi_grows == nullptr || phi_bounded == nullptr) return Status::Full;
-    mem_set(live_name, 0, ncount(program));
+    name_fill(program, live_name, 0);
     U32 phi_n = 0;
     U32 grow_n = 0;
     U32 cmp_n = 0;
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (!reachable[i]) continue;
-        U8 op = ir_stmt_op(program, IrStore::make_stmt(i));
-        if (op == static_cast<U8>(StmtOp::Phi)) phi_jobs[phi_n++] = i;
-        if (op == static_cast<U8>(StmtOp::Add) || op == static_cast<U8>(StmtOp::Sub)) grow_jobs[grow_n++] = i;
-        if (op == static_cast<U8>(StmtOp::Eq) || op == static_cast<U8>(StmtOp::Ne) || op == static_cast<U8>(StmtOp::Lt) || op == static_cast<U8>(StmtOp::Gt) || op == static_cast<U8>(StmtOp::Le) || op == static_cast<U8>(StmtOp::Ge)) cmp_jobs[cmp_n++] = i;
-        if (nix(program, ir_stmt_dst(program, IrStore::make_stmt(i))) != id_none() && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) live_name[nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)))] = 1;
-        if (IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i))) < ir_atom_count(program) && ir_atom_op(program, IrStore::make_atom(IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i))))) == static_cast<U8>(AtomOp::Local)) {
-            U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i))))));
-            if (name < ncount(program)) live_name[name] = 1;
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (!ir_stmt_marked(reachable, stmt)) continue;
+        U8 op = ir_stmt_op(program, stmt);
+        if (op == static_cast<U8>(StmtOp::Phi)) phi_jobs[phi_n++] = stmt;
+        if (op == static_cast<U8>(StmtOp::Add) || op == static_cast<U8>(StmtOp::Sub)) grow_jobs[grow_n++] = stmt;
+        if (op == static_cast<U8>(StmtOp::Eq) || op == static_cast<U8>(StmtOp::Ne) || op == static_cast<U8>(StmtOp::Lt) || op == static_cast<U8>(StmtOp::Gt) || op == static_cast<U8>(StmtOp::Le) || op == static_cast<U8>(StmtOp::Ge)) cmp_jobs[cmp_n++] = stmt;
+        if (!sym_none(ir_stmt_dst(program, stmt)) && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) name_set(program, live_name, ir_stmt_dst(program, stmt), 1);
+        if (ir_atom_live(program, ir_stmt_a_atom(program, stmt)) && ir_atom_op(program, ir_stmt_a_atom(program, stmt)) == static_cast<U8>(AtomOp::Local)) {
+            SymId name = ir_atom_name(program, ir_stmt_a_atom(program, stmt));
+            if (name_known(program, name)) name_set(program, live_name, name, 1);
         }
-        if (IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(i))) < ir_atom_count(program) && ir_atom_op(program, IrStore::make_atom(IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(i))))) == static_cast<U8>(AtomOp::Local)) {
-            U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(i))))));
-            if (name < ncount(program)) live_name[name] = 1;
+        if (ir_atom_live(program, ir_stmt_b_atom(program, stmt)) && ir_atom_op(program, ir_stmt_b_atom(program, stmt)) == static_cast<U8>(AtomOp::Local)) {
+            SymId name = ir_atom_name(program, ir_stmt_b_atom(program, stmt));
+            if (name_known(program, name)) name_set(program, live_name, name, 1);
         }
-        for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(i)); ++a) {
-            U32 atom = IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(i))) + a)));
-            if (atom < ir_atom_count(program) && ir_atom_op(program, IrStore::make_atom(atom)) == static_cast<U8>(AtomOp::Local)) {
-                U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(atom)));
-                if (name < ncount(program)) live_name[name] = 1;
+        for (IrArgId arg = ir_stmt_arg_first(program, stmt); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, stmt, arg)) {
+            IrAtomId atom = ir_arg_atom(program, arg);
+            if (ir_atom_live(program, atom) && ir_atom_op(program, atom) == static_cast<U8>(AtomOp::Local)) {
+                SymId name = ir_atom_name(program, atom);
+                if (name_known(program, name)) name_set(program, live_name, name, 1);
             }
         }
     }
-    for (U32 i = 0; i < ir_param_count(program); ++i) {
-        U32 name = nix(program, ir_param_name(program, IrStore::make_param(i)));
-        if (name < ncount(program)) live_name[name] = 1;
+    for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) {
+        SymId name = ir_param_name(program, param);
+        if (name_known(program, name)) name_set(program, live_name, name, 1);
     }
-    for (U32 n = 0; n < ncount(program); ++n) {
-        if (!live_name[n]) name_bt[n] = static_cast<U8>(Bt::Dynamic);
+    for (SymId name = sym_first(bta_syms(program)); !sym_none(name); name = sym_next(bta_syms(program), name)) {
+        if (name_get(program, live_name, name) == 0) name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
     }
     for (U32 p = 0; p < phi_n; ++p) {
-        U32 pc = phi_jobs[p];
-        U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
+        IrStmtId pc = phi_jobs[p];
+        SymId dst = ir_stmt_dst(program, pc);
         Bool grows = false;
         Bool bounded = false;
         for (U32 g = 0; g < grow_n; ++g) {
-            U32 d = grow_jobs[g];
-            if (atom_is_name(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(d))), dst) || atom_is_name(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(d))), dst)) grows = true;
+            IrStmtId d = grow_jobs[g];
+            if (atom_is_name(program, ir_stmt_a_atom(program, d), dst) || atom_is_name(program, ir_stmt_b_atom(program, d), dst)) grows = true;
         }
         for (U32 c = 0; c < cmp_n; ++c) {
-            U32 d = cmp_jobs[c];
-            Bool left_phi = atom_is_name(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(d))), dst);
-            Bool right_phi = atom_is_name(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(d))), dst);
-            if (((left_phi && atom_is_static_bound(program, name_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(d))))) || (right_phi && atom_is_static_bound(program, name_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(d)))))) && phi_controls_exit(program, pc, name_bt)) bounded = true;
+            IrStmtId d = cmp_jobs[c];
+            Bool left_phi = atom_is_name(program, ir_stmt_a_atom(program, d), dst);
+            Bool right_phi = atom_is_name(program, ir_stmt_b_atom(program, d), dst);
+            if (((left_phi && atom_is_static_bound(program, name_bt, ir_stmt_b_atom(program, d))) || (right_phi && atom_is_static_bound(program, name_bt, ir_stmt_a_atom(program, d)))) && phi_controls_exit(program, pc, name_bt)) bounded = true;
         }
         phi_grows[p] = grows ? 1 : 0;
         phi_bounded[p] = bounded ? 1 : 0;
     }
     for (U32 p = 0; p < phi_n; ++p) {
         if (!phi_grows[p] || phi_bounded[p]) continue;
-        U32 pc = phi_jobs[p];
+        IrStmtId pc = phi_jobs[p];
         Bool finite_loop = false;
         for (U32 q = 0; q < phi_n; ++q) {
             if (p == q || !phi_bounded[q]) continue;
             if (phi_same_preds(program, pc, phi_jobs[q]) && phi_controls_exit(program, phi_jobs[q], name_bt)) finite_loop = true;
         }
         if (finite_loop) continue;
-        U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-        stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
-        ir_or_stmt_flags(program, IrStore::make_stmt(pc), FlagGeneralize | FlagDynamic);
-        if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+        SymId dst = ir_stmt_dst(program, pc);
+        ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
+        ir_or_stmt_flags(program, pc, FlagGeneralize | FlagDynamic);
+        if (name_known(program, dst)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
     }
     return Status::Ok;
 }
 
-static Bool name_in_atom(const Program* program, U32 atom, const U8* dep) noexcept {
-    if (atom >= ir_atom_count(program) || ir_atom_op(program, IrStore::make_atom(atom)) != static_cast<U8>(AtomOp::Local)) return false;
-    U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(atom)));
-    return name < ncount(program) && dep[name] != 0;
+static Bool name_in_atom(const Program* program, IrAtomId atom, const U8* dep) noexcept {
+    if (!ir_atom_live(program, atom) || ir_atom_op(program, atom) != static_cast<U8>(AtomOp::Local)) return false;
+    SymId name = ir_atom_name(program, atom);
+    return name_known(program, name) && name_get(program, dep, name) != 0;
 }
 
 static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* param_div, U8* name_bt, U8* stmt_div) noexcept {
-    U8* dep = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
-    if (dep == nullptr) return Status::Full;
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-        if (reach_sprite != nullptr && !reach_sprite[s]) continue;
+    U8* dep = nullptr;
+    if (bta_name_col(program, &dep) != Status::Ok) return Status::Full;
+    for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
+        if (reach_sprite != nullptr && ir_sprite_byte(reach_sprite, sprite) == 0) continue;
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), &jobs) != Status::Ok) return Status::Full;
-        for (U32 p = 1; p < ir_sprite_param_count(program, IrStore::make_sprite(s)); ++p) {
-            U32 at = IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))) + p;
-            if (param_div[at] != static_cast<U8>(BindTime::Static)) continue;
-            U32 pname = nix(program, ir_param_name(program, IrStore::make_param(at)));
-            if (pname >= ncount(program)) continue;
-            mem_set(dep, 0, ncount(program));
-            dep[pname] = 1;
-            for (U32 iter = 0; iter < ncount(program) + 1u; ++iter) {
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+        if (collect_unit(program, ir_sprite_entry(program, sprite), &jobs) != Status::Ok) return Status::Full;
+        IrParamId first = ir_sprite_param_first(program, sprite);
+        for (IrParamId at = ir_param_none(first) ? IrParamId{} : ir_sprite_param_next(program, sprite, first); !ir_param_none(at); at = ir_sprite_param_next(program, sprite, at)) {
+            if (ir_param_byte(param_div, at) != static_cast<U8>(BindTime::Static)) continue;
+            SymId pname = ir_param_name(program, at);
+            if (!name_known(program, pname)) continue;
+            name_fill(program, dep, 0);
+            name_set(program, dep, pname, 1);
+            for (U32 iter = 0; iter < bta_name_count(program) + 1u; ++iter) {
                 Bool grew_dep = false;
                 for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
                     for (U32 j = 0; j < jobs.count[k]; ++j) {
-                        U32 pc = jobs.ids[k][j];
-                        U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+                        IrStmtId pc = jobs.ids[k][j];
+                        U8 op = ir_stmt_op(program, pc);
                         if (op == static_cast<U8>(StmtOp::Store) || op == static_cast<U8>(StmtOp::Label)) continue;
-                        U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                        if (dst >= ncount(program) || dep[dst]) continue;
-                        Bool hit = name_in_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))), dep) || name_in_atom(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))), dep);
+                        SymId dst = ir_stmt_dst(program, pc);
+                        if (!name_known(program, dst) || name_get(program, dep, dst)) continue;
+                        Bool hit = name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep);
                         if (op == static_cast<U8>(StmtOp::Phi) || op == static_cast<U8>(StmtOp::Call)) {
-                            for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) {
-                                if (name_in_atom(program, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))), dep)) hit = true;
+                            for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) {
+                                if (name_in_atom(program, ir_arg_atom(program, arg), dep)) hit = true;
                             }
                         }
                         if (!hit) continue;
-                        dep[dst] = 1;
+                        name_set(program, dep, dst, 1);
                         grew_dep = true;
                     }
                 }
@@ -904,23 +958,23 @@ static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* 
             Bool bounded = false;
             Bool self_tail = false;
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Add)]; ++j) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Add)][j];
-                if (name_in_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))), dep) || name_in_atom(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))), dep)) grows = true;
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Add)][j];
+                if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) grows = true;
             }
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Sub)]; ++j) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Sub)][j];
-                if (name_in_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))), dep) || name_in_atom(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))), dep)) grows = true;
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Sub)][j];
+                if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) grows = true;
             }
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Mul)]; ++j) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Mul)][j];
-                if (name_in_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))), dep) || name_in_atom(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))), dep)) {
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Mul)][j];
+                if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) {
                     grows = true;
                     mul_grows = true;
                 }
             }
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Shl)]; ++j) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Shl)][j];
-                if (name_in_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))), dep) || name_in_atom(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))), dep)) {
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Shl)][j];
+                if (name_in_atom(program, ir_stmt_a_atom(program, pc), dep) || name_in_atom(program, ir_stmt_b_atom(program, pc), dep)) {
                     grows = true;
                     mul_grows = true;
                 }
@@ -929,26 +983,34 @@ static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* 
                 U8 op = static_cast<U8>(k);
                 if (op != static_cast<U8>(StmtOp::Eq) && op != static_cast<U8>(StmtOp::Ne) && op != static_cast<U8>(StmtOp::Lt) && op != static_cast<U8>(StmtOp::Gt) && op != static_cast<U8>(StmtOp::Le) && op != static_cast<U8>(StmtOp::Ge)) continue;
                 for (U32 j = 0; j < jobs.count[k]; ++j) {
-                    U32 pc = jobs.ids[k][j];
-                    Bool left = name_in_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))), dep);
-                    Bool right = name_in_atom(program, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))), dep);
-                    if (((left && atom_is_static_bound(program, name_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc))))) || (right && atom_is_static_bound(program, name_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))))) && name_controls_exit(program, nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc))), IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), s)) bounded = true;
+                    IrStmtId pc = jobs.ids[k][j];
+                    Bool left = name_in_atom(program, ir_stmt_a_atom(program, pc), dep);
+                    Bool right = name_in_atom(program, ir_stmt_b_atom(program, pc), dep);
+                    if (((left && atom_is_static_bound(program, name_bt, ir_stmt_b_atom(program, pc))) || (right && atom_is_static_bound(program, name_bt, ir_stmt_a_atom(program, pc)))) && name_controls_exit(program, ir_stmt_dst(program, pc), ir_sprite_entry(program, sprite), sprite)) bounded = true;
                 }
             }
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-                U32 pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][j];
-                if (IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc))) != s) continue;
-                if (p < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && name_in_atom(program, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + p))), dep)) self_tail = true;
+                IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][j];
+                if (ir_stmt_c_sprite(program, pc) != sprite) continue;
+                IrParamId pcur = ir_sprite_param_first(program, sprite);
+                IrArgId acur = ir_stmt_arg_first(program, pc);
+                if (!ir_param_none(pcur)) pcur = ir_sprite_param_next(program, sprite, pcur);
+                if (!ir_arg_none(acur)) acur = ir_stmt_arg_next(program, pc, acur);
+                while (!ir_param_none(pcur) && !ir_arg_none(acur)) {
+                    if (pcur == at && name_in_atom(program, ir_arg_atom(program, acur), dep)) self_tail = true;
+                    pcur = ir_sprite_param_next(program, sprite, pcur);
+                    acur = ir_stmt_arg_next(program, pc, acur);
+                }
             }
             if (mul_grows) bounded = false;
             if (grows && self_tail && !bounded) {
-                param_div[at] = static_cast<U8>(BindTime::Dynamic);
-                if (name_bt != nullptr) name_bt[pname] = static_cast<U8>(Bt::Dynamic);
+                ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Dynamic));
+                if (name_bt != nullptr) name_set(program, name_bt, pname, static_cast<U8>(Bt::Dynamic));
                 for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-                    U32 pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][j];
-                    if (IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc))) != s) continue;
-                    ir_or_stmt_flags(program, IrStore::make_stmt(pc), FlagGeneralize);
-                    if (stmt_div != nullptr) stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
+                    IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Tail)][j];
+                    if (ir_stmt_c_sprite(program, pc) != sprite) continue;
+                    ir_or_stmt_flags(program, pc, FlagGeneralize);
+                    if (stmt_div != nullptr) ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
                 }
             }
         }
@@ -956,28 +1018,25 @@ static Status mark_growing_params(Program* program, const U8* reach_sprite, U8* 
     return Status::Ok;
 }
 
-static Bool routine_is_recursive(Program* program, U32 routine) noexcept {
-    if (routine >= ir_routine_count(program)) return false;
+static Bool routine_is_recursive(Program* program, IrRoutineId routine) noexcept {
+    if (!ir_routine_live(program, routine)) return false;
     U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_count(program) + 1u, 1));
-    U32* work = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_routine_count(program) + 1u), 4));
+    IrRoutineId* work = static_cast<IrRoutineId*>(arena_alloc(program_arena(program), sizeof(IrRoutineId) * (ir_routine_count(program) + 1u), 4));
     if (seen == nullptr || work == nullptr) return true;
     mem_set(seen, 0, ir_routine_count(program));
     U32 n = 0;
     work[n++] = routine;
     while (n != 0) {
-        U32 r = work[--n];
-        if (r >= ir_routine_count(program) || seen[r]) continue;
-        seen[r] = 1;
+        IrRoutineId r = work[--n];
+        if (!ir_routine_live(program, r) || ir_routine_byte(seen, r)) continue;
+        ir_routine_set_byte(seen, r, 1);
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return true;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), &jobs) != Status::Ok) return true;
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return true;
+        if (collect_unit(program, ir_routine_entry(program, r), &jobs) != Status::Ok) return true;
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Call)][j])));
+            IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
             if (callee == routine) return true;
-            if (callee < ir_routine_count(program) && !seen[callee] && n < ir_routine_count(program)) work[n++] = callee;
+            if (ir_routine_live(program, callee) && !ir_routine_byte(seen, callee) && n < ir_routine_count(program)) work[n++] = callee;
         }
     }
     return false;
@@ -987,65 +1046,65 @@ static Void stamp_call_flags(Program* program, U8* stmt_div, U8* name_bt) noexce
     U8* recursive_routine = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_count(program) + 1u, 1));
     if (recursive_routine != nullptr) {
         mem_set(recursive_routine, 0, ir_routine_count(program));
-        for (U32 r = 0; r < ir_routine_count(program); ++r) recursive_routine[r] = routine_is_recursive(program, r) ? 1 : 0;
+        for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) ir_routine_set_byte(recursive_routine, routine, routine_is_recursive(program, routine) ? 1 : 0);
     }
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        U8 op = ir_stmt_op(program, IrStore::make_stmt(i));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        U8 op = ir_stmt_op(program, stmt);
         if (op != static_cast<U8>(StmtOp::Call) && op != static_cast<U8>(StmtOp::Tail)) continue;
-        ir_set_stmt_flags(program, IrStore::make_stmt(i), ir_stmt_flags(program, IrStore::make_stmt(i)) & (~(FlagUnfold | FlagResidualCall)));
+        ir_set_stmt_flags(program, stmt, ir_stmt_flags(program, stmt) & (~(FlagUnfold | FlagResidualCall)));
         Bool recursive = false;
-        if (op == static_cast<U8>(StmtOp::Call) && IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(i))) < ir_routine_count(program)) {
-            recursive = recursive_routine != nullptr ? recursive_routine[IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(i)))] != 0 : routine_is_recursive(program, IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(i))));
+        if (op == static_cast<U8>(StmtOp::Call) && ir_routine_live(program, ir_stmt_c_routine(program, stmt))) {
+            recursive = recursive_routine != nullptr ? ir_routine_byte(recursive_routine, ir_stmt_c_routine(program, stmt)) != 0 : routine_is_recursive(program, ir_stmt_c_routine(program, stmt));
         }
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), FlagStatic) && !recursive) ir_or_stmt_flags(program, IrStore::make_stmt(i), FlagUnfold);
+        if (ir_stmt_has_flag(program, stmt, FlagStatic) && !recursive) ir_or_stmt_flags(program, stmt, FlagUnfold);
         else {
-            ir_or_stmt_flags(program, IrStore::make_stmt(i), FlagResidualCall);
+            ir_or_stmt_flags(program, stmt, FlagResidualCall);
             if (recursive && op == static_cast<U8>(StmtOp::Call)) {
-                ir_set_stmt_flags(program, IrStore::make_stmt(i), (ir_stmt_flags(program, IrStore::make_stmt(i)) | FlagDynamic | FlagResidualCall) & ~FlagStatic);
-                if (stmt_div != nullptr) stmt_div[i] = static_cast<U8>(BindTime::Dynamic);
-                ir_set_stmt_bt(program, IrStore::make_stmt(i), static_cast<U8>(BindTime::Dynamic));
-                U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-                if (name_bt != nullptr && dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                ir_set_stmt_flags(program, stmt, (ir_stmt_flags(program, stmt) | FlagDynamic | FlagResidualCall) & ~FlagStatic);
+                if (stmt_div != nullptr) ir_stmt_set_byte(stmt_div, stmt, static_cast<U8>(BindTime::Dynamic));
+                ir_set_stmt_bt(program, stmt, static_cast<U8>(BindTime::Dynamic));
+                SymId dst = ir_stmt_dst(program, stmt);
+                if (name_bt != nullptr && name_known(program, dst)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
             }
         }
     }
 }
 
 static Status congruent_division(Program* program, const U8* reachable, U8* name_bt, U8* slot_bt, U8* stmt_div, ParseError* error) noexcept {
-    for (U32 iter = 0; iter < ir_stmt_count(program) + ncount(program) + 2u; ++iter) {
+    for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 2u; ++iter) {
         Bool changed = false;
-        for (U32 pc = 0; pc < ir_stmt_count(program); ++pc) {
-            if (!reachable[pc]) {
-                if (stmt_div[pc] != static_cast<U8>(BindTime::Dynamic)) {
-                    stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
+        for (IrStmtId pc = ir_stmt_first(program); !ir_stmt_none(pc); pc = ir_next_stmt(program, pc)) {
+            if (!ir_stmt_marked(reachable, pc)) {
+                if (ir_stmt_byte(stmt_div, pc) != static_cast<U8>(BindTime::Dynamic)) {
+                    ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
                     changed = true;
                 }
                 continue;
             }
-            if (stmt_div[pc] != static_cast<U8>(BindTime::Static) && stmt_div[pc] != static_cast<U8>(BindTime::Dynamic)) {
-                stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
+            if (ir_stmt_byte(stmt_div, pc) != static_cast<U8>(BindTime::Static) && ir_stmt_byte(stmt_div, pc) != static_cast<U8>(BindTime::Dynamic)) {
+                ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
                 changed = true;
             }
-            if (stmt_div[pc] != static_cast<U8>(BindTime::Static)) continue;
-            U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+            if (ir_stmt_byte(stmt_div, pc) != static_cast<U8>(BindTime::Static)) continue;
+            U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Label) || op == static_cast<U8>(StmtOp::Jmp) || op == static_cast<U8>(StmtOp::Alloc) || op == static_cast<U8>(StmtOp::Frame) || op == static_cast<U8>(StmtOp::BufFree)) continue;
             Bt args = Bt::Static;
-            if (IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))) != id_none()) args = join_bt(args, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))));
-            if (IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc))) != id_none() && op != static_cast<U8>(StmtOp::Br) && op != static_cast<U8>(StmtOp::If)) {
-                args = join_bt(args, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
+            if (!ir_atom_none(ir_stmt_a_atom(program, pc))) args = join_bt(args, atom_bt(program, name_bt, slot_bt, ir_stmt_a_atom(program, pc)));
+            if (!ir_stmt_none(ir_stmt_b_stmt(program, pc)) && op != static_cast<U8>(StmtOp::Br) && op != static_cast<U8>(StmtOp::If)) {
+                args = join_bt(args, atom_bt(program, name_bt, slot_bt, ir_stmt_b_atom(program, pc)));
             }
             if (op == static_cast<U8>(StmtOp::Phi) || op == static_cast<U8>(StmtOp::Call) || op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame)) {
-                for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) args = join_bt(args, atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
+                for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) args = join_bt(args, atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg)));
             }
             if (args == Bt::Dynamic) {
-                if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandStatic)) {
+                if (ir_stmt_has_flag(program, pc, DemandStatic)) {
                     bta_error(error, "static annotation expects a constant");
                     return Status::Parse;
                 }
-                stmt_div[pc] = static_cast<U8>(BindTime::Dynamic);
-                SymId name = ir_stmt_dst(program, IrStore::make_stmt(pc));
-                if (op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label) && nix(program, name) != id_none()) name_bt[nix(program, name)] = static_cast<U8>(Bt::Dynamic);
-                if (op == static_cast<U8>(StmtOp::Store) && IrStore::slot(ir_stmt_slot(program, IrStore::make_stmt(pc))) < ir_slot_count(program)) slot_bt[IrStore::slot(ir_stmt_slot(program, IrStore::make_stmt(pc)))] = static_cast<U8>(Bt::Dynamic);
+                ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Dynamic));
+                SymId name = ir_stmt_dst(program, pc);
+                if (op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label) && name_known(program, name)) name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
+                if (op == static_cast<U8>(StmtOp::Store) && ir_slot_live(program, ir_stmt_slot(program, pc))) ir_slot_set_byte(slot_bt, ir_stmt_slot(program, pc), static_cast<U8>(Bt::Dynamic));
                 changed = true;
             }
         }
@@ -1055,67 +1114,64 @@ static Status congruent_division(Program* program, const U8* reachable, U8* name
 }
 
 static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach_routine, U8* reachable) noexcept {
-    U32* sprite_work = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_sprite_count(program) + 1u), 4));
-    U32* routine_work = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_routine_count(program) + 1u), 4));
+    IrSpriteId* sprite_work = static_cast<IrSpriteId*>(arena_alloc(program_arena(program), sizeof(IrSpriteId) * (ir_sprite_count(program) + 1u), 4));
+    IrRoutineId* routine_work = static_cast<IrRoutineId*>(arena_alloc(program_arena(program), sizeof(IrRoutineId) * (ir_routine_count(program) + 1u), 4));
     if (sprite_work == nullptr || routine_work == nullptr) return Status::Full;
     mem_set(reach_sprite, 0, ir_sprite_count(program));
     mem_set(reach_routine, 0, ir_routine_count(program));
     if (reachable != nullptr) mem_set(reachable, 0, ir_stmt_count(program));
     U32 sprite_n = 0;
     U32 routine_n = 0;
-    U32 main = IrStore::sprite(ir_main_sprite(program));
-    if (main >= ir_sprite_count(program)) {
+    IrSpriteId main = ir_main_sprite(program);
+    if (!ir_sprite_live(program, main)) {
         IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_find(program_syms(program), "main", 4));
         if (!ir_sprite_none(found)) {
             ir_set_main_sprite(program, found);
-            main = IrStore::sprite(ir_main_sprite(program));
+            main = ir_main_sprite(program);
         }
     }
-    if (main < ir_sprite_count(program)) {
-        reach_sprite[main] = 1;
+    if (ir_sprite_live(program, main)) {
+        ir_sprite_set_byte(reach_sprite, main, 1);
         sprite_work[sprite_n++] = main;
     }
     while (sprite_n != 0 || routine_n != 0) {
-        U32 entry = id_none();
-        if (routine_n != 0) entry = IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(routine_work[--routine_n])));
-        else entry = IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(sprite_work[--sprite_n])));
+        IrStmtId entry{};
+        if (routine_n != 0) entry = ir_routine_entry(program, routine_work[--routine_n]);
+        else entry = ir_sprite_entry(program, sprite_work[--sprite_n]);
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
         if (collect_unit(program, entry, &jobs) != Status::Ok) return Status::Full;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
-                if (reachable != nullptr) reachable[jobs.ids[k][j]] = 1;
+                if (reachable != nullptr) ir_stmt_mark(reachable, jobs.ids[k][j]);
             }
         }
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Call)][j])));
-            if (callee < ir_routine_count(program) && !reach_routine[callee]) {
-                reach_routine[callee] = 1;
+            IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
+            if (ir_routine_live(program, callee) && !ir_routine_byte(reach_routine, callee)) {
+                ir_routine_set_byte(reach_routine, callee, 1);
                 routine_work[routine_n++] = callee;
             }
         }
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-            U32 callee = IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Tail)][j])));
-            if (callee < ir_sprite_count(program) && !reach_sprite[callee]) {
-                reach_sprite[callee] = 1;
+            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Tail)][j]);
+            if (ir_sprite_live(program, callee) && !ir_sprite_byte(reach_sprite, callee)) {
+                ir_sprite_set_byte(reach_sprite, callee, 1);
                 sprite_work[sprite_n++] = callee;
             }
         }
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++j) {
-            U32 callee = IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Frame)][j])));
-            if (callee < ir_sprite_count(program) && !reach_sprite[callee]) {
-                reach_sprite[callee] = 1;
+            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Frame)][j]);
+            if (ir_sprite_live(program, callee) && !ir_sprite_byte(reach_sprite, callee)) {
+                ir_sprite_set_byte(reach_sprite, callee, 1);
                 sprite_work[sprite_n++] = callee;
             }
         }
         if (jobs.count[static_cast<U32>(StmtOp::TailFrame)] != 0) {
-            for (U32 t = 0; t < ir_sprite_count(program); ++t) {
-                if (!reach_sprite[t]) {
-                    reach_sprite[t] = 1;
-                    sprite_work[sprite_n++] = t;
+            for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
+                if (!ir_sprite_byte(reach_sprite, sprite)) {
+                    ir_sprite_set_byte(reach_sprite, sprite, 1);
+                    sprite_work[sprite_n++] = sprite;
                 }
             }
         }
@@ -1125,145 +1181,135 @@ static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach
 
 static Status program_bta_tables(Program* program, ParseError* error) noexcept {
     if (program == nullptr) return Status::BadArg;
-    U8* name_bt = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
+    U8* name_bt = nullptr;
+    if (bta_name_col(program, &name_bt) != Status::Ok) return Status::Full;
     U8* slot_bt = static_cast<U8*>(arena_alloc(program_arena(program), ir_slot_count(program) + 1u, 1));
     U8* routine_bt = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_count(program) + 1u, 1));
     U8* param_eff = static_cast<U8*>(arena_alloc(program_arena(program), ir_param_count(program) + 1u, 1));
     U8* seen_sprite = static_cast<U8*>(arena_alloc(program_arena(program), ir_sprite_count(program) + 1u, 1));
     U8* seen_routine = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_count(program) + 1u, 1));
-    U8* reachable = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    U8* reachable = stmt_u8_col(program);
     U8* live_buf = static_cast<U8*>(arena_alloc(program_arena(program), ir_buf_count(program) + 1u, 1));
     U32 work_cap = (ir_sprite_count(program) + ir_routine_count(program) + 2u) * (ir_stmt_count(program) + 2u);
-    U32* sprite_work = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * work_cap, 4));
-    U32* routine_work = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * work_cap, 4));
+    IrSpriteId* sprite_work = static_cast<IrSpriteId*>(arena_alloc(program_arena(program), sizeof(IrSpriteId) * work_cap, 4));
+    IrRoutineId* routine_work = static_cast<IrRoutineId*>(arena_alloc(program_arena(program), sizeof(IrRoutineId) * work_cap, 4));
     if (name_bt == nullptr || slot_bt == nullptr || routine_bt == nullptr || param_eff == nullptr || seen_sprite == nullptr || seen_routine == nullptr || reachable == nullptr || live_buf == nullptr || sprite_work == nullptr || routine_work == nullptr) return Status::Full;
-    for (U32 i = 0; i < ir_buf_count(program); ++i) live_buf[i] = ir_buf_bt(program, IrStore::make_buf(i)) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(Bt::Dynamic) : static_cast<U8>(Bt::Static);
+    for (IrBufId buf = ir_buf_first(program); !ir_buf_none(buf); buf = ir_next_buf(program, buf)) ir_buf_set_byte(live_buf, buf, ir_buf_bt(program, buf) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(Bt::Dynamic) : static_cast<U8>(Bt::Static));
     mem_set(seen_sprite, 0, ir_sprite_count(program));
     mem_set(seen_routine, 0, ir_routine_count(program));
-    mem_set(reachable, 0, ir_stmt_count(program));
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) ir_set_stmt_bt(program, IrStore::make_stmt(i), static_cast<U8>(BindTime::Dynamic));
-    for (U32 i = 0; i < ir_slot_count(program); ++i) {
-        if (ir_slot_bt(program, IrStore::make_slot(i)) == static_cast<U8>(BindTime::Static)) slot_bt[i] = static_cast<U8>(Bt::Static);
-        else slot_bt[i] = static_cast<U8>(Bt::Dynamic);
-        if (ir_slot_bt(program, IrStore::make_slot(i)) == static_cast<U8>(BindTime::Infer)) slot_bt[i] = static_cast<U8>(Bt::Static);
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_set_stmt_bt(program, stmt, static_cast<U8>(BindTime::Dynamic));
+    for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
+        if (ir_slot_bt(program, slot) == static_cast<U8>(BindTime::Static)) ir_slot_set_byte(slot_bt, slot, static_cast<U8>(Bt::Static));
+        else ir_slot_set_byte(slot_bt, slot, static_cast<U8>(Bt::Dynamic));
+        if (ir_slot_bt(program, slot) == static_cast<U8>(BindTime::Infer)) ir_slot_set_byte(slot_bt, slot, static_cast<U8>(Bt::Static));
     }
-    for (U32 i = 0; i < ir_param_count(program); ++i) {
-        if (ir_param_bt(program, IrStore::make_param(i)) == static_cast<U8>(BindTime::Dynamic)) param_eff[i] = static_cast<U8>(BindTime::Dynamic);
-        else if (ir_param_bt(program, IrStore::make_param(i)) == static_cast<U8>(BindTime::Static)) param_eff[i] = static_cast<U8>(BindTime::Static);
-        else if (ir_param_type(program, IrStore::make_param(i)) == static_cast<U8>(Type::Frame)) param_eff[i] = static_cast<U8>(BindTime::Static);
-        else param_eff[i] = static_cast<U8>(BindTime::Dynamic);
+    for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) {
+        if (ir_param_bt(program, param) == static_cast<U8>(BindTime::Dynamic)) ir_param_set_byte(param_eff, param, static_cast<U8>(BindTime::Dynamic));
+        else if (ir_param_bt(program, param) == static_cast<U8>(BindTime::Static)) ir_param_set_byte(param_eff, param, static_cast<U8>(BindTime::Static));
+        else if (ir_param_type(program, param) == static_cast<U8>(Type::Frame)) ir_param_set_byte(param_eff, param, static_cast<U8>(BindTime::Static));
+        else ir_param_set_byte(param_eff, param, static_cast<U8>(BindTime::Dynamic));
     }
-    for (U32 r = 0; r < ir_routine_count(program); ++r) {
-        routine_bt[r] = static_cast<U8>(Bt::Static);
-        for (U32 i = 0; i < ir_routine_param_count(program, IrStore::make_routine(r)); ++i) {
-            U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(r))) + i;
-            if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) param_eff[at] = static_cast<U8>(BindTime::Dynamic);
-            else param_eff[at] = static_cast<U8>(BindTime::Static);
+    for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) {
+        ir_routine_set_byte(routine_bt, routine, static_cast<U8>(Bt::Static));
+        for (IrParamId at = ir_routine_param_first(program, routine); !ir_param_none(at); at = ir_routine_param_next(program, routine, at)) {
+            if (ir_param_bt(program, at) == static_cast<U8>(BindTime::Dynamic)) ir_param_set_byte(param_eff, at, static_cast<U8>(BindTime::Dynamic));
+            else ir_param_set_byte(param_eff, at, static_cast<U8>(BindTime::Static));
         }
     }
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-        for (U32 i = 0; i < ir_sprite_param_count(program, IrStore::make_sprite(s)); ++i) {
-            U32 at = IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))) + i;
-            if (ir_param_type(program, IrStore::make_param(at)) == static_cast<U8>(Type::Frame) && ir_param_bt(program, IrStore::make_param(at)) != static_cast<U8>(BindTime::Dynamic)) {
-                param_eff[at] = static_cast<U8>(BindTime::Static);
+    for (IrSpriteId sprite = ir_sprite_first(program); !ir_sprite_none(sprite); sprite = ir_next_sprite(program, sprite)) {
+        for (IrParamId at = ir_sprite_param_first(program, sprite); !ir_param_none(at); at = ir_sprite_param_next(program, sprite, at)) {
+            if (ir_param_type(program, at) == static_cast<U8>(Type::Frame) && ir_param_bt(program, at) != static_cast<U8>(BindTime::Dynamic)) {
+                ir_param_set_byte(param_eff, at, static_cast<U8>(BindTime::Static));
             }
         }
     }
 
     U32 sprite_n = 0;
     U32 routine_n = 0;
-    U32 main = IrStore::sprite(ir_main_sprite(program));
-    if (main >= ir_sprite_count(program)) {
+    IrSpriteId main = ir_main_sprite(program);
+    if (!ir_sprite_live(program, main)) {
         IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_find(program_syms(program), "main", 4));
         if (!ir_sprite_none(found)) {
             ir_set_main_sprite(program, found);
-            main = IrStore::sprite(ir_main_sprite(program));
+            main = ir_main_sprite(program);
         }
     }
-    if (main < ir_sprite_count(program)) enqueue_unit(sprite_work, &sprite_n, ir_sprite_count(program), seen_sprite, main);
+    if (ir_sprite_live(program, main)) enqueue_sprite(sprite_work, &sprite_n, seen_sprite, program, main);
     U32 guard = 0;
     while ((sprite_n != 0 || routine_n != 0) && guard++ < ir_sprite_count(program) + ir_routine_count(program) + ir_stmt_count(program) + 8u) {
         while (routine_n != 0) {
-            U32 r = routine_work[--routine_n];
-            seen_routine[r] = 2;
-            Status st = analyze_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(r))), ir_routine_param_count(program, IrStore::make_routine(r)), param_eff, name_bt, slot_bt, routine_bt, r, live_buf, error);
+            IrRoutineId r = routine_work[--routine_n];
+            ir_routine_set_byte(seen_routine, r, 2);
+            Status st = analyze_unit(program, ir_routine_entry(program, r), r, IrSpriteId{}, param_eff, name_bt, slot_bt, routine_bt, live_buf, error);
             if (st != Status::Ok) return st;
             BtaJobs jobs{};
+            if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+            if (collect_unit(program, ir_routine_entry(program, r), &jobs) != Status::Ok) return Status::Full;
             for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-                if (jobs.ids[k] == nullptr) return Status::Full;
-            }
-            if (collect_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), &jobs) != Status::Ok) return Status::Full;
-            for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                for (U32 j = 0; j < jobs.count[k]; ++j) reachable[jobs.ids[k][j]] = 1;
+                for (U32 j = 0; j < jobs.count[k]; ++j) ir_stmt_mark(reachable, jobs.ids[k][j]);
             }
             st = join_call_jobs(program, jobs.ids[static_cast<U32>(StmtOp::Call)], jobs.count[static_cast<U32>(StmtOp::Call)], name_bt, slot_bt, param_eff, error);
             if (st != Status::Ok) return st;
             for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-                U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Call)][j])));
-                if (callee < ir_routine_count(program) && seen_routine[callee] != 2) {
-                    seen_routine[callee] = 1;
+                IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
+                if (ir_routine_live(program, callee) && ir_routine_byte(seen_routine, callee) != 2) {
+                    ir_routine_set_byte(seen_routine, callee, 1);
                     routine_work[routine_n++] = callee;
                 }
             }
         }
         if (sprite_n == 0) break;
-        U32 s = sprite_work[--sprite_n];
-        seen_sprite[s] = 2;
-        Status st = analyze_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_eff, name_bt, slot_bt, routine_bt, id_none(), live_buf, error);
+        IrSpriteId s = sprite_work[--sprite_n];
+        ir_sprite_set_byte(seen_sprite, s, 2);
+        Status st = analyze_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_eff, name_bt, slot_bt, routine_bt, live_buf, error);
         if (st != Status::Ok) return st;
         BtaJobs jobs{};
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+        if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), &jobs) != Status::Ok) return Status::Full;
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            for (U32 j = 0; j < jobs.count[k]; ++j) reachable[jobs.ids[k][j]] = 1;
+            for (U32 j = 0; j < jobs.count[k]; ++j) ir_stmt_mark(reachable, jobs.ids[k][j]);
         }
         U8* before_param = static_cast<U8*>(arena_alloc(program_arena(program), ir_param_count(program) + 1u, 1));
         if (before_param == nullptr) return Status::Full;
-        for (U32 i = 0; i < ir_param_count(program); ++i) before_param[i] = param_eff[i];
-        st = join_unit_calls(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), name_bt, slot_bt, param_eff, error);
+        for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) ir_param_set_byte(before_param, param, ir_param_byte(param_eff, param));
+        st = join_unit_calls(program, ir_sprite_entry(program, s), name_bt, slot_bt, param_eff, error);
         if (st != Status::Ok) return st;
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Call)][j])));
-            if (callee >= ir_routine_count(program)) continue;
+            IrRoutineId callee = ir_stmt_c_routine(program, jobs.ids[static_cast<U32>(StmtOp::Call)][j]);
+            if (!ir_routine_live(program, callee)) continue;
             Bool lifted = false;
-            for (U32 a = 0; a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a;
-                if (before_param[at] != param_eff[at]) lifted = true;
+            for (IrParamId at = ir_routine_param_first(program, callee); !ir_param_none(at); at = ir_routine_param_next(program, callee, at)) {
+                if (ir_param_byte(before_param, at) != ir_param_byte(param_eff, at)) lifted = true;
             }
-            if (seen_routine[callee] != 2 || lifted) {
-                seen_routine[callee] = 1;
+            if (ir_routine_byte(seen_routine, callee) != 2 || lifted) {
+                ir_routine_set_byte(seen_routine, callee, 1);
                 routine_work[routine_n++] = callee;
             }
         }
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Tail)]; ++j) {
-            U32 callee = IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Tail)][j])));
-            if (callee >= ir_sprite_count(program)) continue;
+            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Tail)][j]);
+            if (!ir_sprite_live(program, callee)) continue;
             Bool lifted = false;
-            for (U32 a = 0; a < ir_sprite_param_count(program, IrStore::make_sprite(callee)); ++a) {
-                U32 at = IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(callee))) + a;
-                if (before_param[at] != param_eff[at]) lifted = true;
+            for (IrParamId at = ir_sprite_param_first(program, callee); !ir_param_none(at); at = ir_sprite_param_next(program, callee, at)) {
+                if (ir_param_byte(before_param, at) != ir_param_byte(param_eff, at)) lifted = true;
             }
-            if (seen_sprite[callee] != 2 || lifted) {
-                seen_sprite[callee] = 1;
+            if (ir_sprite_byte(seen_sprite, callee) != 2 || lifted) {
+                ir_sprite_set_byte(seen_sprite, callee, 1);
                 sprite_work[sprite_n++] = callee;
             }
         }
         if (jobs.count[static_cast<U32>(StmtOp::TailFrame)] != 0) {
-            for (U32 t = 0; t < ir_sprite_count(program); ++t) {
-                if (seen_sprite[t] != 2) {
-                    seen_sprite[t] = 1;
+            for (IrSpriteId t = ir_sprite_first(program); !ir_sprite_none(t); t = ir_next_sprite(program, t)) {
+                if (ir_sprite_byte(seen_sprite, t) != 2) {
+                    ir_sprite_set_byte(seen_sprite, t, 1);
                     sprite_work[sprite_n++] = t;
                 }
             }
         }
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Frame)]; ++j) {
-            U32 callee = IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(jobs.ids[static_cast<U32>(StmtOp::Frame)][j])));
-            if (callee < ir_sprite_count(program) && seen_sprite[callee] != 2) {
-                seen_sprite[callee] = 1;
+            IrSpriteId callee = ir_stmt_c_sprite(program, jobs.ids[static_cast<U32>(StmtOp::Frame)][j]);
+            if (ir_sprite_live(program, callee) && ir_sprite_byte(seen_sprite, callee) != 2) {
+                ir_sprite_set_byte(seen_sprite, callee, 1);
                 sprite_work[sprite_n++] = callee;
             }
         }
@@ -1272,62 +1318,64 @@ static Status program_bta_tables(Program* program, ParseError* error) noexcept {
     if (finite != Status::Ok) return finite;
     Status growing = mark_growing_params(program, seen_sprite, param_eff, name_bt, program_stmt_bt_col(program));
     if (growing != Status::Ok) return growing;
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-        if (!seen_sprite[s]) continue;
-        Status st = analyze_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_eff, name_bt, slot_bt, routine_bt, id_none(), live_buf, error);
+    for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+        if (!ir_sprite_byte(seen_sprite, s)) continue;
+        Status st = analyze_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_eff, name_bt, slot_bt, routine_bt, live_buf, error);
         if (st != Status::Ok) return st;
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), &jobs) != Status::Ok) return Status::Full;
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+        if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            U32 pc = jobs.ids[static_cast<U32>(StmtOp::Call)][j];
-            U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
-            if (callee >= ir_routine_count(program)) continue;
+            IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Call)][j];
+            IrRoutineId callee = ir_stmt_c_routine(program, pc);
+            if (!ir_routine_live(program, callee)) continue;
             Bool all_static = true;
-            U8* saved = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_param_count(program, IrStore::make_routine(callee)) + 1u, 1));
+            U8* saved = static_cast<U8*>(arena_alloc(program_arena(program), ir_param_count(program) + 1u, 1));
             U8* saved_stmt = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-            U8* saved_name = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
+            U8* saved_name = nullptr;
+            if (bta_name_col(program, &saved_name) != Status::Ok) return Status::Full;
             if (saved == nullptr || saved_stmt == nullptr || saved_name == nullptr) return Status::Full;
-            for (U32 i = 0; i < ir_stmt_count(program); ++i) saved_stmt[i] = ir_stmt_bt(program, IrStore::make_stmt(i));
-            for (U32 i = 0; i < ncount(program); ++i) saved_name[i] = name_bt[i];
-            for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a;
-                saved[a] = param_eff[at];
-                Bt arg = atom_bt(program, name_bt, slot_bt, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-                if (arg != Bt::Static) all_static = false;
-                param_eff[at] = arg == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
+            for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_stmt_set_byte(saved_stmt, stmt, ir_stmt_bt(program, stmt));
+            name_copy(program, saved_name, name_bt);
+            IrArgId arg = ir_stmt_arg_first(program, pc);
+            IrParamId at = ir_routine_param_first(program, callee);
+            while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                ir_param_set_byte(saved, at, ir_param_byte(param_eff, at));
+                Bt got = atom_bt(program, name_bt, slot_bt, ir_arg_atom(program, arg));
+                if (got != Bt::Static) all_static = false;
+                ir_param_set_byte(param_eff, at, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+                arg = ir_stmt_arg_next(program, pc, arg);
+                at = ir_routine_param_next(program, callee, at);
             }
             if (all_static) {
-                Status analyzed = analyze_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(callee))), IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))), ir_routine_param_count(program, IrStore::make_routine(callee)), param_eff, name_bt, slot_bt, routine_bt, callee, live_buf, error);
+                Status analyzed = analyze_unit(program, ir_routine_entry(program, callee), callee, IrSpriteId{}, param_eff, name_bt, slot_bt, routine_bt, live_buf, error);
                 if (analyzed != Status::Ok) return analyzed;
                 Bool ret_static = true;
                 BtaJobs callee_jobs{};
-                for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                    callee_jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-                    if (callee_jobs.ids[k] == nullptr) return Status::Full;
-                }
-                if (collect_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(callee))), &callee_jobs) != Status::Ok) return Status::Full;
+                if (bta_jobs_init(program, &callee_jobs) != Status::Ok) return Status::Full;
+                if (collect_unit(program, ir_routine_entry(program, callee), &callee_jobs) != Status::Ok) return Status::Full;
                 for (U32 r = 0; r < callee_jobs.count[static_cast<U32>(StmtOp::Return)]; ++r) {
-                    if (ir_stmt_bt(program, IrStore::make_stmt(callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r])) != static_cast<U8>(BindTime::Static)) ret_static = false;
+                    if (ir_stmt_bt(program, callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]) != static_cast<U8>(BindTime::Static)) ret_static = false;
                 }
-                for (U32 i = 0; i < ir_stmt_count(program); ++i) ir_set_stmt_bt(program, IrStore::make_stmt(i), saved_stmt[i]);
-                for (U32 i = 0; i < ncount(program); ++i) name_bt[i] = saved_name[i];
+                for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_set_stmt_bt(program, stmt, ir_stmt_byte(saved_stmt, stmt));
+                name_copy(program, name_bt, saved_name);
                 if (ret_static) {
-                    ir_set_stmt_bt(program, IrStore::make_stmt(pc), static_cast<U8>(BindTime::Static));
-                    ir_or_stmt_flags(program, IrStore::make_stmt(pc), FlagSpecialize);
-                    U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                    if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Static);
+                    ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Static));
+                    ir_or_stmt_flags(program, pc, FlagSpecialize);
+                    SymId dst = ir_stmt_dst(program, pc);
+                    if (name_known(program, dst)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Static));
                 } else {
-                    ir_set_stmt_bt(program, IrStore::make_stmt(pc), static_cast<U8>(BindTime::Dynamic));
-                    U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                    if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                    ir_set_stmt_bt(program, pc, static_cast<U8>(BindTime::Dynamic));
+                    SymId dst = ir_stmt_dst(program, pc);
+                    if (name_known(program, dst)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
                 }
             }
-            for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                param_eff[IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a] = saved[a];
+            arg = ir_stmt_arg_first(program, pc);
+            at = ir_routine_param_first(program, callee);
+            while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                ir_param_set_byte(param_eff, at, ir_param_byte(saved, at));
+                arg = ir_stmt_arg_next(program, pc, arg);
+                at = ir_routine_param_next(program, callee, at);
             }
         }
     }
@@ -1344,160 +1392,161 @@ static Status program_bta_tables(Program* program, ParseError* error) noexcept {
 
 Void stamp_stmt_flags(Program* program, const U8* stmt_div) noexcept {
     if (program == nullptr || stmt_div == nullptr) return;
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        U32 keep = ir_stmt_flags(program, IrStore::make_stmt(i)) & (DemandStatic | DemandDynamic | FlagGeneralize | FlagUnfold | FlagResidualCall | FlagCompress | FlagSpecialize | FlagLift);
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        U32 keep = ir_stmt_flags(program, stmt) & (DemandStatic | DemandDynamic | FlagGeneralize | FlagUnfold | FlagResidualCall | FlagCompress | FlagSpecialize | FlagLift);
         U32 flags = keep;
-        if (stmt_div[i] == static_cast<U8>(BindTime::Static)) flags |= FlagStatic | FlagLive;
+        if (ir_stmt_byte(stmt_div, stmt) == static_cast<U8>(BindTime::Static)) flags |= FlagStatic | FlagLive;
         else flags |= FlagDynamic | FlagLive;
         if (stmt_has_flag(keep, DemandDynamic)) flags |= FlagDynamic;
-        ir_set_stmt_flags(program, IrStore::make_stmt(i), flags);
-        ir_set_stmt_bt(program, IrStore::make_stmt(i), stmt_div[i] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+        ir_set_stmt_flags(program, stmt, flags);
+        ir_set_stmt_bt(program, stmt, ir_stmt_byte(stmt_div, stmt) == static_cast<U8>(BindTime::Static) ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
     }
 }
 
-static Bt div_atom(const Program* program, const U8* name_bt, const U8* slot_div, U32 atom) noexcept {
-    if (atom >= ir_atom_count(program)) return Bt::Dynamic;
-    U8 op = ir_atom_op(program, IrStore::make_atom(atom));
+static Bt div_atom(const Program* program, const U8* name_bt, const U8* slot_div, IrAtomId atom) noexcept {
+    if (!ir_atom_live(program, atom)) return Bt::Dynamic;
+    U8 op = ir_atom_op(program, atom);
     if (op == static_cast<U8>(AtomOp::Int) || op == static_cast<U8>(AtomOp::Bool) || op == static_cast<U8>(AtomOp::Float)) return Bt::Static;
     if (op == static_cast<U8>(AtomOp::Local)) {
-        U32 name = nix(program, ir_atom_name(program, IrStore::make_atom(atom)));
-        if (name >= ncount(program)) return Bt::Dynamic;
-        return static_cast<Bt>(name_bt[name]);
+        SymId name = ir_atom_name(program, atom);
+        if (!name_known(program, name)) return Bt::Dynamic;
+        return static_cast<Bt>(name_get(program, name_bt, name));
     }
     if (op == static_cast<U8>(AtomOp::Slot)) {
-        U32 slot = static_cast<U32>(ir_atom_payload(program, IrStore::make_atom(atom)));
-        if (slot >= ir_slot_count(program)) return Bt::Dynamic;
-        Bt got = slot_div[slot] == static_cast<U8>(BindTime::Static) ? Bt::Static : Bt::Dynamic;
-        U32 frame = nix(program, ir_atom_frame(program, IrStore::make_atom(atom)));
-        if (frame >= ncount(program)) return Bt::Dynamic;
-        return join_bt(got, static_cast<Bt>(name_bt[frame]));
+        IrSlotId slot = ir_atom_slot(program, atom);
+        if (!ir_slot_live(program, slot)) return Bt::Dynamic;
+        Bt got = ir_slot_byte(slot_div, slot) == static_cast<U8>(BindTime::Static) ? Bt::Static : Bt::Dynamic;
+        SymId frame = ir_atom_frame(program, atom);
+        if (!name_known(program, frame)) return Bt::Dynamic;
+        return join_bt(got, static_cast<Bt>(name_get(program, name_bt, frame)));
     }
     if (op == static_cast<U8>(AtomOp::Buf)) {
-        U32 buf = static_cast<U32>(ir_atom_payload(program, IrStore::make_atom(atom)));
-        if (buf >= ir_buf_count(program)) return Bt::Dynamic;
-        if (ir_buf_bt(program, IrStore::make_buf(buf)) == static_cast<U8>(BindTime::Dynamic)) return Bt::Dynamic;
+        IrBufId buf = ir_atom_buf(program, atom);
+        if (!ir_buf_live(program, buf)) return Bt::Dynamic;
+        if (ir_buf_bt(program, buf) == static_cast<U8>(BindTime::Dynamic)) return Bt::Dynamic;
         return Bt::Static;
     }
     return Bt::Dynamic;
 }
 
-static Status analyze_division_unit(const Program* program, U32 entry, U32 param_begin, U32 param_count, const U8* param_div, U8* slot_div, U8* stmt_div, U8* name_bt, U8* live_buf) noexcept {
-    for (U32 n = 0; n < ncount(program); ++n) name_bt[n] = static_cast<U8>(Bt::Static);
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (ir_stmt_op(program, IrStore::make_stmt(i)) != static_cast<U8>(StmtOp::Phi) || !stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), FlagGeneralize)) continue;
-        U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-        if (name < ncount(program)) name_bt[name] = static_cast<U8>(Bt::Dynamic);
+static Status analyze_division_unit(const Program* program, IrStmtId entry, IrRoutineId routine, IrSpriteId sprite, const U8* param_div, U8* slot_div, U8* stmt_div, U8* name_bt, U8* live_buf) noexcept {
+    name_fill(program, name_bt, static_cast<U8>(Bt::Static));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_op(program, stmt) != static_cast<U8>(StmtOp::Phi) || !ir_stmt_has_flag(program, stmt, FlagGeneralize)) continue;
+        SymId name = ir_stmt_dst(program, stmt);
+        if (name_known(program, name)) name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
     }
-    for (U32 i = 0; i < param_count; ++i) {
-        U32 at = param_begin + i;
-        U32 name = nix(program, ir_param_name(program, IrStore::make_param(at)));
-        if (name < ncount(program)) name_bt[name] = param_div[at] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
+    if (ir_routine_live(program, routine)) {
+        for (IrParamId at = ir_routine_param_first(program, routine); !ir_param_none(at); at = ir_routine_param_next(program, routine, at)) {
+            SymId name = ir_param_name(program, at);
+            if (name_known(program, name)) name_set(program, name_bt, name, ir_param_byte(param_div, at) == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic));
+        }
+    } else if (ir_sprite_live(program, sprite)) {
+        for (IrParamId at = ir_sprite_param_first(program, sprite); !ir_param_none(at); at = ir_sprite_param_next(program, sprite, at)) {
+            SymId name = ir_param_name(program, at);
+            if (name_known(program, name)) name_set(program, name_bt, name, ir_param_byte(param_div, at) == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic));
+        }
     }
     BtaJobs jobs{};
-    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-        if (jobs.ids[k] == nullptr) return Status::Full;
-    }
+    Status ready = bta_jobs_init(const_cast<Program*>(program), &jobs);
+    if (ready != Status::Ok) return ready;
     Status collected = collect_unit(const_cast<Program*>(program), entry, &jobs);
     if (collected != Status::Ok) return collected;
-    for (U32 iter = 0; iter < ir_stmt_count(program) + ncount(program) + 4u; ++iter) {
+    for (U32 iter = 0; iter < ir_stmt_count(program) + bta_name_count(program) + 4u; ++iter) {
         Bool changed = false;
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
-                U32 pc = jobs.ids[k][j];
-                U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+                IrStmtId pc = jobs.ids[k][j];
+                U8 op = ir_stmt_op(program, pc);
                 Bt got = Bt::Static;
-                if (op == static_cast<U8>(StmtOp::Let)) got = div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-                else if (stmt_is_unary(op) || stmt_is_cast(op)) got = div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
+                if (op == static_cast<U8>(StmtOp::Let)) got = div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc));
+                else if (stmt_is_unary(op) || stmt_is_cast(op)) got = div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc));
                 else if (stmt_is_sizeof(op)) got = Bt::Static;
-                else if (stmt_is_comma(op)) got = join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-                else if (op == static_cast<U8>(StmtOp::Select)) got = join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))), div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_c_atom(program, IrStore::make_stmt(pc))))));
+                else if (stmt_is_comma(op)) got = join_bt(div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)), div_atom(program, name_bt, slot_div, ir_stmt_b_atom(program, pc)));
+                else if (op == static_cast<U8>(StmtOp::Select)) got = join_bt(div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)), join_bt(div_atom(program, name_bt, slot_div, ir_stmt_b_atom(program, pc)), div_atom(program, name_bt, slot_div, ir_stmt_c_atom(program, pc))));
                 else if (stmt_is_bin(op)) {
-                    got = join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
+                    got = join_bt(div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)), div_atom(program, name_bt, slot_div, ir_stmt_b_atom(program, pc)));
                 } else if (op == static_cast<U8>(StmtOp::Load)) {
-                    got = join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-                    U32 buf = buf_of_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-                    if (buf != id_none()) {
+                    got = join_bt(div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)), div_atom(program, name_bt, slot_div, ir_stmt_b_atom(program, pc)));
+                    IrBufId buf = buf_of_atom(program, ir_stmt_a_atom(program, pc));
+                    if (!ir_buf_none(buf)) {
                         got = join_bt(got, buf_bt_of(program, buf, live_buf));
-                        if (got == Bt::Dynamic && live_buf != nullptr && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-                            live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+                        if (got == Bt::Dynamic && live_buf != nullptr && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+                            ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
                             changed = true;
                         }
                     } else {
-                        for (U32 s = 0; s < ir_slot_count(program); ++s) {
-                            if (slot_div[s] != static_cast<U8>(BindTime::Static)) got = Bt::Dynamic;
+                        for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
+                            if (ir_slot_byte(slot_div, slot) != static_cast<U8>(BindTime::Static)) got = Bt::Dynamic;
                         }
                     }
                 } else if (op == static_cast<U8>(StmtOp::Phi) || op == static_cast<U8>(StmtOp::Call)) {
-                    got = stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), FlagGeneralize) ? Bt::Dynamic : Bt::Static;
-                    for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) got = join_bt(got, div_atom(program, name_bt, slot_div, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
-                    if (op == static_cast<U8>(StmtOp::Call) && IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc))) < ir_routine_count(program)) {
-                        U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
+                    got = ir_stmt_has_flag(program, pc, FlagGeneralize) ? Bt::Dynamic : Bt::Static;
+                    for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) got = join_bt(got, div_atom(program, name_bt, slot_div, ir_arg_atom(program, arg)));
+                    if (op == static_cast<U8>(StmtOp::Call) && ir_routine_live(program, ir_stmt_c_routine(program, pc))) {
+                        IrRoutineId callee = ir_stmt_c_routine(program, pc);
                         BtaJobs ret_jobs{};
-                        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                            ret_jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-                            if (ret_jobs.ids[k] == nullptr) return Status::Full;
-                        }
-                        if (collect_unit(const_cast<Program*>(program), IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(callee))), &ret_jobs) != Status::Ok) return Status::Full;
+                        if (bta_jobs_init(const_cast<Program*>(program), &ret_jobs) != Status::Ok) return Status::Full;
+                        if (collect_unit(const_cast<Program*>(program), ir_routine_entry(program, callee), &ret_jobs) != Status::Ok) return Status::Full;
                         for (U32 r = 0; r < ret_jobs.count[static_cast<U32>(StmtOp::Return)]; ++r) {
-                            if (stmt_div[ret_jobs.ids[static_cast<U32>(StmtOp::Return)][r]] == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
+                            if (ir_stmt_byte(stmt_div, ret_jobs.ids[static_cast<U32>(StmtOp::Return)][r]) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
                         }
                     }
                 } else if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Return)) {
-                    got = div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
+                    got = div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc));
                 } else if (op == static_cast<U8>(StmtOp::Store)) {
-                    got = join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))));
-                    U32 slot = IrStore::slot(ir_stmt_slot(program, IrStore::make_stmt(pc)));
-                    if (slot < ir_slot_count(program) && ir_slot_bt(program, IrStore::make_slot(slot)) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
-                    if (slot < ir_slot_count(program) && slot_div[slot] == static_cast<U8>(BindTime::Static) && got == Bt::Dynamic) {
-                        slot_div[slot] = static_cast<U8>(BindTime::Dynamic);
+                    got = join_bt(div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)), div_atom(program, name_bt, slot_div, ir_stmt_b_atom(program, pc)));
+                    IrSlotId slot = ir_stmt_slot(program, pc);
+                    if (ir_slot_live(program, slot) && ir_slot_bt(program, slot) == static_cast<U8>(BindTime::Dynamic)) got = Bt::Dynamic;
+                    if (ir_slot_live(program, slot) && ir_slot_byte(slot_div, slot) == static_cast<U8>(BindTime::Static) && got == Bt::Dynamic) {
+                        ir_slot_set_byte(slot_div, slot, static_cast<U8>(BindTime::Dynamic));
                         changed = true;
                     }
                 } else if (op == static_cast<U8>(StmtOp::AddrStore)) {
-                    got = join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))), join_bt(div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(pc)))), div_atom(program, name_bt, slot_div, IrStore::buf(ir_stmt_c_buf(program, IrStore::make_stmt(pc))))));
-                    U32 buf = buf_of_atom(program, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-                    if (buf == id_none()) got = Bt::Dynamic;
+                    got = join_bt(div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)), join_bt(div_atom(program, name_bt, slot_div, ir_stmt_b_atom(program, pc)), div_atom(program, name_bt, slot_div, ir_stmt_c_atom(program, pc))));
+                    IrBufId buf = buf_of_atom(program, ir_stmt_a_atom(program, pc));
+                    if (ir_buf_none(buf)) got = Bt::Dynamic;
                     else {
                         got = join_bt(got, buf_bt_of(program, buf, live_buf));
-                        if (got == Bt::Dynamic && live_buf != nullptr && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-                            live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+                        if (got == Bt::Dynamic && live_buf != nullptr && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+                            ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
                             changed = true;
                         }
                     }
                 } else if (op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufRealloc)) {
-                    got = div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc))));
-                    U32 buf = IrStore::buf(ir_stmt_c_buf(program, IrStore::make_stmt(pc)));
-                    if (buf < ir_buf_count(program)) got = join_bt(got, buf_bt_of(program, buf, live_buf));
-                    if (got == Bt::Dynamic && buf < ir_buf_count(program) && live_buf != nullptr && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-                        live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+                    got = div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc));
+                    IrBufId buf = ir_stmt_c_buf(program, pc);
+                    if (ir_buf_live(program, buf)) got = join_bt(got, buf_bt_of(program, buf, live_buf));
+                    if (got == Bt::Dynamic && ir_buf_live(program, buf) && live_buf != nullptr && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+                        ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
                         changed = true;
                     }
                 } else if (op == static_cast<U8>(StmtOp::BufFree)) {
                     got = Bt::Static;
-                    U32 buf = IrStore::buf(ir_stmt_c_buf(program, IrStore::make_stmt(pc)));
-                    if (buf < ir_buf_count(program)) got = buf_bt_of(program, buf, live_buf);
-                    if (got == Bt::Dynamic && buf < ir_buf_count(program) && live_buf != nullptr && ir_buf_bt(program, IrStore::make_buf(buf)) != static_cast<U8>(BindTime::Static) && live_buf[buf] != static_cast<U8>(Bt::Dynamic)) {
-                        live_buf[buf] = static_cast<U8>(Bt::Dynamic);
+                    IrBufId buf = ir_stmt_c_buf(program, pc);
+                    if (ir_buf_live(program, buf)) got = buf_bt_of(program, buf, live_buf);
+                    if (got == Bt::Dynamic && ir_buf_live(program, buf) && live_buf != nullptr && ir_buf_bt(program, buf) != static_cast<U8>(BindTime::Static) && ir_buf_byte(live_buf, buf) != static_cast<U8>(Bt::Dynamic)) {
+                        ir_buf_set_byte(live_buf, buf, static_cast<U8>(Bt::Dynamic));
                         changed = true;
                     }
                 } else if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame)) {
-                    got = op == static_cast<U8>(StmtOp::TailFrame) ? div_atom(program, name_bt, slot_div, IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(pc)))) : Bt::Static;
-                    for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)); ++a) got = join_bt(got, div_atom(program, name_bt, slot_div, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a)))));
+                    got = op == static_cast<U8>(StmtOp::TailFrame) ? div_atom(program, name_bt, slot_div, ir_stmt_a_atom(program, pc)) : Bt::Static;
+                    for (IrArgId arg = ir_stmt_arg_first(program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(program, pc, arg)) got = join_bt(got, div_atom(program, name_bt, slot_div, ir_arg_atom(program, arg)));
                 } else if (op == static_cast<U8>(StmtOp::Label) || op == static_cast<U8>(StmtOp::Jmp) || op == static_cast<U8>(StmtOp::Alloc) || op == static_cast<U8>(StmtOp::Frame)) {
                     got = Bt::Static;
                 } else if (op >= static_cast<U8>(StmtOp::Count)) {
                     return Status::BadArg;
                 }
-                if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(pc)), DemandDynamic)) got = Bt::Dynamic;
+                if (ir_stmt_has_flag(program, pc, DemandDynamic)) got = Bt::Dynamic;
                 U8 want = got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
-                if (stmt_div[pc] != want) {
-                    stmt_div[pc] = want;
+                if (ir_stmt_byte(stmt_div, pc) != want) {
+                    ir_stmt_set_byte(stmt_div, pc, want);
                     changed = true;
                 }
-                if (!sym_none(ir_stmt_dst(program, IrStore::make_stmt(pc))) && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) {
-                    U32 name = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                    if (name < ncount(program) && name_bt[name] == static_cast<U8>(Bt::Static) && got == Bt::Dynamic) {
-                        name_bt[name] = static_cast<U8>(Bt::Dynamic);
+                if (!sym_none(ir_stmt_dst(program, pc)) && op != static_cast<U8>(StmtOp::Store) && op != static_cast<U8>(StmtOp::Label)) {
+                    SymId name = ir_stmt_dst(program, pc);
+                    if (name_known(program, name) && name_get(program, name_bt, name) == static_cast<U8>(Bt::Static) && got == Bt::Dynamic) {
+                        name_set(program, name_bt, name, static_cast<U8>(Bt::Dynamic));
                         changed = true;
                     }
                 }
@@ -1510,274 +1559,283 @@ static Status analyze_division_unit(const Program* program, U32 entry, U32 param
 
 Status program_division(Program* program, const U8* main_div, U32 main_argc, U8* param_div, U8* slot_div, U8* stmt_div) noexcept {
     if (program == nullptr || param_div == nullptr || slot_div == nullptr || stmt_div == nullptr) return Status::BadArg;
-    for (U32 i = 0; i < ir_param_count(program); ++i) {
-        if (ir_param_bt(program, IrStore::make_param(i)) == static_cast<U8>(BindTime::Dynamic)) param_div[i] = static_cast<U8>(BindTime::Dynamic);
-        else if (ir_param_bt(program, IrStore::make_param(i)) == static_cast<U8>(BindTime::Static)) param_div[i] = static_cast<U8>(BindTime::Static);
-        else param_div[i] = static_cast<U8>(BindTime::Static);
+    for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) {
+        if (ir_param_bt(program, param) == static_cast<U8>(BindTime::Dynamic)) ir_param_set_byte(param_div, param, static_cast<U8>(BindTime::Dynamic));
+        else if (ir_param_bt(program, param) == static_cast<U8>(BindTime::Static)) ir_param_set_byte(param_div, param, static_cast<U8>(BindTime::Static));
+        else ir_param_set_byte(param_div, param, static_cast<U8>(BindTime::Static));
     }
-    U32 main = IrStore::sprite(ir_main_sprite(program));
-    if (main >= ir_sprite_count(program)) {
+    IrSpriteId main = ir_main_sprite(program);
+    if (!ir_sprite_live(program, main)) {
         IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_find(program_syms(program), "main", 4));
         if (!ir_sprite_none(found)) {
             ir_set_main_sprite(program, found);
-            main = IrStore::sprite(ir_main_sprite(program));
+            main = ir_main_sprite(program);
         }
     }
-    if (main < ir_sprite_count(program)) {
-        param_div[IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(main)))] = static_cast<U8>(BindTime::Static);
+    if (ir_sprite_live(program, main)) {
+        IrParamId first = ir_sprite_param_first(program, main);
+        if (!ir_param_none(first)) ir_param_set_byte(param_div, first, static_cast<U8>(BindTime::Static));
         U32 value_i = 0;
-        for (U32 p = 1; p < ir_sprite_param_count(program, IrStore::make_sprite(main)); ++p) {
-            U32 at = IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(main))) + p;
-            if (ir_param_type(program, IrStore::make_param(at)) == static_cast<U8>(Type::Frame)) {
-                if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) param_div[at] = static_cast<U8>(BindTime::Dynamic);
-                else param_div[at] = static_cast<U8>(BindTime::Static);
+        for (IrParamId at = ir_param_none(first) ? IrParamId{} : ir_sprite_param_next(program, main, first); !ir_param_none(at); at = ir_sprite_param_next(program, main, at)) {
+            if (ir_param_type(program, at) == static_cast<U8>(Type::Frame)) {
+                if (ir_param_bt(program, at) == static_cast<U8>(BindTime::Dynamic)) ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Dynamic));
+                else ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Static));
                 continue;
             }
             if (value_i >= main_argc) return Status::BadArg;
-            if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) param_div[at] = static_cast<U8>(BindTime::Dynamic);
-            else if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Static)) param_div[at] = static_cast<U8>(BindTime::Static);
-            else param_div[at] = main_div[value_i];
+            if (ir_param_bt(program, at) == static_cast<U8>(BindTime::Dynamic)) ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Dynamic));
+            else if (ir_param_bt(program, at) == static_cast<U8>(BindTime::Static)) ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Static));
+            else ir_param_set_byte(param_div, at, main_div[value_i]);
             ++value_i;
         }
         if (value_i != main_argc) return Status::BadArg;
     }
-    for (U32 i = 0; i < ir_slot_count(program); ++i) {
-        slot_div[i] = ir_slot_bt(program, IrStore::make_slot(i)) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(BindTime::Dynamic) : static_cast<U8>(BindTime::Static);
+    for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
+        ir_slot_set_byte(slot_div, slot, ir_slot_bt(program, slot) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(BindTime::Dynamic) : static_cast<U8>(BindTime::Static));
     }
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) stmt_div[i] = static_cast<U8>(BindTime::Static);
-    U8* name_bt = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_stmt_set_byte(stmt_div, stmt, static_cast<U8>(BindTime::Static));
+    U8* name_bt = nullptr;
+    if (bta_name_col(program, &name_bt) != Status::Ok) return Status::Full;
     U8* live_buf = static_cast<U8*>(arena_alloc(program_arena(program), ir_buf_count(program) + 1u, 1));
     if (name_bt == nullptr || live_buf == nullptr) return Status::Full;
-    for (U32 i = 0; i < ir_buf_count(program); ++i) live_buf[i] = ir_buf_bt(program, IrStore::make_buf(i)) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(Bt::Dynamic) : static_cast<U8>(Bt::Static);
+    for (IrBufId buf = ir_buf_first(program); !ir_buf_none(buf); buf = ir_next_buf(program, buf)) ir_buf_set_byte(live_buf, buf, ir_buf_bt(program, buf) == static_cast<U8>(BindTime::Dynamic) ? static_cast<U8>(Bt::Dynamic) : static_cast<U8>(Bt::Static));
 
     U8* reach_sprite = static_cast<U8*>(arena_alloc(program_arena(program), ir_sprite_count(program) + 1u, 1));
     U8* reach_routine = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_count(program) + 1u, 1));
-    U8* reachable = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    U8* reachable = stmt_u8_col(program);
     if (reach_sprite == nullptr || reach_routine == nullptr || reachable == nullptr) return Status::Full;
     Status reached = mark_units_from_main(program, reach_sprite, reach_routine, reachable);
     if (reached != Status::Ok) return reached;
     for (U32 pass = 0; pass < ir_sprite_count(program) + ir_routine_count(program) + 4u; ++pass) {
         Bool lifted = false;
-        for (U32 r = 0; r < ir_routine_count(program); ++r) {
-            if (!reach_routine[r]) continue;
-            Status st = analyze_division_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(r))), ir_routine_param_count(program, IrStore::make_routine(r)), param_div, slot_div, stmt_div, name_bt, live_buf);
+        for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
+            if (!ir_routine_byte(reach_routine, r)) continue;
+            Status st = analyze_division_unit(program, ir_routine_entry(program, r), r, IrSpriteId{}, param_div, slot_div, stmt_div, name_bt, live_buf);
             if (st != Status::Ok) return st;
         }
-        for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-            if (!reach_sprite[s]) continue;
-            Status st = analyze_division_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_div, slot_div, stmt_div, name_bt, live_buf);
+        for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+            if (!ir_sprite_byte(reach_sprite, s)) continue;
+            Status st = analyze_division_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_div, slot_div, stmt_div, name_bt, live_buf);
             if (st != Status::Ok) return st;
         }
-        for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-            if (!reach_sprite[s]) continue;
-            analyze_division_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_div, slot_div, stmt_div, name_bt, live_buf);
-            U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-            U32* stack = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+        for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+            if (!ir_sprite_byte(reach_sprite, s)) continue;
+            analyze_division_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_div, slot_div, stmt_div, name_bt, live_buf);
+            U8* seen = stmt_u8_col(program);
+            IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
             if (seen == nullptr || stack == nullptr) return Status::Full;
-            mem_set(seen, 0, ir_stmt_count(program));
             U32 sp = 0;
-            stack[sp++] = IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s)));
+            stack[sp++] = ir_sprite_entry(program, s);
             while (sp != 0) {
-                U32 pc = stack[--sp];
-                if (pc >= ir_stmt_count(program) || seen[pc]) continue;
-                seen[pc] = 1;
-                U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
-                if (op == static_cast<U8>(StmtOp::Tail) && IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc))) < ir_sprite_count(program)) {
-                    U32 callee = IrStore::sprite(ir_stmt_c_sprite(program, IrStore::make_stmt(pc)));
-                    for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_sprite_param_count(program, IrStore::make_sprite(callee)); ++a) {
-                        Bt arg = div_atom(program, name_bt, slot_div, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-                        U32 at = IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(callee))) + a;
-                        if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) continue;
-                        if (arg == Bt::Dynamic && ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Static)) return Status::BadArg;
-                        if (arg == Bt::Dynamic && param_div[at] != static_cast<U8>(BindTime::Dynamic)) {
-                            param_div[at] = static_cast<U8>(BindTime::Dynamic);
-                            lifted = true;
+                IrStmtId pc = stack[--sp];
+                if (!ir_stmt_live(program, pc) || ir_stmt_marked(seen, pc)) continue;
+                ir_stmt_mark(seen, pc);
+                U8 op = ir_stmt_op(program, pc);
+                if (op == static_cast<U8>(StmtOp::Tail) && ir_sprite_live(program, ir_stmt_c_sprite(program, pc))) {
+                    IrSpriteId callee = ir_stmt_c_sprite(program, pc);
+                    IrArgId arg = ir_stmt_arg_first(program, pc);
+                    IrParamId at = ir_sprite_param_first(program, callee);
+                    while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                        Bt got = div_atom(program, name_bt, slot_div, ir_arg_atom(program, arg));
+                        if (ir_param_bt(program, at) != static_cast<U8>(BindTime::Dynamic)) {
+                            if (got == Bt::Dynamic && ir_param_bt(program, at) == static_cast<U8>(BindTime::Static)) return Status::BadArg;
+                            if (got == Bt::Dynamic && ir_param_byte(param_div, at) != static_cast<U8>(BindTime::Dynamic)) {
+                                ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Dynamic));
+                                lifted = true;
+                            }
                         }
+                        arg = ir_stmt_arg_next(program, pc, arg);
+                        at = ir_sprite_param_next(program, callee, at);
                     }
-                } else if (op == static_cast<U8>(StmtOp::Call) && IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc))) < ir_routine_count(program)) {
-                    U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
-                    for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                        Bt arg = div_atom(program, name_bt, slot_div, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-                        U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a;
-                        if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) continue;
-                        if (arg == Bt::Dynamic && ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Static)) return Status::BadArg;
-                        if (arg == Bt::Dynamic && param_div[at] != static_cast<U8>(BindTime::Dynamic)) {
-                            param_div[at] = static_cast<U8>(BindTime::Dynamic);
-                            lifted = true;
+                } else if (op == static_cast<U8>(StmtOp::Call) && ir_routine_live(program, ir_stmt_c_routine(program, pc))) {
+                    IrRoutineId callee = ir_stmt_c_routine(program, pc);
+                    IrArgId arg = ir_stmt_arg_first(program, pc);
+                    IrParamId at = ir_routine_param_first(program, callee);
+                    while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                        Bt got = div_atom(program, name_bt, slot_div, ir_arg_atom(program, arg));
+                        if (ir_param_bt(program, at) != static_cast<U8>(BindTime::Dynamic)) {
+                            if (got == Bt::Dynamic && ir_param_bt(program, at) == static_cast<U8>(BindTime::Static)) return Status::BadArg;
+                            if (got == Bt::Dynamic && ir_param_byte(param_div, at) != static_cast<U8>(BindTime::Dynamic)) {
+                                ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Dynamic));
+                                lifted = true;
+                            }
                         }
+                        arg = ir_stmt_arg_next(program, pc, arg);
+                        at = ir_routine_param_next(program, callee, at);
                     }
                 }
                 if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                    stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-                    stack[sp++] = IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)));
-                } else if (op == static_cast<U8>(StmtOp::Jmp)) stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-                else if (IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc))) != id_none()) stack[sp++] = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
+                    stack[sp++] = ir_stmt_b_stmt(program, pc);
+                    stack[sp++] = ir_stmt_c_stmt(program, pc);
+                } else if (op == static_cast<U8>(StmtOp::Jmp)) stack[sp++] = ir_stmt_b_stmt(program, pc);
+                else if (!ir_stmt_none(ir_stmt_next(program, pc))) stack[sp++] = ir_stmt_next(program, pc);
             }
         }
-        for (U32 r = 0; r < ir_routine_count(program); ++r) {
-            if (!reach_routine[r]) continue;
-            analyze_division_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(r))), ir_routine_param_count(program, IrStore::make_routine(r)), param_div, slot_div, stmt_div, name_bt, live_buf);
-            U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-            U32* stack = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+        for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
+            if (!ir_routine_byte(reach_routine, r)) continue;
+            analyze_division_unit(program, ir_routine_entry(program, r), r, IrSpriteId{}, param_div, slot_div, stmt_div, name_bt, live_buf);
+            U8* seen = stmt_u8_col(program);
+            IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
             if (seen == nullptr || stack == nullptr) return Status::Full;
-            mem_set(seen, 0, ir_stmt_count(program));
             U32 sp = 0;
-            stack[sp++] = IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r)));
+            stack[sp++] = ir_routine_entry(program, r);
             while (sp != 0) {
-                U32 pc = stack[--sp];
-                if (pc >= ir_stmt_count(program) || seen[pc]) continue;
-                seen[pc] = 1;
-                if (ir_stmt_op(program, IrStore::make_stmt(pc)) == static_cast<U8>(StmtOp::Call) && IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc))) < ir_routine_count(program)) {
-                    U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
-                    for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                        Bt arg = div_atom(program, name_bt, slot_div, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-                        U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a;
-                        if (ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Dynamic)) continue;
-                        if (arg == Bt::Dynamic && ir_param_bt(program, IrStore::make_param(at)) == static_cast<U8>(BindTime::Static)) return Status::BadArg;
-                        if (arg == Bt::Dynamic && param_div[at] != static_cast<U8>(BindTime::Dynamic)) {
-                            param_div[at] = static_cast<U8>(BindTime::Dynamic);
-                            lifted = true;
+                IrStmtId pc = stack[--sp];
+                if (!ir_stmt_live(program, pc) || ir_stmt_marked(seen, pc)) continue;
+                ir_stmt_mark(seen, pc);
+                if (ir_stmt_op(program, pc) == static_cast<U8>(StmtOp::Call) && ir_routine_live(program, ir_stmt_c_routine(program, pc))) {
+                    IrRoutineId callee = ir_stmt_c_routine(program, pc);
+                    IrArgId arg = ir_stmt_arg_first(program, pc);
+                    IrParamId at = ir_routine_param_first(program, callee);
+                    while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                        Bt got = div_atom(program, name_bt, slot_div, ir_arg_atom(program, arg));
+                        if (ir_param_bt(program, at) != static_cast<U8>(BindTime::Dynamic)) {
+                            if (got == Bt::Dynamic && ir_param_bt(program, at) == static_cast<U8>(BindTime::Static)) return Status::BadArg;
+                            if (got == Bt::Dynamic && ir_param_byte(param_div, at) != static_cast<U8>(BindTime::Dynamic)) {
+                                ir_param_set_byte(param_div, at, static_cast<U8>(BindTime::Dynamic));
+                                lifted = true;
+                            }
                         }
+                        arg = ir_stmt_arg_next(program, pc, arg);
+                        at = ir_routine_param_next(program, callee, at);
                     }
                 }
-                U8 op = ir_stmt_op(program, IrStore::make_stmt(pc));
+                U8 op = ir_stmt_op(program, pc);
                 if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                    stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-                    stack[sp++] = IrStore::stmt(ir_stmt_c_stmt(program, IrStore::make_stmt(pc)));
-                } else if (op == static_cast<U8>(StmtOp::Jmp)) stack[sp++] = IrStore::stmt(ir_stmt_b_stmt(program, IrStore::make_stmt(pc)));
-                else if (IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc))) != id_none()) stack[sp++] = IrStore::stmt(ir_stmt_next(program, IrStore::make_stmt(pc)));
+                    stack[sp++] = ir_stmt_b_stmt(program, pc);
+                    stack[sp++] = ir_stmt_c_stmt(program, pc);
+                } else if (op == static_cast<U8>(StmtOp::Jmp)) stack[sp++] = ir_stmt_b_stmt(program, pc);
+                else if (!ir_stmt_none(ir_stmt_next(program, pc))) stack[sp++] = ir_stmt_next(program, pc);
             }
         }
         if (!lifted) break;
     }
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-        if (!reach_sprite[s]) continue;
-        analyze_division_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_div, slot_div, stmt_div, name_bt, live_buf);
+    for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+        if (!ir_sprite_byte(reach_sprite, s)) continue;
+        analyze_division_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_div, slot_div, stmt_div, name_bt, live_buf);
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), &jobs) != Status::Ok) return Status::Full;
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+        if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
         for (U32 j = 0; j < jobs.count[static_cast<U32>(StmtOp::Call)]; ++j) {
-            U32 pc = jobs.ids[static_cast<U32>(StmtOp::Call)][j];
-            U32 callee = IrStore::routine(ir_stmt_c_routine(program, IrStore::make_stmt(pc)));
-            if (callee >= ir_routine_count(program) || !reach_routine[callee]) continue;
+            IrStmtId pc = jobs.ids[static_cast<U32>(StmtOp::Call)][j];
+            IrRoutineId callee = ir_stmt_c_routine(program, pc);
+            if (!ir_routine_live(program, callee) || !ir_routine_byte(reach_routine, callee)) continue;
             Bool all_static = true;
-            U8* saved = static_cast<U8*>(arena_alloc(program_arena(program), ir_routine_param_count(program, IrStore::make_routine(callee)) + 1u, 1));
+            U8* saved = static_cast<U8*>(arena_alloc(program_arena(program), ir_param_count(program) + 1u, 1));
             U8* saved_stmt = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
-            U8* saved_name = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
+            U8* saved_name = nullptr;
+            if (bta_name_col(program, &saved_name) != Status::Ok) return Status::Full;
             if (saved == nullptr || saved_stmt == nullptr || saved_name == nullptr) return Status::Full;
-            for (U32 i = 0; i < ir_stmt_count(program); ++i) saved_stmt[i] = stmt_div[i];
-            for (U32 i = 0; i < ncount(program); ++i) saved_name[i] = name_bt[i];
-            for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                U32 at = IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a;
-                saved[a] = param_div[at];
-                Bt arg = div_atom(program, name_bt, slot_div, IrStore::atom(ir_arg_atom(program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(program, IrStore::make_stmt(pc))) + a))));
-                if (arg != Bt::Static) all_static = false;
-                param_div[at] = arg == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic);
+            for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_stmt_set_byte(saved_stmt, stmt, ir_stmt_byte(stmt_div, stmt));
+            name_copy(program, saved_name, name_bt);
+            IrArgId arg = ir_stmt_arg_first(program, pc);
+            IrParamId at = ir_routine_param_first(program, callee);
+            while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                ir_param_set_byte(saved, at, ir_param_byte(param_div, at));
+                Bt got = div_atom(program, name_bt, slot_div, ir_arg_atom(program, arg));
+                if (got != Bt::Static) all_static = false;
+                ir_param_set_byte(param_div, at, got == Bt::Static ? static_cast<U8>(BindTime::Static) : static_cast<U8>(BindTime::Dynamic));
+                arg = ir_stmt_arg_next(program, pc, arg);
+                at = ir_routine_param_next(program, callee, at);
             }
             if (all_static) {
-                analyze_division_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(callee))), IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))), ir_routine_param_count(program, IrStore::make_routine(callee)), param_div, slot_div, stmt_div, name_bt, live_buf);
+                analyze_division_unit(program, ir_routine_entry(program, callee), callee, IrSpriteId{}, param_div, slot_div, stmt_div, name_bt, live_buf);
                 Bool ret_static = true;
                 BtaJobs callee_jobs{};
-                for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-                    callee_jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-                    if (callee_jobs.ids[k] == nullptr) return Status::Full;
-                }
-                if (collect_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(callee))), &callee_jobs) != Status::Ok) return Status::Full;
+                if (bta_jobs_init(program, &callee_jobs) != Status::Ok) return Status::Full;
+                if (collect_unit(program, ir_routine_entry(program, callee), &callee_jobs) != Status::Ok) return Status::Full;
                 for (U32 r = 0; r < callee_jobs.count[static_cast<U32>(StmtOp::Return)]; ++r) {
-                    if (stmt_div[callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]] != static_cast<U8>(BindTime::Static)) ret_static = false;
+                    if (ir_stmt_byte(stmt_div, callee_jobs.ids[static_cast<U32>(StmtOp::Return)][r]) != static_cast<U8>(BindTime::Static)) ret_static = false;
                 }
-                for (U32 i = 0; i < ir_stmt_count(program); ++i) stmt_div[i] = saved_stmt[i];
-                for (U32 i = 0; i < ncount(program); ++i) name_bt[i] = saved_name[i];
+                for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_stmt_set_byte(stmt_div, stmt, ir_stmt_byte(saved_stmt, stmt));
+                name_copy(program, name_bt, saved_name);
                 if (ret_static) {
-                    stmt_div[pc] = static_cast<U8>(BindTime::Static);
-                    ir_or_stmt_flags(program, IrStore::make_stmt(pc), FlagSpecialize);
-                    U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(pc)));
-                    if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Static);
+                    ir_stmt_set_byte(stmt_div, pc, static_cast<U8>(BindTime::Static));
+                    ir_or_stmt_flags(program, pc, FlagSpecialize);
+                    SymId dst = ir_stmt_dst(program, pc);
+                    if (name_known(program, dst)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Static));
                 }
             }
-            for (U32 a = 0; a < ir_stmt_arg_count(program, IrStore::make_stmt(pc)) && a < ir_routine_param_count(program, IrStore::make_routine(callee)); ++a) {
-                param_div[IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(callee))) + a] = saved[a];
+            arg = ir_stmt_arg_first(program, pc);
+            at = ir_routine_param_first(program, callee);
+            while (!ir_arg_none(arg) && !ir_param_none(at)) {
+                ir_param_set_byte(param_div, at, ir_param_byte(saved, at));
+                arg = ir_stmt_arg_next(program, pc, arg);
+                at = ir_routine_param_next(program, callee, at);
             }
         }
     }
     U8* slot_bt = static_cast<U8*>(arena_alloc(program_arena(program), ir_slot_count(program) + 1u, 1));
     U8* saved_div = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
     if (slot_bt == nullptr || saved_div == nullptr) return Status::Full;
-    for (U32 i = 0; i < ir_slot_count(program); ++i) slot_bt[i] = slot_div[i] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) saved_div[i] = stmt_div[i];
-    for (U32 n = 0; n < ncount(program); ++n) name_bt[n] = static_cast<U8>(Bt::Static);
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-        if (!reach_sprite[s]) continue;
-        U8* unit_bt = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
-        if (unit_bt == nullptr) return Status::Full;
-        analyze_division_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_div, slot_div, stmt_div, unit_bt, live_buf);
+    for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) ir_slot_set_byte(slot_bt, slot, ir_slot_byte(slot_div, slot) == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_stmt_set_byte(saved_div, stmt, ir_stmt_byte(stmt_div, stmt));
+    name_fill(program, name_bt, static_cast<U8>(Bt::Static));
+    for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+        if (!ir_sprite_byte(reach_sprite, s)) continue;
+        U8* unit_bt = nullptr;
+        if (bta_name_col(program, &unit_bt) != Status::Ok) return Status::Full;
+        analyze_division_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_div, slot_div, stmt_div, unit_bt, live_buf);
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), &jobs) != Status::Ok) return Status::Full;
-        for (U32 i = 0; i < ir_sprite_param_count(program, IrStore::make_sprite(s)); ++i) {
-            U32 name = nix(program, ir_param_name(program, IrStore::make_param(IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))) + i)));
-            if (name < ncount(program)) name_bt[name] = unit_bt[name];
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+        if (collect_unit(program, ir_sprite_entry(program, s), &jobs) != Status::Ok) return Status::Full;
+        for (IrParamId at = ir_sprite_param_first(program, s); !ir_param_none(at); at = ir_sprite_param_next(program, s, at)) {
+            SymId name = ir_param_name(program, at);
+            if (name_known(program, name)) name_set(program, name_bt, name, name_get(program, unit_bt, name));
         }
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
-                U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(jobs.ids[k][j])));
-                if (dst < ncount(program) && unit_bt[dst] == static_cast<U8>(Bt::Dynamic)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                SymId dst = ir_stmt_dst(program, jobs.ids[k][j]);
+                if (name_known(program, dst) && name_get(program, unit_bt, dst) == static_cast<U8>(Bt::Dynamic)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
             }
         }
     }
-    for (U32 r = 0; r < ir_routine_count(program); ++r) {
-        if (!reach_routine[r]) continue;
-        U8* unit_bt = static_cast<U8*>(arena_alloc(program_arena(program), ncount(program) + 1u, 1));
-        if (unit_bt == nullptr) return Status::Full;
-        analyze_division_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(r))), ir_routine_param_count(program, IrStore::make_routine(r)), param_div, slot_div, stmt_div, unit_bt, live_buf);
+    for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
+        if (!ir_routine_byte(reach_routine, r)) continue;
+        U8* unit_bt = nullptr;
+        if (bta_name_col(program, &unit_bt) != Status::Ok) return Status::Full;
+        analyze_division_unit(program, ir_routine_entry(program, r), r, IrSpriteId{}, param_div, slot_div, stmt_div, unit_bt, live_buf);
         BtaJobs jobs{};
-        for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-            jobs.ids[k] = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-            if (jobs.ids[k] == nullptr) return Status::Full;
-        }
-        if (collect_unit(program, IrStore::stmt(ir_routine_entry(program, IrStore::make_routine(r))), &jobs) != Status::Ok) return Status::Full;
-        for (U32 i = 0; i < ir_routine_param_count(program, IrStore::make_routine(r)); ++i) {
-            U32 name = nix(program, ir_param_name(program, IrStore::make_param(IrStore::param(ir_routine_param_begin(program, IrStore::make_routine(r))) + i)));
-            if (name < ncount(program)) name_bt[name] = unit_bt[name];
+        if (bta_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+        if (collect_unit(program, ir_routine_entry(program, r), &jobs) != Status::Ok) return Status::Full;
+        for (IrParamId at = ir_routine_param_first(program, r); !ir_param_none(at); at = ir_routine_param_next(program, r, at)) {
+            SymId name = ir_param_name(program, at);
+            if (name_known(program, name)) name_set(program, name_bt, name, name_get(program, unit_bt, name));
         }
         for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
             for (U32 j = 0; j < jobs.count[k]; ++j) {
-                U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(jobs.ids[k][j])));
-                if (dst < ncount(program) && unit_bt[dst] == static_cast<U8>(Bt::Dynamic)) name_bt[dst] = static_cast<U8>(Bt::Dynamic);
+                SymId dst = ir_stmt_dst(program, jobs.ids[k][j]);
+                if (name_known(program, dst) && name_get(program, unit_bt, dst) == static_cast<U8>(Bt::Dynamic)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Dynamic));
             }
         }
     }
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) stmt_div[i] = saved_div[i];
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (stmt_div[i] != static_cast<U8>(BindTime::Static)) continue;
-        U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-        if (dst < ncount(program) && ir_stmt_op(program, IrStore::make_stmt(i)) != static_cast<U8>(StmtOp::Store) && ir_stmt_op(program, IrStore::make_stmt(i)) != static_cast<U8>(StmtOp::Label)) name_bt[dst] = static_cast<U8>(Bt::Static);
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) ir_stmt_set_byte(stmt_div, stmt, ir_stmt_byte(saved_div, stmt));
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_byte(stmt_div, stmt) != static_cast<U8>(BindTime::Static)) continue;
+        SymId dst = ir_stmt_dst(program, stmt);
+        if (name_known(program, dst) && ir_stmt_op(program, stmt) != static_cast<U8>(StmtOp::Store) && ir_stmt_op(program, stmt) != static_cast<U8>(StmtOp::Label)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Static));
     }
     Status finite = mark_finite_and_dead(program, reachable, name_bt, stmt_div);
     if (finite != Status::Ok) return finite;
     Status growing = mark_growing_params(program, reach_sprite, param_div, name_bt, stmt_div);
     if (growing != Status::Ok) return growing;
-    U8* poly_static = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    U8* poly_static = stmt_u8_col(program);
     if (poly_static == nullptr) return Status::Full;
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) poly_static[i] = (ir_stmt_op(program, IrStore::make_stmt(i)) == static_cast<U8>(StmtOp::Call) && stmt_div[i] == static_cast<U8>(BindTime::Static)) ? 1 : 0;
-    for (U32 s = 0; s < ir_sprite_count(program); ++s) {
-        if (!reach_sprite[s]) continue;
-        Status st = analyze_division_unit(program, IrStore::stmt(ir_sprite_entry(program, IrStore::make_sprite(s))), IrStore::param(ir_sprite_param_begin(program, IrStore::make_sprite(s))), ir_sprite_param_count(program, IrStore::make_sprite(s)), param_div, slot_div, stmt_div, name_bt, live_buf);
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_op(program, stmt) == static_cast<U8>(StmtOp::Call) && ir_stmt_byte(stmt_div, stmt) == static_cast<U8>(BindTime::Static)) ir_stmt_mark(poly_static, stmt);
+    }
+    for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+        if (!ir_sprite_byte(reach_sprite, s)) continue;
+        Status st = analyze_division_unit(program, ir_sprite_entry(program, s), IrRoutineId{}, s, param_div, slot_div, stmt_div, name_bt, live_buf);
         if (st != Status::Ok) return st;
     }
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (!poly_static[i]) continue;
-        stmt_div[i] = static_cast<U8>(BindTime::Static);
-        U32 dst = nix(program, ir_stmt_dst(program, IrStore::make_stmt(i)));
-        if (dst < ncount(program)) name_bt[dst] = static_cast<U8>(Bt::Static);
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (!ir_stmt_marked(poly_static, stmt)) continue;
+        ir_stmt_set_byte(stmt_div, stmt, static_cast<U8>(BindTime::Static));
+        SymId dst = ir_stmt_dst(program, stmt);
+        if (name_known(program, dst)) name_set(program, name_bt, dst, static_cast<U8>(Bt::Static));
     }
-    for (U32 i = 0; i < ir_slot_count(program); ++i) slot_bt[i] = slot_div[i] == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic);
+    for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) ir_slot_set_byte(slot_bt, slot, ir_slot_byte(slot_div, slot) == static_cast<U8>(BindTime::Static) ? static_cast<U8>(Bt::Static) : static_cast<U8>(Bt::Dynamic));
     Status cong = congruent_division(program, reachable, name_bt, slot_bt, stmt_div, nullptr);
     if (cong != Status::Ok) return cong;
     stamp_stmt_flags(program, stmt_div);
@@ -1786,19 +1844,19 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
     if (cong != Status::Ok) return cong;
     stamp_stmt_flags(program, stmt_div);
     stamp_call_flags(program, stmt_div, name_bt);
-    for (U32 i = 0; i < ir_stmt_count(program); ++i) {
-        if (stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), DemandStatic) && stmt_div[i] != static_cast<U8>(BindTime::Static)) return Status::BadArg;
-        if (!stmt_has_flag(ir_stmt_flags(program, IrStore::make_stmt(i)), FlagDynamic)) continue;
+    for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
+        if (ir_stmt_has_flag(program, stmt, DemandStatic) && ir_stmt_byte(stmt_div, stmt) != static_cast<U8>(BindTime::Static)) return Status::BadArg;
+        if (!ir_stmt_has_flag(program, stmt, FlagDynamic)) continue;
         Bool lift = false;
-        if (IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i))) < ir_atom_count(program)) {
-            U8 aop = ir_atom_op(program, IrStore::make_atom(IrStore::atom(ir_stmt_a_atom(program, IrStore::make_stmt(i)))));
+        if (ir_atom_live(program, ir_stmt_a_atom(program, stmt))) {
+            U8 aop = ir_atom_op(program, ir_stmt_a_atom(program, stmt));
             if (aop == static_cast<U8>(AtomOp::Int) || aop == static_cast<U8>(AtomOp::Bool) || aop == static_cast<U8>(AtomOp::Float)) lift = true;
         }
-        if (IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(i))) < ir_atom_count(program)) {
-            U8 bop = ir_atom_op(program, IrStore::make_atom(IrStore::atom(ir_stmt_b_atom(program, IrStore::make_stmt(i)))));
+        if (ir_atom_live(program, ir_stmt_b_atom(program, stmt))) {
+            U8 bop = ir_atom_op(program, ir_stmt_b_atom(program, stmt));
             if (bop == static_cast<U8>(AtomOp::Int) || bop == static_cast<U8>(AtomOp::Bool) || bop == static_cast<U8>(AtomOp::Float)) lift = true;
         }
-        if (lift) ir_or_stmt_flags(program, IrStore::make_stmt(i), FlagLift);
+        if (lift) ir_or_stmt_flags(program, stmt, FlagLift);
     }
     return Status::Ok;
 }

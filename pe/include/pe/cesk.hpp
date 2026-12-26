@@ -14,8 +14,9 @@ enum class KontOp : U8 { Halt = 0, Return = 1 };
 struct Kont {
     U8 op;
     U8 unit_kind;
-    U32 unit;
-    U32 pc;
+    IrSpriteId sprite;
+    IrRoutineId routine;
+    IrStmtId pc;
     SymId dst_local;
     EnvRoot env_begin;
     U32 env_count;
@@ -26,8 +27,9 @@ struct Cesk {
     Arena* arena;
 
     U8 unit_kind;
-    U32 unit;
-    U32 pc;
+    IrSpriteId sprite;
+    IrRoutineId routine;
+    IrStmtId pc;
 
     EnvRoot env_root;
     U32 env_count;
@@ -60,7 +62,7 @@ struct Cesk {
 
 Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result) noexcept;
 Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
-Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept;
+Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept;
 Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
 
 } // namespace pe

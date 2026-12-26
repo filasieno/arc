@@ -55,5 +55,6 @@ inline EnvRoot env_root_none() noexcept { return EnvRoot{id_none()}; }
 EnvKey env_key_sym(SymId name) noexcept;
 EnvKey env_key_slot(IrSlotId slot) noexcept;
 U32 store_addr_get(StoreAddr addr) noexcept;
+Bool env_root_live(const Env* env, EnvRoot root) noexcept;
 
 } // namespace pe

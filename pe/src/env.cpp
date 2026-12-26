@@ -126,6 +126,8 @@ EnvKey env_key_slot(IrSlotId slot) noexcept { return env_key(ir_slot_key(slot));
 
 U32 store_addr_get(StoreAddr addr) noexcept { return addr.idx; }
 
+Bool env_root_live(const Env* env, EnvRoot root) noexcept { return env != nullptr && !env_none(root) && root.idx < env->count; }
+
 EnvNode env_node(const Env* env, EnvRoot root) noexcept {
     EnvNode empty{};
     empty.key = env_key(0);

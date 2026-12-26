@@ -5,14 +5,13 @@
 #include "pe/num.hpp"
 #include "pe/piece.hpp"
 #include "pe/step.hpp"
-#include "ir_store.hpp"
 
 namespace pe {
 
-using Kernel = Void (*)(Cesk* machine, const U32* jobs, U32 count) noexcept;
+using Kernel = Void (*)(Cesk* machine, const IrStmtId* jobs, U32 count) noexcept;
 
 struct JobLists {
-    U32* ids[static_cast<U32>(StmtOp::Count)];
+    IrStmtId* ids[static_cast<U32>(StmtOp::Count)];
     U32 count[static_cast<U32>(StmtOp::Count)];
 };
 
@@ -65,8 +64,8 @@ static Status grow_store(Cesk* m, U32 need) noexcept {
 }
 
 struct SpriteFrame {
-    U32 sprite;
-    U32 pc;
+    IrSpriteId sprite;
+    IrStmtId pc;
     EnvRoot env_root;
     U8 started;
 };
@@ -83,15 +82,15 @@ struct MachineExt {
     SymId* snap_name;
     U32* snap_addr;
     U32 frame_base;
-    U32 frame_class;
-    U32 pred_label;
-    U32 cur_label;
+    IrClassId frame_class;
+    IrStmtId pred_label;
+    IrStmtId cur_label;
     U8 jumped;
-    U32* kont_pred;
-    U32* kont_label;
+    IrStmtId* kont_pred;
+    IrStmtId* kont_label;
     Value* scratch;
     U32 scratch_cap;
-    U32* trace;
+    IrStmtId* trace;
     U32 trace_cap;
     U32 trace_n;
     U32* frame_base_tab;
@@ -101,7 +100,7 @@ struct MachineExt {
     U32 compact_cell_cap;
     U32* compact_map;
     U32 compact_map_cap;
-    U32* env_keys;
+    EnvKey* env_keys;
     U32* env_addrs;
     U32 env_live_cap;
     EnvRoot* env_stack;
@@ -123,8 +122,8 @@ static Status grow_kont(Cesk* m, U32 need) noexcept {
     m->kont = next;
     m->kont_cap = cap;
     MachineExt* ext = ext_of(m);
-    U32* pred = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * cap, 4));
-    U32* label = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * cap, 4));
+    IrStmtId* pred = static_cast<IrStmtId*>(arena_alloc(m->arena, sizeof(IrStmtId) * cap, alignof(IrStmtId)));
+    IrStmtId* label = static_cast<IrStmtId*>(arena_alloc(m->arena, sizeof(IrStmtId) * cap, alignof(IrStmtId)));
     if (pred == nullptr || label == nullptr) return Status::Full;
     for (U32 i = 0; i < m->kont_count; ++i) {
         pred[i] = ext->kont_pred[i];
@@ -136,10 +135,10 @@ static Status grow_kont(Cesk* m, U32 need) noexcept {
 }
 
 static StoreAddr env_lookup_key(const Cesk* m, EnvKey key) noexcept { return env_find(&ext_of(const_cast<Cesk*>(m))->env, m->env_root, key); }
-static StoreAddr env_lookup(const Cesk* m, SymId name) noexcept { return env_lookup_key(m, env_key(name_key(name))); }
+static StoreAddr env_lookup(const Cesk* m, SymId name) noexcept { return env_lookup_key(m, env_key_sym(name)); }
 
 static Status env_bind_key(Cesk* m, EnvKey key, StoreAddr addr) noexcept {
-    EnvRoot next = EnvRoot{0xffffffffu};
+    EnvRoot next = env_root_none();
     Status st = env_insert(&ext_of(m)->env, m->env_root, key, addr, &next);
     if (st != Status::Ok) return st;
     m->env_root = next;
@@ -147,7 +146,7 @@ static Status env_bind_key(Cesk* m, EnvKey key, StoreAddr addr) noexcept {
     return Status::Ok;
 }
 
-static Status env_bind(Cesk* m, SymId name, StoreAddr addr) noexcept { return env_bind_key(m, env_key(name_key(name)), addr); }
+static Status env_bind(Cesk* m, SymId name, StoreAddr addr) noexcept { return env_bind_key(m, env_key_sym(name), addr); }
 
 static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     Cell cell{v.data, v.kind};
@@ -255,7 +254,7 @@ static Status grow_compact(Cesk* m, U32 cells, U32 maps, U32 env) noexcept {
     if (env > ext->env_live_cap) {
         U32 cap = ext->env_live_cap == 0 ? 8u : ext->env_live_cap;
         while (cap < env) cap *= 2u;
-        U32* keys = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * cap, 4));
+        EnvKey* keys = static_cast<EnvKey*>(arena_alloc(m->arena, sizeof(EnvKey) * cap, alignof(EnvKey)));
         U32* addrs = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * cap, 4));
         EnvRoot* stack = static_cast<EnvRoot*>(arena_alloc(m->arena, sizeof(EnvRoot) * cap, 4));
         if (keys == nullptr || addrs == nullptr || stack == nullptr) return Status::Full;
@@ -275,7 +274,7 @@ static Status collect_env_root(Cesk* m, EnvRoot root, U32* count) noexcept {
     EnvRoot at = root;
     while (!env_none(at) || sp != 0) {
         while (!env_none(at)) {
-            if (at.idx >= ext->env.count) return Status::Runtime;
+            if (!env_root_live(&ext->env, at)) return Status::Runtime;
             if (sp >= ext->env_stack_cap) return Status::Full;
             ext->env_stack[sp++] = at;
             at = env_node(&ext->env, at).left;
@@ -283,8 +282,8 @@ static Status collect_env_root(Cesk* m, EnvRoot root, U32* count) noexcept {
         at = ext->env_stack[--sp];
         if (n >= ext->env_live_cap) return Status::Full;
         EnvNode node = env_node(&ext->env, at);
-        ext->env_keys[n] = node.key.bits;
-        ext->env_addrs[n] = node.addr.idx;
+        ext->env_keys[n] = node.key;
+        ext->env_addrs[n] = store_addr_get(node.addr);
         ++n;
         at = node.right;
     }
@@ -292,11 +291,11 @@ static Status collect_env_root(Cesk* m, EnvRoot root, U32* count) noexcept {
     return Status::Ok;
 }
 
-static Status snapshot_env_root(Cesk* m, EnvRoot old_root, U32 old_count, U32** keys_out, U32** addrs_out, U32* count_out) noexcept {
+static Status snapshot_env_root(Cesk* m, EnvRoot old_root, U32 old_count, EnvKey** keys_out, U32** addrs_out, U32* count_out) noexcept {
     MachineExt* ext = ext_of(m);
     U32 collected = 0;
     if (collect_env_root(m, old_root, &collected) != Status::Ok) return Status::Full;
-    U32* keys = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (collected + 1u), 4));
+    EnvKey* keys = static_cast<EnvKey*>(arena_alloc(m->arena, sizeof(EnvKey) * (collected + 1u), alignof(EnvKey)));
     U32* addrs = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (collected + 1u), 4));
     if (keys == nullptr || addrs == nullptr) return Status::Full;
     for (U32 i = 0; i < collected; ++i) {
@@ -310,12 +309,12 @@ static Status snapshot_env_root(Cesk* m, EnvRoot old_root, U32 old_count, U32** 
     return Status::Ok;
 }
 
-static Status rebuild_env_from_snapshot(Cesk* m, const U32* keys, const U32* addrs, U32 count, EnvRoot* new_root) noexcept {
+static Status rebuild_env_from_snapshot(Cesk* m, const EnvKey* keys, const U32* addrs, U32 count, EnvRoot* new_root) noexcept {
     MachineExt* ext = ext_of(m);
-    EnvRoot root = EnvRoot{0xffffffffu};
+    EnvRoot root = env_root_none();
     for (U32 i = 0; i < count; ++i) {
-        EnvRoot next = EnvRoot{0xffffffffu};
-        if (env_insert(&ext->env, root, env_key(keys[i]), store_addr(addrs[i]), &next) != Status::Ok) return Status::Full;
+        EnvRoot next = env_root_none();
+        if (env_insert(&ext->env, root, keys[i], store_addr(addrs[i]), &next) != Status::Ok) return Status::Full;
         root = next;
     }
     *new_root = root;
@@ -332,6 +331,18 @@ static Cell remap_frame_cell(const U32* old_base, const U32* new_base, U32 n, Ce
         }
     }
     return cell;
+}
+
+static U32 buf_desc_at(const Cesk* m, IrBufId buf) noexcept {
+    U32 desc = id_none();
+    const MachineExt* ext = ext_of(const_cast<Cesk*>(m));
+    if (ext->buf_desc != nullptr) ir_buf_load(ext->buf_desc, sizeof(U32), buf, &desc);
+    return desc;
+}
+
+static Void set_buf_desc(Cesk* m, IrBufId buf, U32 desc) noexcept {
+    MachineExt* ext = ext_of(m);
+    if (ext->buf_desc != nullptr) ir_buf_store(ext->buf_desc, sizeof(U32), buf, &desc);
 }
 
 static Status compact_store(Cesk* m) noexcept {
@@ -356,9 +367,9 @@ static Status compact_store(Cesk* m) noexcept {
         Value header{};
         if (store_read(m, base, &header) != Status::Ok) continue;
         if (header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0) continue;
-        U32 cls = static_cast<U32>(header.data);
+        IrClassId cls = ir_class_from_word(header.data);
         U32 span = 1u;
-        if (cls < ir_class_count(m->program)) span += ir_class_slot_count(m->program, IrStore::make_class(cls));
+        if (ir_class_live(m->program, cls)) span += ir_class_slot_count(m->program, cls);
         U32 neu = next;
         for (U32 i = 0; i < span && base + i < m->store_count; ++i) {
             Cell cell{};
@@ -376,8 +387,8 @@ static Status compact_store(Cesk* m) noexcept {
         if (base >= next) continue;
         U32 cls_span = 1u;
         if (ext->compact_cells[base].kind == static_cast<U8>(ValKind::Frame) && ext->compact_cells[base].data >= 0) {
-            U32 cls = static_cast<U32>(ext->compact_cells[base].data);
-            if (cls < ir_class_count(m->program)) cls_span += ir_class_slot_count(m->program, IrStore::make_class(cls));
+            IrClassId cls = ir_class_from_word(ext->compact_cells[base].data);
+            if (ir_class_live(m->program, cls)) cls_span += ir_class_slot_count(m->program, cls);
         }
         for (U32 i = 1; i < cls_span && base + i < next; ++i) {
             ext->compact_cells[base + i] = remap_frame_cell(old_base, new_base, ext->frame_base_n, ext->compact_cells[base + i]);
@@ -387,12 +398,16 @@ static Status compact_store(Cesk* m) noexcept {
     U32* new_buf = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
     U32* old_desc = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
     if (old_buf == nullptr || new_buf == nullptr || old_desc == nullptr) return Status::Full;
-    for (U32 b = 0; b < ext->buf_desc_n; ++b) {
-        U32 desc = ext->buf_desc[b];
+    U32 b = 0;
+    for (IrBufId buf = ir_buf_first(m->program); !ir_buf_none(buf); buf = ir_next_buf(m->program, buf)) {
+        U32 desc = buf_desc_at(m, buf);
         old_desc[b] = desc;
         old_buf[b] = id_none();
         new_buf[b] = id_none();
-        if (desc + 2u >= m->store_count) continue;
+        if (desc + 2u >= m->store_count) {
+            ++b;
+            continue;
+        }
         Value base_cell{};
         Value len_cell{};
         Value born_cell{};
@@ -404,8 +419,11 @@ static Status compact_store(Cesk* m) noexcept {
         ext->compact_map[desc] = neu_desc;
         ext->compact_map[desc + 1u] = neu_desc + 1u;
         ext->compact_map[desc + 2u] = neu_desc + 2u;
-        ext->buf_desc[b] = neu_desc;
-        if (base_cell.data < 0 || len_cell.data < 0) continue;
+        set_buf_desc(m, buf, neu_desc);
+        if (base_cell.data < 0 || len_cell.data < 0) {
+            ++b;
+            continue;
+        }
         U32 base = static_cast<U32>(base_cell.data);
         U32 len = static_cast<U32>(len_cell.data);
         old_buf[b] = base;
@@ -419,6 +437,7 @@ static Status compact_store(Cesk* m) noexcept {
         }
         new_buf[b] = neu;
         ext->compact_cells[neu_desc].data = static_cast<I64>(neu);
+        ++b;
     }
     for (U32 i = 0; i < collected; ++i) {
         U32 addr = ext->env_addrs[i];
@@ -434,11 +453,11 @@ static Status compact_store(Cesk* m) noexcept {
     if (piece_rebuild(&ext->store, ext->compact_cells, next, &root) != Status::Ok) return Status::Full;
     m->store_root = root;
     m->store_count = next;
-    U32* current_keys = nullptr;
+    EnvKey* current_keys = nullptr;
     U32* current_addrs = nullptr;
     U32 current_n = 0;
     if (snapshot_env_root(m, m->env_root, old_count, &current_keys, &current_addrs, &current_n) != Status::Ok) return Status::Full;
-    U32** kont_keys = static_cast<U32**>(arena_alloc(m->arena, sizeof(U32*) * (m->kont_count + 1u), alignof(U32*)));
+    EnvKey** kont_keys = static_cast<EnvKey**>(arena_alloc(m->arena, sizeof(EnvKey*) * (m->kont_count + 1u), alignof(EnvKey*)));
     U32** kont_addrs = static_cast<U32**>(arena_alloc(m->arena, sizeof(U32*) * (m->kont_count + 1u), alignof(U32*)));
     U32* kont_ns = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (m->kont_count + 1u), 4));
     if (kont_keys == nullptr || kont_addrs == nullptr || kont_ns == nullptr) return Status::Full;
@@ -465,7 +484,7 @@ static Status compact_store_unused(Cesk* m) noexcept {
         if (m->env_addr[i] < m->store_count) map[m->env_addr[i]] = 0;
     }
     for (U32 k = 0; k < m->kont_count; ++k) {
-        U32 begin = m->kont[k].env_begin.idx;
+        U32 begin = 0;
         U32 count = m->kont[k].env_count;
         for (U32 i = 0; i < count; ++i) {
             U32 addr = ext->snap_addr[begin + i];
@@ -500,45 +519,45 @@ static Status snap_restore(Cesk* m, U32 begin, U32 count) noexcept {
     return Status::Ok;
 }
 
-static Void atom_eval_int(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
-    jobs->value.data = ir_atom_payload(m->program, IrStore::make_atom(atom));
-    jobs->value.kind = ir_atom_kind(m->program, IrStore::make_atom(atom));
+static Void atom_eval_int(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
+    jobs->value.data = ir_atom_payload(m->program, atom);
+    jobs->value.kind = ir_atom_kind(m->program, atom);
 }
 
-static Void atom_eval_float(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
-    jobs->value.data = ir_atom_payload(m->program, IrStore::make_atom(atom));
-    jobs->value.kind = ir_atom_kind(m->program, IrStore::make_atom(atom));
+static Void atom_eval_float(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
+    jobs->value.data = ir_atom_payload(m->program, atom);
+    jobs->value.kind = ir_atom_kind(m->program, atom);
 }
 
-static Void atom_eval_bool(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
-    jobs->value.data = ir_atom_payload(m->program, IrStore::make_atom(atom));
+static Void atom_eval_bool(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
+    jobs->value.data = ir_atom_payload(m->program, atom);
     jobs->value.kind = static_cast<U8>(ValKind::Bool);
 }
 
-static Void atom_eval_local(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
-    SymId name = ir_atom_name(m->program, IrStore::make_atom(atom));
-    U32 addr = env_lookup(m, name).idx;
-    if (addr == id_none() || addr >= m->store_count) {
+static Void atom_eval_local(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
+    SymId name = ir_atom_name(m->program, atom);
+    StoreAddr found = env_lookup(m, name);
+    U32 addr = store_addr_get(found);
+    if (store_addr_none(found) || addr >= m->store_count) {
         m->status = Status::Runtime;
         return;
     }
     if (store_read(m, addr, &jobs->value) != Status::Ok) m->status = Status::Runtime;
 }
 
-static U32 sprite_slot_key(U32 slot) noexcept { return 0x40000000u + slot; }
-
-static Bool slot_private_here(Cesk* m, U32 slot) noexcept {
-    if (slot >= m->slot_count) return false;
+static Bool slot_private_here(Cesk* m, IrSlotId slot) noexcept {
+    if (!ir_slot_live(m->program, slot)) return false;
     if (m->unit_kind != static_cast<U8>(UnitKind::Sprite)) return false;
-    return IrStore::sprite(ir_slot_sprite(m->program, IrStore::make_slot(slot))) == m->unit;
+    return ir_slot_sprite(m->program, slot) == m->sprite;
 }
 
-static U32 slot_field_addr(Cesk* m, U32 slot) noexcept { return ext_of(m)->frame_base + ir_slot_offset(m->program, IrStore::make_slot(slot)); }
+static U32 slot_field_addr(Cesk* m, IrSlotId slot) noexcept { return ext_of(m)->frame_base + ir_slot_offset(m->program, slot); }
 
-static Bool slot_addr_on_frame(Cesk* m, U32 slot, SymId frame_name, U32* addr) noexcept {
+static Bool slot_addr_on_frame(Cesk* m, IrSlotId slot, SymId frame_name, U32* addr) noexcept {
     if (!slot_private_here(m, slot) || sym_none(frame_name)) return false;
-    U32 cell = env_lookup(m, frame_name).idx;
-    if (cell == id_none()) return false;
+    StoreAddr found = env_lookup(m, frame_name);
+    if (store_addr_none(found)) return false;
+    U32 cell = store_addr_get(found);
     Value frame{};
     if (store_read(m, cell, &frame) != Status::Ok) return false;
     if (frame.kind != static_cast<U8>(ValKind::Frame) || frame.data < 0) return false;
@@ -547,27 +566,27 @@ static Bool slot_addr_on_frame(Cesk* m, U32 slot, SymId frame_name, U32* addr) n
     Value header{};
     if (store_read(m, base, &header) != Status::Ok) return false;
     if (header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0) return false;
-    if (static_cast<U32>(header.data) != IrStore::cls(ir_slot_class(m->program, IrStore::make_slot(slot)))) return false;
-    *addr = base + ir_slot_offset(m->program, IrStore::make_slot(slot));
+    if (ir_class_from_word(header.data) != ir_slot_class(m->program, slot)) return false;
+    *addr = base + ir_slot_offset(m->program, slot);
     return *addr < m->store_count;
 }
 
-static Status alloc_frame_instance(Cesk* m, U32 cls, Value* out) noexcept {
-    if (cls >= ir_class_count(m->program)) return Status::BadArg;
+static Status alloc_frame_instance(Cesk* m, IrClassId cls, Value* out) noexcept {
+    if (!ir_class_live(m->program, cls)) return Status::BadArg;
     U32 base = m->store_count;
-    Value header{static_cast<I64>(cls), static_cast<U8>(ValKind::Frame)};
+    Value header{ir_class_word(cls), static_cast<U8>(ValKind::Frame)};
     U32 addr = 0;
     if (store_alloc(m, header, &addr) != Status::Ok || addr != base) return Status::Full;
     U32 field = 0;
-    for (U32 i = 0; i < m->slot_count; ++i) {
-        if (IrStore::cls(ir_slot_class(m->program, IrStore::make_slot(i))) != cls) continue;
+    for (IrSlotId slot = ir_slot_first(m->program); !ir_slot_none(slot); slot = ir_next_slot(m->program, slot)) {
+        if (ir_slot_class(m->program, slot) != cls) continue;
         Value init{0, static_cast<U8>(ValKind::Int)};
-        init.data = ir_slot_init_data(m->program, IrStore::make_slot(i));
-        init.kind = ir_slot_init_kind(m->program, IrStore::make_slot(i));
+        init.data = ir_slot_init_data(m->program, slot);
+        init.kind = ir_slot_init_kind(m->program, slot);
         if (store_alloc(m, init, &addr) != Status::Ok || addr != base + 1u + field) return Status::Full;
         ++field;
     }
-    if (field != ir_class_slot_count(m->program, IrStore::make_class(cls))) return Status::Runtime;
+    if (field != ir_class_slot_count(m->program, cls)) return Status::Runtime;
     if (note_frame_base(m, base) != Status::Ok) return Status::Full;
     out->data = static_cast<I64>(base);
     out->kind = static_cast<U8>(ValKind::Frame);
@@ -581,9 +600,9 @@ static Bool enter_frame_instance(Cesk* m, Value frame) noexcept {
     Value header{};
     if (store_read(m, base, &header) != Status::Ok) return false;
     if (header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0) return false;
-    U32 cls = static_cast<U32>(header.data);
-    if (m->unit >= ir_sprite_count(m->program) || cls != IrStore::cls(ir_sprite_class(m->program, IrStore::make_sprite(m->unit)))) return false;
-    if (base + 1u + ir_class_slot_count(m->program, IrStore::make_class(cls)) > m->store_count) return false;
+    IrClassId cls = ir_class_from_word(header.data);
+    if (!ir_sprite_live(m->program, m->sprite) || cls != ir_sprite_class(m->program, m->sprite)) return false;
+    if (base + 1u + ir_class_slot_count(m->program, cls) > m->store_count) return false;
     ext_of(m)->frame_base = base;
     ext_of(m)->frame_class = cls;
     return true;
@@ -591,27 +610,26 @@ static Bool enter_frame_instance(Cesk* m, Value frame) noexcept {
 
 static Status bind_sprite_slots(Cesk* m) noexcept {
     if (m->unit_kind != static_cast<U8>(UnitKind::Sprite)) return Status::Ok;
-    for (U32 i = 0; i < m->slot_count; ++i) {
-        if (IrStore::sprite(ir_slot_sprite(m->program, IrStore::make_slot(i))) != m->unit) continue;
-        if (env_bind_key(m, env_key(sprite_slot_key(i)), store_addr(slot_field_addr(m, i))) != Status::Ok) return Status::Full;
+    for (IrSlotId slot = ir_sprite_slot_first(m->program, m->sprite); !ir_slot_none(slot); slot = ir_sprite_slot_next(m->program, m->sprite, slot)) {
+        if (env_bind_key(m, env_key_slot(slot), store_addr(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
 
-static Void atom_eval_slot(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
-    U32 slot = static_cast<U32>(ir_atom_payload(m->program, IrStore::make_atom(atom)));
+static Void atom_eval_slot(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
+    IrSlotId slot = ir_atom_slot(m->program, atom);
     U32 addr = id_none();
-    if (!slot_addr_on_frame(m, slot, ir_atom_frame(m->program, IrStore::make_atom(atom)), &addr)) {
+    if (!slot_addr_on_frame(m, slot, ir_atom_frame(m->program, atom), &addr)) {
         m->status = Status::Runtime;
         return;
     }
     if (store_read(m, addr, &jobs->value) != Status::Ok) m->status = Status::Runtime;
 }
 
-static Status eval_atom(Cesk* m, U32 atom, Value* out) noexcept {
-    if (atom >= ir_atom_count(m->program)) return Status::Runtime;
+static Status eval_atom(Cesk* m, IrAtomId atom, Value* out) noexcept {
+    if (!ir_atom_live(m->program, atom)) return Status::Runtime;
     AtomJobs jobs{};
-    U32 op = ir_atom_op(m->program, IrStore::make_atom(atom));
+    U32 op = ir_atom_op(m->program, atom);
     if (op >= static_cast<U32>(AtomOp::Count)) return Status::Runtime;
     jobs.count[op] = 1;
     if (jobs.count[static_cast<U32>(AtomOp::Int)]) atom_eval_int(m, atom, &jobs);
@@ -625,20 +643,30 @@ static Status eval_atom(Cesk* m, U32 atom, Value* out) noexcept {
 }
 
 static Void advance(Cesk* m) noexcept {
-    U32 next = IrStore::stmt(ir_stmt_next(m->program, IrStore::make_stmt(m->pc)));
-    if (next == id_none()) {
+    IrStmtId next = ir_stmt_next(m->program, m->pc);
+    if (ir_stmt_none(next)) {
         m->status = Status::Runtime;
         return;
     }
     m->pc = next;
 }
 
-static Void kernel_let(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Status eval_stmt_args(Cesk* m, IrStmtId pc, Value* args, U32 argc) noexcept {
+    U32 a = 0;
+    for (IrArgId arg = ir_stmt_arg_first(m->program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(m->program, pc, arg)) {
+        if (a >= argc) break;
+        if (eval_atom(m, ir_arg_atom(m->program, arg), &args[a]) != Status::Ok) return m->status;
+        ++a;
+    }
+    return Status::Ok;
+}
+
+static Void kernel_let(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), v) != Status::Ok) {
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
+        if (bind_value(m, ir_stmt_dst(m->program, pc), v) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -647,13 +675,13 @@ static Void kernel_let(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_bin(Cesk* m, const U32* jobs, U32 count, U8 op) noexcept {
+static Void kernel_bin(Cesk* m, const IrStmtId* jobs, U32 count, U8 op) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value a{};
         Value b{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &a) != Status::Ok) return;
-        if (eval_atom(m, IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))), &b) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &a) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &b) != Status::Ok) return;
         if (a.kind != b.kind) {
             m->status = Status::Type;
             return;
@@ -663,7 +691,7 @@ static Void kernel_bin(Cesk* m, const U32* jobs, U32 count, U8 op) noexcept {
             return;
         }
         Value r = num_bin(a, b, op);
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), r) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), r) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -672,32 +700,32 @@ static Void kernel_bin(Cesk* m, const U32* jobs, U32 count, U8 op) noexcept {
     }
 }
 
-static Void kernel_add(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Add)); }
-static Void kernel_sub(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Sub)); }
-static Void kernel_mul(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Mul)); }
-static Void kernel_eq(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Eq)); }
-static Void kernel_lt(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Lt)); }
-static Void kernel_div(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Div)); }
-static Void kernel_mod(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Mod)); }
-static Void kernel_ne(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Ne)); }
-static Void kernel_gt(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Gt)); }
-static Void kernel_le(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Le)); }
-static Void kernel_ge(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Ge)); }
-static Void kernel_shl(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Shl)); }
-static Void kernel_shr(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Shr)); }
-static Void kernel_bit_and(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::BitAnd)); }
-static Void kernel_bit_xor(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::BitXor)); }
-static Void kernel_bit_or(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::BitOr)); }
-static Void kernel_log_and(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::LogAnd)); }
-static Void kernel_log_or(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::LogOr)); }
+static Void kernel_add(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Add)); }
+static Void kernel_sub(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Sub)); }
+static Void kernel_mul(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Mul)); }
+static Void kernel_eq(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Eq)); }
+static Void kernel_lt(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Lt)); }
+static Void kernel_div(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Div)); }
+static Void kernel_mod(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Mod)); }
+static Void kernel_ne(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Ne)); }
+static Void kernel_gt(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Gt)); }
+static Void kernel_le(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Le)); }
+static Void kernel_ge(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Ge)); }
+static Void kernel_shl(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Shl)); }
+static Void kernel_shr(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::Shr)); }
+static Void kernel_bit_and(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::BitAnd)); }
+static Void kernel_bit_xor(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::BitXor)); }
+static Void kernel_bit_or(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::BitOr)); }
+static Void kernel_log_and(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::LogAnd)); }
+static Void kernel_log_or(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_bin(m, jobs, count, static_cast<U8>(StmtOp::LogOr)); }
 
-static Void kernel_unary(Cesk* m, const U32* jobs, U32 count, U8 op) noexcept {
+static Void kernel_unary(Cesk* m, const IrStmtId* jobs, U32 count, U8 op) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value a{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &a) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &a) != Status::Ok) return;
         Value r = num_unary(a, op);
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), r) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), r) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -706,22 +734,22 @@ static Void kernel_unary(Cesk* m, const U32* jobs, U32 count, U8 op) noexcept {
     }
 }
 
-static Void kernel_neg(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::Neg)); }
-static Void kernel_not(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::Not)); }
-static Void kernel_bit_not(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::BitNot)); }
-static Void kernel_pos(Cesk* m, const U32* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::Pos)); }
+static Void kernel_neg(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::Neg)); }
+static Void kernel_not(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::Not)); }
+static Void kernel_bit_not(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::BitNot)); }
+static Void kernel_pos(Cesk* m, const IrStmtId* jobs, U32 count) noexcept { kernel_unary(m, jobs, count, static_cast<U8>(StmtOp::Pos)); }
 
-static Void kernel_cast(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_cast(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value a{};
         Value r{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &a) != Status::Ok) return;
-        if (!num_convert(a, ir_stmt_type(m->program, IrStore::make_stmt(pc)), &r)) {
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &a) != Status::Ok) return;
+        if (!num_convert(a, ir_stmt_type(m->program, pc), &r)) {
             m->status = Status::Type;
             return;
         }
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), r) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), r) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -730,17 +758,17 @@ static Void kernel_cast(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_sizeof(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_sizeof(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U8 size = static_cast<U8>(ir_stmt_c_size(m->program, IrStore::make_stmt(pc)));
-        if (IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))) != id_none()) {
+        IrStmtId pc = jobs[i];
+        U8 size = static_cast<U8>(ir_stmt_c_size(m->program, pc));
+        if (!ir_atom_none(ir_stmt_a_atom(m->program, pc))) {
             Value a{};
-            if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &a) != Status::Ok) return;
+            if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &a) != Status::Ok) return;
             size = type_size(a.kind);
         }
         Value r{static_cast<I64>(size), static_cast<U8>(ValKind::Int)};
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), r) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), r) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -749,14 +777,14 @@ static Void kernel_sizeof(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_comma(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_comma(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value a{};
         Value b{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &a) != Status::Ok) return;
-        if (eval_atom(m, IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))), &b) != Status::Ok) return;
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), b) != Status::Ok) {
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &a) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &b) != Status::Ok) return;
+        if (bind_value(m, ir_stmt_dst(m->program, pc), b) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -765,17 +793,17 @@ static Void kernel_comma(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_select(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_select(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value cond{};
         Value yes{};
         Value no{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &cond) != Status::Ok) return;
-        if (eval_atom(m, IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))), &yes) != Status::Ok) return;
-        if (eval_atom(m, IrStore::atom(ir_stmt_c_atom(m->program, IrStore::make_stmt(pc))), &no) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &cond) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &yes) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_c_atom(m->program, pc), &no) != Status::Ok) return;
         Value r = cond.data != 0 ? yes : no;
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), r) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), r) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -784,15 +812,16 @@ static Void kernel_select(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_store(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_store(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
-        U32 slot = IrStore::slot(ir_stmt_slot(m->program, IrStore::make_stmt(pc)));
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
+        IrSlotId slot = ir_stmt_slot(m->program, pc);
         SymId frame_name = SymId{0xffffffffu};
-        if (IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))) < ir_atom_count(m->program) && ir_atom_op(m->program, IrStore::make_atom(IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))))) == static_cast<U8>(AtomOp::Local)) {
-            frame_name = ir_atom_name(m->program, IrStore::make_atom(IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc)))));
+        IrAtomId b_atom = ir_stmt_b_atom(m->program, pc);
+        if (ir_atom_live(m->program, b_atom) && ir_atom_op(m->program, b_atom) == static_cast<U8>(AtomOp::Local)) {
+            frame_name = ir_atom_name(m->program, b_atom);
         }
         U32 addr = id_none();
         if (!slot_addr_on_frame(m, slot, frame_name, &addr)) {
@@ -808,29 +837,27 @@ static Void kernel_store(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_if(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_if(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
-        m->pc = v.data != 0 ? IrStore::stmt(ir_stmt_b_stmt(m->program, IrStore::make_stmt(pc))) : IrStore::stmt(ir_stmt_c_stmt(m->program, IrStore::make_stmt(pc)));
-        if (m->pc == id_none()) m->status = Status::Runtime;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
+        m->pc = v.data != 0 ? ir_stmt_b_stmt(m->program, pc) : ir_stmt_c_stmt(m->program, pc);
+        if (ir_stmt_none(m->pc)) m->status = Status::Runtime;
     }
 }
 
-static Void kernel_call(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_call(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 routine = IrStore::routine(ir_stmt_c_routine(m->program, IrStore::make_stmt(pc)));
-        U32 argc = ir_stmt_arg_count(m->program, IrStore::make_stmt(pc));
+        IrStmtId pc = jobs[i];
+        IrRoutineId routine = ir_stmt_c_routine(m->program, pc);
+        U32 argc = ir_stmt_arg_count(m->program, pc);
         if (grow_scratch(m, argc + 1u) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
         Value* args = ext_of(m)->scratch;
-        for (U32 a = 0; a < argc; ++a) {
-            if (eval_atom(m, IrStore::atom(ir_arg_atom(m->program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(m->program, IrStore::make_stmt(pc))) + a))), &args[a]) != Status::Ok) return;
-        }
+        if (eval_stmt_args(m, pc, args, argc) != Status::Ok) return;
         if (grow_kont(m, m->kont_count + 1u) != Status::Ok) {
             m->status = Status::Full;
             return;
@@ -839,37 +866,41 @@ static Void kernel_call(Cesk* m, const U32* jobs, U32 count) noexcept {
         if (m->kont_count > ext_of(m)->kont_peak) ext_of(m)->kont_peak = m->kont_count;
         k->op = static_cast<U8>(KontOp::Return);
         k->unit_kind = m->unit_kind;
-        k->unit = m->unit;
-        k->pc = IrStore::stmt(ir_stmt_next(m->program, IrStore::make_stmt(pc)));
-        k->dst_local = ir_stmt_dst(m->program, IrStore::make_stmt(pc));
+        k->sprite = m->sprite;
+        k->routine = m->routine;
+        k->pc = ir_stmt_next(m->program, pc);
+        k->dst_local = ir_stmt_dst(m->program, pc);
         k->env_begin = m->env_root;
         k->env_count = m->env_count;
         ext_of(m)->kont_pred[m->kont_count - 1u] = ext_of(m)->pred_label;
         ext_of(m)->kont_label[m->kont_count - 1u] = ext_of(m)->cur_label;
-        ext_of(m)->pred_label = id_none();
-        ext_of(m)->cur_label = id_none();
+        ext_of(m)->pred_label = IrStmtId{};
+        ext_of(m)->cur_label = IrStmtId{};
         ext_of(m)->jumped = 0;
-        m->env_root = EnvRoot{0xffffffffu};
+        m->env_root = env_root_none();
         m->env_count = 0;
         m->unit_kind = static_cast<U8>(UnitKind::Routine);
-        m->unit = routine;
-        m->pc = IrStore::stmt(ir_routine_entry(m->program, IrStore::make_routine(routine)));
-        for (U32 a = 0; a < argc; ++a) {
-            SymId pname = ir_param_name(m->program, IrStore::make_param(IrStore::param(ir_routine_param_begin(m->program, IrStore::make_routine(routine))) + a));
+        m->routine = routine;
+        m->sprite = IrSpriteId{};
+        m->pc = ir_routine_entry(m->program, routine);
+        U32 a = 0;
+        for (IrParamId pname_id = ir_routine_param_first(m->program, routine); a < argc; pname_id = ir_next_param(m->program, pname_id)) {
+            SymId pname = ir_param_name(m->program, pname_id);
             if (bind_value(m, pname, args[a]) != Status::Ok) {
                 m->status = Status::Full;
                 return;
             }
+            ++a;
         }
     }
 }
 
-static Void kernel_tail(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_tail(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 sprite = IrStore::sprite(ir_stmt_c_sprite(m->program, IrStore::make_stmt(pc)));
-        U32 argc = ir_stmt_arg_count(m->program, IrStore::make_stmt(pc));
-        if (argc != ir_sprite_param_count(m->program, IrStore::make_sprite(sprite))) {
+        IrStmtId pc = jobs[i];
+        IrSpriteId sprite = ir_stmt_c_sprite(m->program, pc);
+        U32 argc = ir_stmt_arg_count(m->program, pc);
+        if (argc != ir_sprite_param_count(m->program, sprite)) {
             m->status = Status::BadArg;
             return;
         }
@@ -878,27 +909,28 @@ static Void kernel_tail(Cesk* m, const U32* jobs, U32 count) noexcept {
             return;
         }
         Value* args = ext_of(m)->scratch;
-        for (U32 a = 0; a < argc; ++a) {
-            if (eval_atom(m, IrStore::atom(ir_arg_atom(m->program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(m->program, IrStore::make_stmt(pc))) + a))), &args[a]) != Status::Ok) return;
-        }
-        m->env_root = EnvRoot{0xffffffffu};
+        if (eval_stmt_args(m, pc, args, argc) != Status::Ok) return;
+        m->env_root = env_root_none();
         m->env_count = 0;
         m->unit_kind = static_cast<U8>(UnitKind::Sprite);
-        m->unit = sprite;
-        m->pc = IrStore::stmt(ir_sprite_entry(m->program, IrStore::make_sprite(sprite)));
-        ext_of(m)->pred_label = id_none();
-        ext_of(m)->cur_label = id_none();
+        m->sprite = sprite;
+        m->routine = IrRoutineId{};
+        m->pc = ir_sprite_entry(m->program, sprite);
+        ext_of(m)->pred_label = IrStmtId{};
+        ext_of(m)->cur_label = IrStmtId{};
         ext_of(m)->jumped = 0;
         if (argc == 0 || !enter_frame_instance(m, args[0])) {
             m->status = Status::Type;
             return;
         }
-        for (U32 a = 0; a < argc; ++a) {
-            SymId pname = ir_param_name(m->program, IrStore::make_param(IrStore::param(ir_sprite_param_begin(m->program, IrStore::make_sprite(sprite))) + a));
+        U32 a = 0;
+        for (IrParamId pname_id = ir_sprite_param_first(m->program, sprite); a < argc; pname_id = ir_next_param(m->program, pname_id)) {
+            SymId pname = ir_param_name(m->program, pname_id);
             if (bind_value(m, pname, args[a]) != Status::Ok) {
                 m->status = Status::Full;
                 return;
             }
+            ++a;
         }
         if (bind_sprite_slots(m) != Status::Ok) {
             m->status = Status::Full;
@@ -911,11 +943,11 @@ static Void kernel_tail(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_return(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_return(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
         if (m->kont_count == 0) {
             m->status = Status::Runtime;
             return;
@@ -935,9 +967,10 @@ static Void kernel_return(Cesk* m, const U32* jobs, U32 count) noexcept {
             return;
         }
         m->unit_kind = k.unit_kind;
-        m->unit = k.unit;
+        m->sprite = k.sprite;
+        m->routine = k.routine;
         m->pc = k.pc;
-        if (m->pc == id_none()) {
+        if (ir_stmt_none(m->pc)) {
             m->status = Status::Runtime;
             return;
         }
@@ -960,11 +993,11 @@ static Status frame_grow(MachineExt* ext, U32 need) noexcept {
     return Status::Ok;
 }
 
-static Void kernel_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_frame(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 sprite = IrStore::sprite(ir_stmt_c_sprite(m->program, IrStore::make_stmt(pc)));
-        if (ir_stmt_arg_count(m->program, IrStore::make_stmt(pc)) != 0) {
+        IrStmtId pc = jobs[i];
+        IrSpriteId sprite = ir_stmt_c_sprite(m->program, pc);
+        if (ir_stmt_arg_count(m->program, pc) != 0) {
             m->status = Status::BadArg;
             return;
         }
@@ -975,11 +1008,11 @@ static Void kernel_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
         }
         U32 id = ext->frame_count++;
         ext->frames[id].sprite = sprite;
-        ext->frames[id].pc = IrStore::stmt(ir_sprite_entry(m->program, IrStore::make_sprite(sprite)));
-        ext->frames[id].env_root = EnvRoot{0xffffffffu};
+        ext->frames[id].pc = ir_sprite_entry(m->program, sprite);
+        ext->frames[id].env_root = env_root_none();
         ext->frames[id].started = 0;
         Value frame_val{static_cast<I64>(id), static_cast<U8>(ValKind::Frame)};
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), frame_val) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), frame_val) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -988,57 +1021,56 @@ static Void kernel_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_tail_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_tail_frame(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
         if (v.kind != static_cast<U8>(ValKind::Frame) || v.data < 0) {
             m->status = Status::Type;
             return;
         }
         MachineExt* ext = ext_of(m);
-        U32 argc = ir_stmt_arg_count(m->program, IrStore::make_stmt(pc));
+        U32 argc = ir_stmt_arg_count(m->program, pc);
         if (grow_scratch(m, argc + 1u) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
         Value* args = ext_of(m)->scratch;
-        for (U32 a = 0; a < argc; ++a) {
-            if (eval_atom(m, IrStore::atom(ir_arg_atom(m->program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(m->program, IrStore::make_stmt(pc))) + a))), &args[a]) != Status::Ok) return;
-        }
+        if (eval_stmt_args(m, pc, args, argc) != Status::Ok) return;
         U32 target = id_none();
-        U32 sprite = id_none();
+        IrSpriteId sprite{};
         Value inst = argc != 0 ? args[0] : v;
         if (inst.kind == static_cast<U8>(ValKind::Frame) && inst.data >= 0) {
             U32 base = static_cast<U32>(inst.data);
             if (base < m->store_count) {
                 Value header{};
                 if (store_read(m, base, &header) == Status::Ok && header.kind == static_cast<U8>(ValKind::Frame) && header.data >= 0) {
-                    U32 cls = static_cast<U32>(header.data);
+                    IrClassId cls = ir_class_from_word(header.data);
                     U32 match_n = 0;
                     U32 other_n = 0;
-                    U32 only = id_none();
-                    U32 other = id_none();
+                    IrSpriteId only{};
+                    IrSpriteId other{};
                     U32 fit_n = 0;
                     U32 fit_other_n = 0;
-                    U32 fit_only = id_none();
-                    U32 fit_other = id_none();
-                    for (U32 s = 0; s < ir_sprite_count(m->program); ++s) {
-                        if (IrStore::cls(ir_sprite_class(m->program, IrStore::make_sprite(s))) != cls) continue;
-                        if (ir_sprite_param_count(m->program, IrStore::make_sprite(s)) != argc) continue;
+                    IrSpriteId fit_only{};
+                    IrSpriteId fit_other{};
+                    for (IrSpriteId s = ir_sprite_first(m->program); !ir_sprite_none(s); s = ir_next_sprite(m->program, s)) {
+                        if (ir_sprite_class(m->program, s) != cls) continue;
+                        if (ir_sprite_param_count(m->program, s) != argc) continue;
                         Bool fit = true;
                         Bool exact = true;
-                        for (U32 a = 0; a < argc; ++a) {
-                            U8 want = ir_param_type(m->program, IrStore::make_param(IrStore::param(ir_sprite_param_begin(m->program, IrStore::make_sprite(s))) + a));
+                        U32 a = 0;
+                        for (IrParamId param = ir_sprite_param_first(m->program, s); !ir_param_none(param) && a < argc; param = ir_sprite_param_next(m->program, s, param), ++a) {
+                            U8 want = ir_param_type(m->program, param);
                             Bool frame_arg = args[a].kind == static_cast<U8>(ValKind::Frame);
                             Bool addr_arg = args[a].kind == static_cast<U8>(ValKind::Addr) || frame_arg;
                             if (want == static_cast<U8>(Type::Frame)) {
                                 if (!frame_arg || args[a].data < 0) fit = false;
                                 else {
-                                    Value header{};
-                                    U32 want_cls = IrStore::cls(ir_param_class(m->program, IrStore::make_param(IrStore::param(ir_sprite_param_begin(m->program, IrStore::make_sprite(s))) + a)));
-                                    if (store_read(m, static_cast<U32>(args[a].data), &header) != Status::Ok || header.kind != static_cast<U8>(ValKind::Frame) || header.data < 0 || static_cast<U32>(header.data) != want_cls) fit = false;
+                                    Value arg_header{};
+                                    IrClassId want_cls = ir_param_class(m->program, param);
+                                    if (store_read(m, static_cast<U32>(args[a].data), &arg_header) != Status::Ok || arg_header.kind != static_cast<U8>(ValKind::Frame) || arg_header.data < 0 || ir_class_from_word(arg_header.data) != want_cls) fit = false;
                                 }
                             } else if (want == static_cast<U8>(Type::Addr)) {
                                 if (!addr_arg) fit = false;
@@ -1050,23 +1082,31 @@ static Void kernel_tail_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
                                 if (!type_is_int(args[a].kind)) fit = false;
                             } else if (type_is_num(want) && args[a].kind != type_kind(want)) {
                                 exact = false;
-                                U32 atom = IrStore::atom(ir_arg_atom(m->program, IrStore::make_arg(IrStore::arg(ir_stmt_arg_begin(m->program, IrStore::make_stmt(pc))) + a)));
-                                Bool literal = atom < ir_atom_count(m->program) && (ir_atom_op(m->program, IrStore::make_atom(atom)) == static_cast<U8>(AtomOp::Int) || ir_atom_op(m->program, IrStore::make_atom(atom)) == static_cast<U8>(AtomOp::Float));
-                                if (!literal || !literal_fits(ir_atom_payload(m->program, IrStore::make_atom(atom)), ir_atom_kind(m->program, IrStore::make_atom(atom)), want)) fit = false;
+                                IrAtomId atom{};
+                                U32 at = 0;
+                                for (IrArgId arg = ir_stmt_arg_first(m->program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(m->program, pc, arg), ++at) {
+                                    if (at == a) {
+                                        atom = ir_arg_atom(m->program, arg);
+                                        break;
+                                    }
+                                }
+                                Bool literal = ir_atom_live(m->program, atom) && (ir_atom_op(m->program, atom) == static_cast<U8>(AtomOp::Int) || ir_atom_op(m->program, atom) == static_cast<U8>(AtomOp::Float));
+                                if (!literal || !literal_fits(ir_atom_payload(m->program, atom), ir_atom_kind(m->program, atom), want)) fit = false;
                             }
                         }
                         if (!fit) continue;
+                        Bool current = m->unit_kind == static_cast<U8>(UnitKind::Sprite) ? s == m->sprite : false;
                         if (exact) {
                             ++match_n;
                             only = s;
-                            if (s != m->unit) {
+                            if (!current) {
                                 ++other_n;
                                 other = s;
                             }
                         } else {
                             ++fit_n;
                             fit_only = s;
-                            if (s != m->unit) {
+                            if (!current) {
                                 ++fit_other_n;
                                 fit_other = s;
                             }
@@ -1080,37 +1120,38 @@ static Void kernel_tail_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
                     }
                     if (match_n == 1) sprite = only;
                     else if (other_n == 1) sprite = other;
-                    if (sprite != id_none()) {
+                    if (!ir_sprite_none(sprite)) {
                         if (frame_grow(ext, ext->frame_count + 1u) != Status::Ok) {
                             m->status = Status::Full;
                             return;
                         }
                         target = ext->frame_count++;
                         ext->frames[target].sprite = sprite;
-                        ext->frames[target].pc = IrStore::stmt(ir_sprite_entry(m->program, IrStore::make_sprite(sprite)));
-                        ext->frames[target].env_root = EnvRoot{0xffffffffu};
+                        ext->frames[target].pc = ir_sprite_entry(m->program, sprite);
+                        ext->frames[target].env_root = env_root_none();
                         ext->frames[target].started = 0;
                     }
                 }
             }
         }
-        if (sprite == id_none()) {
+        if (ir_sprite_none(sprite)) {
             m->status = Status::Type;
             return;
         }
-        if (argc != ir_sprite_param_count(m->program, IrStore::make_sprite(sprite))) {
+        if (argc != ir_sprite_param_count(m->program, sprite)) {
             m->status = Status::BadArg;
             return;
         }
-        m->env_root = EnvRoot{0xffffffffu};
+        m->env_root = env_root_none();
         m->env_count = 0;
         if (argc == 0 || !enter_frame_instance(m, args[0])) {
             m->status = Status::Type;
             return;
         }
-        for (U32 a = 0; a < argc; ++a) {
-            SymId pname = ir_param_name(m->program, IrStore::make_param(IrStore::param(ir_sprite_param_begin(m->program, IrStore::make_sprite(sprite))) + a));
-            U8 want = ir_param_type(m->program, IrStore::make_param(IrStore::param(ir_sprite_param_begin(m->program, IrStore::make_sprite(sprite))) + a));
+        U32 a = 0;
+        for (IrParamId param = ir_sprite_param_first(m->program, sprite); a < argc; param = ir_next_param(m->program, param), ++a) {
+            SymId pname = ir_param_name(m->program, param);
+            U8 want = ir_param_type(m->program, param);
             if (type_is_num(want) && args[a].kind != type_kind(want)) {
                 Value fitted{};
                 if (!num_convert(args[a], want, &fitted)) {
@@ -1125,33 +1166,34 @@ static Void kernel_tail_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
             }
         }
         m->unit_kind = static_cast<U8>(UnitKind::Sprite);
-        m->unit = sprite;
+        m->sprite = sprite;
+        m->routine = IrRoutineId{};
         if (bind_sprite_slots(m) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
         ext->frames[target].env_root = m->env_root;
-        ext->frames[target].pc = IrStore::stmt(ir_sprite_entry(m->program, IrStore::make_sprite(sprite)));
+        ext->frames[target].pc = ir_sprite_entry(m->program, sprite);
         ext->frames[target].started = 1;
         m->frame = target;
         m->unit_kind = static_cast<U8>(UnitKind::Sprite);
-        m->unit = sprite;
-        m->pc = IrStore::stmt(ir_sprite_entry(m->program, IrStore::make_sprite(sprite)));
-        ext->pred_label = id_none();
-        ext->cur_label = id_none();
+        m->sprite = sprite;
+        m->pc = ir_sprite_entry(m->program, sprite);
+        ext->pred_label = IrStmtId{};
+        ext->cur_label = IrStmtId{};
         ext->jumped = 0;
     }
 }
 
-static Void kernel_alloc(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_alloc(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value frame{};
-        if (alloc_frame_instance(m, IrStore::cls(ir_stmt_c_class(m->program, IrStore::make_stmt(pc))), &frame) != Status::Ok) {
+        if (alloc_frame_instance(m, ir_stmt_c_class(m->program, pc), &frame) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), frame) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), frame) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -1160,9 +1202,9 @@ static Void kernel_alloc(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_label(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_label(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         MachineExt* ext = ext_of(m);
         if (!ext->jumped) ext->pred_label = ext->cur_label;
         ext->jumped = 0;
@@ -1172,49 +1214,48 @@ static Void kernel_label(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_jmp(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_jmp(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         MachineExt* ext = ext_of(m);
         ext->pred_label = ext->cur_label;
         ext->jumped = 1;
-        m->pc = IrStore::stmt(ir_stmt_b_stmt(m->program, IrStore::make_stmt(pc)));
-        if (m->pc == id_none() || m->pc >= ir_stmt_count(m->program)) m->status = Status::Runtime;
+        m->pc = ir_stmt_b_stmt(m->program, pc);
+        if (ir_stmt_none(m->pc) || !ir_stmt_live(m->program, m->pc)) m->status = Status::Runtime;
     }
 }
 
-static Void kernel_br(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_br(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
         MachineExt* ext = ext_of(m);
         ext->pred_label = ext->cur_label;
         ext->jumped = 1;
-        m->pc = v.data != 0 ? IrStore::stmt(ir_stmt_b_stmt(m->program, IrStore::make_stmt(pc))) : IrStore::stmt(ir_stmt_c_stmt(m->program, IrStore::make_stmt(pc)));
-        if (m->pc == id_none() || m->pc >= ir_stmt_count(m->program)) m->status = Status::Runtime;
+        m->pc = v.data != 0 ? ir_stmt_b_stmt(m->program, pc) : ir_stmt_c_stmt(m->program, pc);
+        if (ir_stmt_none(m->pc) || !ir_stmt_live(m->program, m->pc)) m->status = Status::Runtime;
     }
 }
 
-static Void kernel_phi(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_phi(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         MachineExt* ext = ext_of(m);
-        U32 chosen = id_none();
-        for (U32 a = 0; a < ir_stmt_arg_count(m->program, IrStore::make_stmt(pc)); ++a) {
-            U32 at = IrStore::arg(ir_stmt_arg_begin(m->program, IrStore::make_stmt(pc))) + a;
-            if (IrStore::stmt(ir_arg_pred(m->program, IrStore::make_arg(at))) == ext->pred_label) {
-                chosen = IrStore::atom(ir_arg_atom(m->program, IrStore::make_arg(at)));
+        IrAtomId chosen{};
+        for (IrArgId arg = ir_stmt_arg_first(m->program, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(m->program, pc, arg)) {
+            if (ir_arg_pred(m->program, arg) == ext->pred_label) {
+                chosen = ir_arg_atom(m->program, arg);
                 break;
             }
         }
-        if (chosen == id_none()) {
+        if (ir_atom_none(chosen)) {
             m->status = Status::Runtime;
             return;
         }
         Value v{};
         if (eval_atom(m, chosen, &v) != Status::Ok) return;
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), v) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), v) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -1225,50 +1266,54 @@ static Void kernel_phi(Cesk* m, const U32* jobs, U32 count) noexcept {
 
 static Bool addr_value(Value v) noexcept { return v.kind == static_cast<U8>(ValKind::Addr) || v.kind == static_cast<U8>(ValKind::Frame); }
 
-static Bool buf_atom_id(Cesk* m, U32 atom, U32* id) noexcept {
-    if (atom >= ir_atom_count(m->program) || ir_atom_op(m->program, IrStore::make_atom(atom)) != static_cast<U8>(AtomOp::Buf)) return false;
-    U32 buf = static_cast<U32>(ir_atom_payload(m->program, IrStore::make_atom(atom)));
-    if (buf >= ir_buf_count(m->program)) return false;
+static Bool buf_atom_id(Cesk* m, IrAtomId atom, IrBufId* id) noexcept {
+    if (!ir_atom_live(m->program, atom) || ir_atom_op(m->program, atom) != static_cast<U8>(AtomOp::Buf)) return false;
+    IrBufId buf = ir_atom_buf(m->program, atom);
+    if (!ir_buf_live(m->program, buf)) return false;
     *id = buf;
     return true;
 }
 
-static Status buf_read_desc(Cesk* m, U32 buf, I64* base, I64* len) noexcept {
-    MachineExt* ext = ext_of(m);
-    if (buf >= ext->buf_desc_n) return Status::Runtime;
+static Status buf_read_desc(Cesk* m, IrBufId buf, I64* base, I64* len) noexcept {
+    if (!ir_buf_live(m->program, buf) || ir_buf_none(buf)) return Status::Runtime;
+    U32 desc = buf_desc_at(m, buf);
+    if (desc == id_none()) return Status::Runtime;
     Value b{};
     Value n{};
-    if (store_read(m, ext->buf_desc[buf], &b) != Status::Ok) return Status::Runtime;
-    if (store_read(m, ext->buf_desc[buf] + 1u, &n) != Status::Ok) return Status::Runtime;
+    if (store_read(m, desc, &b) != Status::Ok) return Status::Runtime;
+    if (store_read(m, desc + 1u, &n) != Status::Ok) return Status::Runtime;
     *base = b.data;
     *len = n.data;
     return Status::Ok;
 }
 
-static Status buf_write_desc(Cesk* m, U32 buf, I64 base, I64 len) noexcept {
-    MachineExt* ext = ext_of(m);
-    if (buf >= ext->buf_desc_n) return Status::Runtime;
+static Status buf_write_desc(Cesk* m, IrBufId buf, I64 base, I64 len) noexcept {
+    if (!ir_buf_live(m->program, buf)) return Status::Runtime;
+    U32 desc = buf_desc_at(m, buf);
+    if (desc == id_none()) return Status::Runtime;
     Value b{base, static_cast<U8>(ValKind::BufDesc)};
     Value n{len, static_cast<U8>(ValKind::Int)};
-    if (store_write(m, ext->buf_desc[buf], b) != Status::Ok) return Status::Runtime;
-    if (store_write(m, ext->buf_desc[buf] + 1u, n) != Status::Ok) return Status::Runtime;
+    if (store_write(m, desc, b) != Status::Ok) return Status::Runtime;
+    if (store_write(m, desc + 1u, n) != Status::Ok) return Status::Runtime;
     return Status::Ok;
 }
 
-static Status buf_read_born(Cesk* m, U32 buf, I64* born) noexcept {
-    MachineExt* ext = ext_of(m);
-    if (buf >= ext->buf_desc_n) return Status::Runtime;
+static Status buf_read_born(Cesk* m, IrBufId buf, I64* born) noexcept {
+    if (!ir_buf_live(m->program, buf)) return Status::Runtime;
+    U32 desc = buf_desc_at(m, buf);
+    if (desc == id_none()) return Status::Runtime;
     Value v{};
-    if (store_read(m, ext->buf_desc[buf] + 2u, &v) != Status::Ok) return Status::Runtime;
+    if (store_read(m, desc + 2u, &v) != Status::Ok) return Status::Runtime;
     *born = v.data;
     return Status::Ok;
 }
 
-static Status buf_write_born(Cesk* m, U32 buf, I64 born) noexcept {
-    MachineExt* ext = ext_of(m);
-    if (buf >= ext->buf_desc_n) return Status::Runtime;
+static Status buf_write_born(Cesk* m, IrBufId buf, I64 born) noexcept {
+    if (!ir_buf_live(m->program, buf)) return Status::Runtime;
+    U32 desc = buf_desc_at(m, buf);
+    if (desc == id_none()) return Status::Runtime;
     Value v{born, static_cast<U8>(ValKind::Int)};
-    if (store_write(m, ext->buf_desc[buf] + 2u, v) != Status::Ok) return Status::Runtime;
+    if (store_write(m, desc + 2u, v) != Status::Ok) return Status::Runtime;
     return Status::Ok;
 }
 
@@ -1283,8 +1328,8 @@ static Status buf_alloc_cells(Cesk* m, U32 n, U32* base) noexcept {
     return Status::Ok;
 }
 
-static Status buf_lazy_init(Cesk* m, U32 buf) noexcept {
-    if (buf >= ir_buf_count(m->program) || ir_buf_kind(m->program, IrStore::make_buf(buf)) != static_cast<U8>(BufKind::Lazy)) return Status::Runtime;
+static Status buf_lazy_init(Cesk* m, IrBufId buf) noexcept {
+    if (!ir_buf_live(m->program, buf) || ir_buf_kind(m->program, buf) != static_cast<U8>(BufKind::Lazy)) return Status::Runtime;
     I64 born = 0;
     I64 base = -1;
     I64 len = 0;
@@ -1292,14 +1337,14 @@ static Status buf_lazy_init(Cesk* m, U32 buf) noexcept {
     if (base >= 0) return Status::Ok;
     if (born != 0) return Status::Runtime;
     U32 neu = 0;
-    U32 size = ir_buf_size(m->program, IrStore::make_buf(buf));
+    U32 size = ir_buf_size(m->program, buf);
     if (buf_alloc_cells(m, size, &neu) != Status::Ok) return Status::Full;
     if (buf_write_desc(m, buf, static_cast<I64>(neu), static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
     if (buf_write_born(m, buf, 1) != Status::Ok) return Status::Runtime;
     return Status::Ok;
 }
 
-static Status buf_touch(Cesk* m, U32 buf) noexcept {
+static Status buf_touch(Cesk* m, IrBufId buf) noexcept {
     I64 base = -1;
     I64 len = 0;
     if (buf_read_desc(m, buf, &base, &len) != Status::Ok) return Status::Runtime;
@@ -1312,7 +1357,7 @@ static Status init_buffers(Cesk* m) noexcept {
     ext->buf_desc_n = ir_buf_count(m->program);
     ext->buf_desc = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
     if (ext->buf_desc == nullptr) return Status::Full;
-    for (U32 i = 0; i < ext->buf_desc_n; ++i) {
+    for (IrBufId buf = ir_buf_first(m->program); !ir_buf_none(buf); buf = ir_next_buf(m->program, buf)) {
         U32 desc = m->store_count;
         Value base{-1, static_cast<U8>(ValKind::BufDesc)};
         Value len{0, static_cast<U8>(ValKind::Int)};
@@ -1321,18 +1366,18 @@ static Status init_buffers(Cesk* m) noexcept {
         if (store_alloc(m, base, &addr) != Status::Ok || addr != desc) return Status::Full;
         if (store_alloc(m, len, &addr) != Status::Ok || addr != desc + 1u) return Status::Full;
         if (store_alloc(m, born, &addr) != Status::Ok || addr != desc + 2u) return Status::Full;
-        ext->buf_desc[i] = desc;
-        if (ir_buf_kind(m->program, IrStore::make_buf(i)) != static_cast<U8>(BufKind::Fixed)) continue;
+        set_buf_desc(m, buf, desc);
+        if (ir_buf_kind(m->program, buf) != static_cast<U8>(BufKind::Fixed)) continue;
         U32 neu = 0;
-        U32 size = ir_buf_size(m->program, IrStore::make_buf(i));
+        U32 size = ir_buf_size(m->program, buf);
         if (buf_alloc_cells(m, size, &neu) != Status::Ok) return Status::Full;
-        if (buf_write_desc(m, i, static_cast<I64>(neu), static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
-        if (buf_write_born(m, i, 1) != Status::Ok) return Status::Runtime;
+        if (buf_write_desc(m, buf, static_cast<I64>(neu), static_cast<I64>(size)) != Status::Ok) return Status::Runtime;
+        if (buf_write_born(m, buf, 1) != Status::Ok) return Status::Runtime;
     }
     return Status::Ok;
 }
 
-static Bool buf_index(Cesk* m, U32 buf, Value off, U32* at) noexcept {
+static Bool buf_index(Cesk* m, IrBufId buf, Value off, U32* at) noexcept {
     I64 base = -1;
     I64 len = 0;
     if (buf_touch(m, buf) != Status::Ok) return false;
@@ -1343,21 +1388,21 @@ static Bool buf_index(Cesk* m, U32 buf, Value off, U32* at) noexcept {
     return true;
 }
 
-static Void kernel_load(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_load(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value off{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))), &off) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &off) != Status::Ok) return;
         U32 at = 0;
-        U32 buf = id_none();
-        if (buf_atom_id(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &buf)) {
+        IrBufId buf{};
+        if (buf_atom_id(m, ir_stmt_a_atom(m->program, pc), &buf)) {
             if (!buf_index(m, buf, off, &at)) {
                 m->status = Status::Runtime;
                 return;
             }
         } else {
             Value addr{};
-            if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &addr) != Status::Ok) return;
+            if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &addr) != Status::Ok) return;
             if (!addr_value(addr) || addr.data < 0 || off.data < 0) {
                 m->status = Status::Type;
                 return;
@@ -1374,11 +1419,11 @@ static Void kernel_load(Cesk* m, const U32* jobs, U32 count) noexcept {
             return;
         }
         Value typed{};
-        if (!num_cast(v, ir_stmt_type(m->program, IrStore::make_stmt(pc)), &typed)) {
+        if (!num_cast(v, ir_stmt_type(m->program, pc), &typed)) {
             m->status = Status::Type;
             return;
         }
-        if (bind_value(m, ir_stmt_dst(m->program, IrStore::make_stmt(pc)), typed) != Status::Ok) {
+        if (bind_value(m, ir_stmt_dst(m->program, pc), typed) != Status::Ok) {
             m->status = Status::Full;
             return;
         }
@@ -1387,23 +1432,23 @@ static Void kernel_load(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_addr_store(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_addr_store(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value off{};
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_b_atom(m->program, IrStore::make_stmt(pc))), &off) != Status::Ok) return;
-        if (eval_atom(m, IrStore::atom(ir_stmt_c_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_b_atom(m->program, pc), &off) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_c_atom(m->program, pc), &v) != Status::Ok) return;
         U32 at = 0;
-        U32 buf = id_none();
-        if (buf_atom_id(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &buf)) {
+        IrBufId buf{};
+        if (buf_atom_id(m, ir_stmt_a_atom(m->program, pc), &buf)) {
             if (!buf_index(m, buf, off, &at)) {
                 m->status = Status::Runtime;
                 return;
             }
         } else {
             Value addr{};
-            if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &addr) != Status::Ok) return;
+            if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &addr) != Status::Ok) return;
             if (!addr_value(addr) || addr.data < 0 || off.data < 0) {
                 m->status = Status::Type;
                 return;
@@ -1423,12 +1468,12 @@ static Void kernel_addr_store(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_buf_alloc(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_buf_alloc(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value size{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &size) != Status::Ok) return;
-        U32 buf = IrStore::buf(ir_stmt_c_buf(m->program, IrStore::make_stmt(pc)));
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &size) != Status::Ok) return;
+        IrBufId buf = ir_stmt_c_buf(m->program, pc);
         I64 base = -1;
         I64 len = 0;
         if (size.data < 0 || buf_read_desc(m, buf, &base, &len) != Status::Ok || base >= 0) {
@@ -1449,12 +1494,12 @@ static Void kernel_buf_alloc(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_buf_realloc(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_buf_realloc(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value size{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &size) != Status::Ok) return;
-        U32 buf = IrStore::buf(ir_stmt_c_buf(m->program, IrStore::make_stmt(pc)));
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &size) != Status::Ok) return;
+        IrBufId buf = ir_stmt_c_buf(m->program, pc);
         I64 base = -1;
         I64 len = 0;
         if (buf_touch(m, buf) != Status::Ok || size.data < 0 || buf_read_desc(m, buf, &base, &len) != Status::Ok || base < 0) {
@@ -1484,10 +1529,10 @@ static Void kernel_buf_realloc(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_buf_free(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_buf_free(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
-        U32 buf = IrStore::buf(ir_stmt_c_buf(m->program, IrStore::make_stmt(pc)));
+        IrStmtId pc = jobs[i];
+        IrBufId buf = ir_stmt_c_buf(m->program, pc);
         I64 base = -1;
         I64 len = 0;
         if (buf_touch(m, buf) != Status::Ok || buf_read_desc(m, buf, &base, &len) != Status::Ok || base < 0) {
@@ -1503,11 +1548,11 @@ static Void kernel_buf_free(Cesk* m, const U32* jobs, U32 count) noexcept {
     }
 }
 
-static Void kernel_halt(Cesk* m, const U32* jobs, U32 count) noexcept {
+static Void kernel_halt(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
     for (U32 i = 0; i < count; ++i) {
-        U32 pc = jobs[i];
+        IrStmtId pc = jobs[i];
         Value v{};
-        if (eval_atom(m, IrStore::atom(ir_stmt_a_atom(m->program, IrStore::make_stmt(pc))), &v) != Status::Ok) return;
+        if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
         m->result = v;
         m->halted = true;
     }
@@ -1516,11 +1561,11 @@ static Void kernel_halt(Cesk* m, const U32* jobs, U32 count) noexcept {
 static Void classify(Cesk* m, JobLists* jobs) noexcept {
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) jobs->count[k] = 0;
     if (m->halted || m->status != Status::Ok) return;
-    if (m->pc >= ir_stmt_count(m->program)) {
+    if (!ir_stmt_live(m->program, m->pc)) {
         m->status = Status::Runtime;
         return;
     }
-    U8 op = ir_stmt_op(m->program, IrStore::make_stmt(m->pc));
+    U8 op = ir_stmt_op(m->program, m->pc);
     if (op >= static_cast<U8>(StmtOp::Count)) {
         m->status = Status::Runtime;
         return;
@@ -1537,15 +1582,14 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     m->slot_count = ir_slot_count(program);
     if (env_init(&ext->env, arena) != Status::Ok) return Status::Full;
     if (piece_init(&ext->store, arena) != Status::Ok) return Status::Full;
-    m->env_root = EnvRoot{0xffffffffu};
+    m->env_root = env_root_none();
     m->store_root = id_none();
     IrSpriteId sprite_id = ir_main_sprite(program);
     if (!ir_sprite_live(program, sprite_id)) return Status::BadArg;
-    U32 sprite = IrStore::sprite(sprite_id);
     Value main_frame{};
-    if (alloc_frame_instance(m, IrStore::cls(ir_sprite_class(program, sprite_id)), &main_frame) != Status::Ok) return Status::Full;
+    if (alloc_frame_instance(m, ir_sprite_class(program, sprite_id), &main_frame) != Status::Ok) return Status::Full;
     ext->frame_base = static_cast<U32>(main_frame.data);
-    ext->frame_class = IrStore::cls(ir_sprite_class(program, sprite_id));
+    ext->frame_class = ir_sprite_class(program, sprite_id);
     for (U32 i = 0; i < bind_count; ++i) {
         if (!ir_slot_live(program, binds[i].slot)) return Status::BadArg;
         if (ir_slot_class(program, binds[i].slot) != ir_sprite_class(program, sprite_id)) return Status::BadArg;
@@ -1554,16 +1598,17 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     }
     if (ir_sprite_param_count(program, sprite_id) == 0 || argc != program_sprite_value_argc(program, sprite_id)) return Status::BadArg;
     m->unit_kind = static_cast<U8>(UnitKind::Sprite);
-    m->unit = sprite;
-    m->pc = IrStore::stmt(ir_sprite_entry(program, sprite_id));
-    ext->pred_label = id_none();
-    ext->cur_label = id_none();
+    m->sprite = sprite_id;
+    m->routine = IrRoutineId{};
+    m->pc = ir_sprite_entry(program, sprite_id);
+    ext->pred_label = IrStmtId{};
+    ext->cur_label = IrStmtId{};
     ext->jumped = 0;
     m->frame = 0;
     if (frame_grow(ext, 1) != Status::Ok) return Status::Full;
-    ext->frames[0].sprite = sprite;
+    ext->frames[0].sprite = sprite_id;
     ext->frames[0].pc = m->pc;
-    ext->frames[0].env_root = EnvRoot{0xffffffffu};
+    ext->frames[0].env_root = env_root_none();
     ext->frames[0].started = 1;
     ext->frame_count = 1;
     SymId frame_param = ir_param_name(program, ir_sprite_param_begin(program, sprite_id));
@@ -1574,7 +1619,7 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
         if (ir_param_type(program, at) == static_cast<U8>(Type::Frame)) {
             Value extra{};
             if (!ir_class_live(program, ir_param_class(program, at))) return Status::BadArg;
-            if (alloc_frame_instance(m, IrStore::cls(ir_param_class(program, at)), &extra) != Status::Ok) return Status::Full;
+            if (alloc_frame_instance(m, ir_param_class(program, at), &extra) != Status::Ok) return Status::Full;
             if (bind_value(m, pname, extra) != Status::Ok) return Status::Full;
             continue;
         }
@@ -1679,13 +1724,13 @@ static Status cesk_run_slots_tables(const Program* program, Arena* arena, const 
     if (st != Status::Ok) return st;
     JobLists jobs{};
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs.ids[k] = static_cast<U32*>(arena_alloc(arena, sizeof(U32), 4));
+        jobs.ids[k] = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId), alignof(IrStmtId)));
         if (jobs.ids[k] == nullptr) return Status::Full;
     }
     return cesk_loop(&ext->cesk, &jobs, result);
 }
 
-static Status cesk_run_trace_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept {
+static Status cesk_run_trace_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (program == nullptr || arena == nullptr || result == nullptr || n == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
     if (ext == nullptr) return Status::Full;
@@ -1696,7 +1741,7 @@ static Status cesk_run_trace_tables(const Program* program, Arena* arena, const 
     ext->trace_n = 0;
     JobLists jobs{};
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs.ids[k] = static_cast<U32*>(arena_alloc(arena, sizeof(U32), 4));
+        jobs.ids[k] = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId), alignof(IrStmtId)));
         if (jobs.ids[k] == nullptr) return Status::Full;
     }
     st = cesk_loop(&ext->cesk, &jobs, result);
@@ -1712,7 +1757,7 @@ static Status cesk_run_kont_peak_tables(const Program* program, Arena* arena, co
     if (st != Status::Ok) return st;
     JobLists jobs{};
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        jobs.ids[k] = static_cast<U32*>(arena_alloc(arena, sizeof(U32), 4));
+        jobs.ids[k] = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId), alignof(IrStmtId)));
         if (jobs.ids[k] == nullptr) return Status::Full;
     }
     st = cesk_loop(&ext->cesk, &jobs, result);
@@ -1730,7 +1775,7 @@ Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U
     return cesk_run_slots_tables(program, &st->arena, args, argc, binds, bind_count, result);
 }
 
-Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept {
+Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr) return Status::BadArg;
     return cesk_run_trace_tables(program, &st->arena, args, argc, result, trace, cap, n);
 }

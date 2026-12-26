@@ -31,6 +31,6 @@ struct SpecKey {
 };
 
 Status pe_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept;
-Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, U32* trace, U32 cap, U32* n) noexcept;
+Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept;
 
 } // namespace pe

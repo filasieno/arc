@@ -248,11 +248,21 @@ Void ir_buf_load(const Void* table, U32 bytes, IrBufId id, Void* value) noexcept
 Void ir_class_store(Void* table, U32 bytes, IrClassId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::cls(id), value); }
 Void ir_class_load(const Void* table, U32 bytes, IrClassId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::cls(id), value); }
 U32 ir_slot_key(IrSlotId id) noexcept { return ir_slot_none(id) ? id_none() : 0x40000000u + IrStore::slot(id); }
+I64 ir_class_word(IrClassId id) noexcept { return ir_class_none(id) ? static_cast<I64>(id_none()) : static_cast<I64>(IrStore::cls(id)); }
+IrClassId ir_class_from_word(I64 word) noexcept { return word < 0 ? IrClassId{} : IrStore::make_class(static_cast<U32>(word)); }
 U8 ir_stmt_byte(const U8* table, IrStmtId id) noexcept { return table == nullptr || ir_stmt_none(id) ? 0 : table[IrStore::stmt(id)]; }
 Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept { if (table != nullptr && !ir_stmt_none(id)) table[IrStore::stmt(id)] = value; }
 U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept { return table == nullptr || ir_slot_none(id) ? 0 : table[IrStore::slot(id)]; }
 U8 ir_param_byte(const U8* table, IrParamId id) noexcept { return table == nullptr || ir_param_none(id) ? 0 : table[IrStore::param(id)]; }
-Void ir_trace_stmt(U32* trace, U32 at, IrStmtId id) noexcept { if (trace != nullptr) trace[at] = IrStore::stmt(id); }
+Void ir_slot_set_byte(U8* table, IrSlotId id, U8 value) noexcept { if (table != nullptr && !ir_slot_none(id)) table[IrStore::slot(id)] = value; }
+Void ir_param_set_byte(U8* table, IrParamId id, U8 value) noexcept { if (table != nullptr && !ir_param_none(id)) table[IrStore::param(id)] = value; }
+U8 ir_buf_byte(const U8* table, IrBufId id) noexcept { return table == nullptr || ir_buf_none(id) ? 0 : table[IrStore::buf(id)]; }
+Void ir_buf_set_byte(U8* table, IrBufId id, U8 value) noexcept { if (table != nullptr && !ir_buf_none(id)) table[IrStore::buf(id)] = value; }
+U8 ir_sprite_byte(const U8* table, IrSpriteId id) noexcept { return table == nullptr || ir_sprite_none(id) ? 0 : table[IrStore::sprite(id)]; }
+Void ir_sprite_set_byte(U8* table, IrSpriteId id, U8 value) noexcept { if (table != nullptr && !ir_sprite_none(id)) table[IrStore::sprite(id)] = value; }
+U8 ir_routine_byte(const U8* table, IrRoutineId id) noexcept { return table == nullptr || ir_routine_none(id) ? 0 : table[IrStore::routine(id)]; }
+Void ir_routine_set_byte(U8* table, IrRoutineId id, U8 value) noexcept { if (table != nullptr && !ir_routine_none(id)) table[IrStore::routine(id)] = value; }
+Void ir_trace_stmt(IrStmtId* trace, U32 at, IrStmtId id) noexcept { if (trace != nullptr) trace[at] = id; }
 Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept { return stmt_has_flag(ir_stmt_flags(program, id), bit); }
 IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept {
     for (IrParamId p = ir_sprite_param_first(program, sprite); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {

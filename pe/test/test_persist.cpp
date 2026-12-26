@@ -10,14 +10,14 @@ TEST(Env, InsertKeepsPreviousRoot) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::Env env{};
     ASSERT_EQ(pe::env_init(&env, &arena), pe::Status::Ok);
-    pe::EnvRoot root0 = pe::EnvRoot{0xffffffffu};
-    pe::EnvRoot root1 = pe::EnvRoot{0xffffffffu};
-    pe::EnvRoot root2 = pe::EnvRoot{0xffffffffu};
+    pe::EnvRoot root0 = pe::env_root_none();
+    pe::EnvRoot root1 = pe::env_root_none();
+    pe::EnvRoot root2 = pe::env_root_none();
     ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key(1), pe::store_addr(10), &root1), pe::Status::Ok);
     ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key(2), pe::store_addr(20), &root2), pe::Status::Ok);
-    EXPECT_EQ(pe::env_find(&env, root1, pe::env_key(1)).idx, 10u);
+    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root1, pe::env_key(1))), 10u);
     EXPECT_TRUE(pe::store_addr_none(pe::env_find(&env, root1, pe::env_key(2))));
-    EXPECT_EQ(pe::env_find(&env, root2, pe::env_key(2)).idx, 20u);
+    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root2, pe::env_key(2))), 20u);
     pe::arena_destroy(&arena);
 }
 
@@ -59,15 +59,15 @@ TEST(Print, PreviousPrintSurvivesLaterPrint) {
                       "sprite main(stream frame) {\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Printer printer{};
-    printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&state, &state.program, &printer), pe::Status::Ok);
+    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
     pe::U32 first_root = printer.root;
     char first[512];
     pe::U32 first_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(&state, &state.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
     char again[512];
     pe::U32 again_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, printer.saved_root, again, sizeof(again), &again_len), pe::Status::Ok);
@@ -84,7 +84,7 @@ TEST(Parse, SourceCopySurvivesCallerMutation) {
                  "  halt 3;\n"
                  "}\n";
     pe::U32 n = pe::cstr_len(src);
-    ASSERT_EQ(pe::arc_load(&state, src, n), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, n), pe::Status::Ok) << pe::arc_error(&state)->message;
     src[0] = 'X';
     char kept[128];
     pe::U32 kept_len = 0;

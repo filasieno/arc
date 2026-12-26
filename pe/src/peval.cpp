@@ -74,7 +74,7 @@ struct Pe {
     Status status;
     IrStmtId pc;
     U8 mode;
-    U32* trace;
+    IrStmtId* trace;
     U32 trace_n;
     U32 trace_cap;
     struct PeKont* kont;
@@ -370,8 +370,6 @@ static Status pe_push_kont(Pe* pe, PeKont kont) noexcept {
     pe->kont[pe->kont_n++] = kont;
     return Status::Ok;
 }
-
-static U32 pe_slot_key(IrSlotId slot) noexcept { return ir_slot_key(slot); }
 
 static Cell abs_cell(AbsVal v) noexcept;
 static AbsVal cell_abs(Cell cell) noexcept;
@@ -2871,7 +2869,7 @@ static Status compress_residual(Program* program) noexcept {
     return Status::Ok;
 }
 
-static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, SymTab* residual_syms, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, U32* trace, U32 cap, U32* n) noexcept {
+static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, SymTab* residual_syms, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr || program == nullptr || arena == nullptr || residual == nullptr || residual_syms == nullptr) return Status::BadArg;
     if (sym_init(residual_syms, arena) != Status::Ok) return Status::Full;
     Status inited = program_init(residual, arena, residual_syms);
@@ -3015,7 +3013,7 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     return program_validate(residual);
 }
 
-Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, U32* trace, U32 cap, U32* n) noexcept {
+Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr || residual == nullptr) return Status::BadArg;
     return pe_specialize_with(st, &st->program, &st->arena, &st->residual_syms, binds, bind_count, main_args, main_argc, residual, trace, cap, n);
 }

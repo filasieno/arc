@@ -13,7 +13,7 @@ TEST(Num, SignedI8AddWraps) {
                       "  let i8 c = a + b;\n"
                       "  halt c;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, -106);
@@ -30,7 +30,7 @@ TEST(Num, UnsignedU16Mul) {
                       "  let u16 c = a * b;\n"
                       "  halt c;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2100);
@@ -49,7 +49,7 @@ TEST(Num, F32Add) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -67,7 +67,7 @@ TEST(Num, F64Compare) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -108,7 +108,7 @@ TEST(Num, LiteralArithmeticTakesLocalType) {
                       "  let i32 c = 1 + 2;\n"
                       "  halt c;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 3);
@@ -126,7 +126,7 @@ TEST(Num, IntegerLiteralInitializesFloat) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -144,7 +144,7 @@ TEST(Num, RoutineReturnCoercesLiteral) {
                       "  let i32 v = one();\n"
                       "  halt v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -164,7 +164,7 @@ TEST(Num, CallLiteralTakesParameterType) {
                       "  let i32 v = twice(4);\n"
                       "  halt v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 8);
@@ -182,7 +182,7 @@ TEST(Num, AddressStoreLiteralLoadsAsTyped) {
                       "  let i32 y = x + 1;\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 10);
@@ -201,7 +201,7 @@ TEST(Num, Unsigned64AddUsesUnsignedBits) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -218,7 +218,7 @@ TEST(Num, NarrowedFloatLiteralRefitsToF64) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -235,7 +235,7 @@ TEST(Num, NarrowedF16LiteralRefitsToF64) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -251,13 +251,13 @@ TEST(Num, ResidualPrintsUnsigned64AboveSignedMax) {
                       "  if d = 0 then halt a;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::AbsVal args[1]{};
     args[0].op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, args, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = &state.arena;
+    printer.arena = pe::arc_arena(&state);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(printer.buf, "9223372036854775808"), nullptr);
     EXPECT_EQ(std::strstr(printer.buf, "-9223372036854775808"), nullptr);
@@ -272,10 +272,10 @@ TEST(Num, PrintsUnsigned64SlotInitializer) {
                       "  var u64 main.n = 9223372036854775808;\n"
                       "  halt main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Printer printer{};
-    printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&state, &state.program, &printer), pe::Status::Ok);
+    printer.arena = pe::arc_arena(&state);
+    ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(printer.buf, "9223372036854775808"), nullptr);
     EXPECT_EQ(std::strstr(printer.buf, "-9223372036854775808"), nullptr);
     pe::arc_close(&state);
@@ -289,13 +289,13 @@ TEST(Num, FloatConstantPrintsFraction) {
                       "  let f64 y = x + 1.5;\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::AbsVal args[1]{};
     args[0].op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, args, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = &state.arena;
+    printer.arena = pe::arc_arena(&state);
     ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(printer.buf, "1.5"), nullptr);
     pe::arc_close(&state);
@@ -324,7 +324,7 @@ TEST(Num, F16KeepsSmallMagnitude) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 0);
@@ -340,7 +340,7 @@ TEST(Num, SignedMinDivNegOneWraps) {
                       "  let int b = a / -1;\n"
                       "  halt b;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, static_cast<pe::I64>(-9223372036854775807ll - 1));
@@ -356,7 +356,7 @@ TEST(Num, NegateSignedMinWraps) {
                       "  let int b = -a;\n"
                       "  halt b;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, static_cast<pe::I64>(-9223372036854775807ll - 1));
@@ -372,7 +372,7 @@ TEST(Num, FloatToIntOutOfRangeIsDefined) {
                       "  let int b = (int) a;\n"
                       "  halt b;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9223372036854775807ll);
@@ -387,7 +387,7 @@ TEST(Num, NegativeVarInitializerAccepted) {
                       "  var int main.n = -1;\n"
                       "  halt main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, -1);
@@ -427,7 +427,7 @@ TEST(Num, SignedIntMinLiteralStillAccepted) {
                       "  if a < 0 then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -453,7 +453,7 @@ TEST(Num, HaltAcceptsUnsignedCastAboveSignedMax) {
                       "sprite main(stream frame) {\n"
                       "  halt (u64)9223372036854775808;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(static_cast<pe::U64>(result.data), 9223372036854775808ull);
@@ -470,7 +470,7 @@ TEST(Num, Unsigned64ArithmeticKeepsOverflowLiteral) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -487,7 +487,7 @@ TEST(Num, Unsigned64LiteralAboveSignedMax) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -504,7 +504,7 @@ TEST(Num, SignedSubDoesNotOverflowAdd) {
                       "  let int c = a - b;\n"
                       "  halt c;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 0);
@@ -522,7 +522,7 @@ TEST(Num, StaticF64ReducesInResidualDivision) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value result{};
