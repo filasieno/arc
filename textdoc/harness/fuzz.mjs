@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const steps = Number(process.env.FUZZ_STEPS ?? 100);
+const steps = Number(process.env.FUZZ_STEPS ?? 1000);
 const seed = Number(process.env.FUZZ_SEED ?? 20261226);
 
 function mulberry32(a) {
@@ -88,28 +88,61 @@ function randomText() {
   return out;
 }
 
+async function pickPoint(oracle, lineCount) {
+  const line = randInt(lineCount);
+  const range = await oracle.request({ op: 'getLineRange', id: 1, line });
+  return { line, character: randInt((range.end?.character ?? 0) + 1) };
+}
+
+async function pickRange(oracle, lineCount) {
+  const a = await pickPoint(oracle, lineCount);
+  const b = await pickPoint(oracle, lineCount);
+  if (a.line < b.line || (a.line === b.line && a.character <= b.character)) {
+    return { start: a, end: b };
+  }
+  return { start: b, end: a };
+}
+
 async function validEdit(oracle, version) {
   const lineCount = (await oracle.request({ op: 'lineCount', id: 1 })).lineCount;
-  if (rand() < 0.15) {
-    return { op: 'update', id: 1, version, changes: [{ text: randomText() + randomText() }] };
+  const text = (await oracle.request({ op: 'getText', id: 1 })).text ?? '';
+  const kind = randInt(3);
+  if (kind === 0) {
+    const point = await pickPoint(oracle, lineCount);
+    let inserted = randomText();
+    if (inserted.length === 0) inserted = 'a';
+    if (text.length > 8000) inserted = inserted.slice(0, 2);
+    return {
+      op: 'update',
+      id: 1,
+      version,
+      kind: 'insert',
+      changes: [{ text: inserted, range: { start: point, end: point } }],
+    };
   }
-  const startLine = randInt(lineCount);
-  const endLine = startLine + randInt(lineCount - startLine);
-  const startRange = await oracle.request({ op: 'getLineRange', id: 1, line: startLine });
-  const endRange = await oracle.request({ op: 'getLineRange', id: 1, line: endLine });
-  const startChar = randInt((startRange.end?.character ?? 0) + 1);
-  const endChar = randInt((endRange.end?.character ?? 0) + 1);
+  if (kind === 1) {
+    const range = await pickRange(oracle, lineCount);
+    return {
+      op: 'update',
+      id: 1,
+      version,
+      kind: 'delete',
+      changes: [{ text: '', range }],
+    };
+  }
+  if (rand() < 0.2) {
+    return { op: 'update', id: 1, version, kind: 'update', changes: [{ text: randomText() + randomText() }] };
+  }
+  const range = await pickRange(oracle, lineCount);
+  let replacement = randomText();
+  if (replacement.length === 0) replacement = 'Z';
+  if (text.length > 8000) replacement = replacement.slice(0, 2);
   return {
     op: 'update',
     id: 1,
     version,
-    changes: [{
-      text: randomText(),
-      range: {
-        start: { line: startLine, character: startChar },
-        end: { line: endLine, character: endChar },
-      },
-    }],
+    kind: 'update',
+    changes: [{ text: replacement, range }],
   };
 }
 
@@ -176,8 +209,9 @@ async function main() {
   }
   for (let step = 0; !failed && step < steps; step++) {
     const edit = await validEdit(oracle, step + 1);
-    const oracleEdit = await oracle.request(edit);
-    const ourEdit = await ours.request(edit);
+    const sent = { op: edit.op, id: edit.id, version: edit.version, changes: edit.changes };
+    const oracleEdit = await oracle.request(sent);
+    const ourEdit = await ours.request(sent);
     trace.push({ step, query: edit, oracle: oracleEdit, ours: ourEdit });
     if (JSON.stringify(oracleEdit) !== JSON.stringify(ourEdit)) {
       failed = { step, query: edit, oracleRes: oracleEdit, ourRes: ourEdit };
