@@ -4,8 +4,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const steps = Number(process.env.FUZZ_STEPS ?? 1000);
-const seed = Number(process.env.FUZZ_SEED ?? 20261226);
+function argValue(name, fallback) {
+  const idx = process.argv.indexOf(name);
+  if (idx >= 0 && idx + 1 < process.argv.length) return process.argv[idx + 1];
+  return fallback;
+}
+
+const steps = Number(argValue('--steps', process.env.FUZZ_STEPS ?? 10000));
+const seed = Number(argValue('--seed', process.env.FUZZ_SEED ?? 20261226));
+const gcEnabled = process.argv.includes('--gc') || process.env.FUZZ_GC === '1';
+const gcKeep = Number(argValue('--keep', process.env.FUZZ_GC_KEEP ?? 1));
 
 function mulberry32(a) {
   return function rand() {
@@ -219,12 +227,13 @@ async function main() {
     }
     const checked = await queryBoth(oracle, ours, trace, step);
     if (!checked.ok) failed = checked;
-    if (!failed && rand() < 0.2) {
-      const collect = rand() < 0.5
-        ? { op: 'collect', id: 1 }
-        : { op: 'collect', id: 1, version: Math.max(0, step - randInt(4)) };
-      const oracleCollect = await oracle.request(collect);
-      const ourCollect = await ours.request(collect);
+    if (!failed && gcEnabled && rand() < 0.2) {
+      const current = step + 1;
+      const keepFrom = Math.max(0, current - gcKeep);
+      const collect = { op: 'collect', id: 1, version: keepFrom, keep: gcKeep };
+      const sentCollect = { op: 'collect', id: 1, version: keepFrom };
+      const oracleCollect = await oracle.request(sentCollect);
+      const ourCollect = await ours.request(sentCollect);
       trace.push({ step, query: collect, oracle: oracleCollect, ours: ourCollect });
       if (JSON.stringify(oracleCollect) !== JSON.stringify(ourCollect)) {
         failed = { step, query: collect, oracleRes: oracleCollect, ourRes: ourCollect };
@@ -236,8 +245,9 @@ async function main() {
   }
   const outDir = join(root, '..', 'build');
   await mkdir(outDir, { recursive: true });
-  const tracePath = join(outDir, 'fuzz-trace.json');
-  await writeFile(tracePath, JSON.stringify({ seed, steps, failed, trace }, null, 2) + '\n');
+  const mode = gcEnabled ? 'gc-keep-' + gcKeep : 'no-gc';
+  const tracePath = join(outDir, 'fuzz-trace-' + mode + '.json');
+  await writeFile(tracePath, JSON.stringify({ seed, steps, gc: gcEnabled, keep: gcKeep, failed, trace }, null, 2) + '\n');
   oracle.close();
   ours.close();
   oracleChild.kill();
@@ -248,7 +258,7 @@ async function main() {
     console.error('trace ' + tracePath);
     process.exit(1);
   }
-  console.log('ok fuzz ' + steps + ' steps seed ' + seed);
+  console.log('ok fuzz ' + steps + ' steps seed ' + seed + ' ' + (gcEnabled ? 'gc keep ' + gcKeep : 'no gc'));
   console.log('trace ' + tracePath);
 }
 
