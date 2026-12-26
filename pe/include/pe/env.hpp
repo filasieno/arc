@@ -38,11 +38,9 @@ public:
     constexpr StoreAddr() : idx(id_none()) {}
 };
 
-struct Env {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[24];
-};
+struct Env;
 
+Env* env_alloc(Arena* arena) noexcept;
 Status env_init(Env* env, Arena* arena) noexcept;
 StoreAddr env_find(const Env* env, EnvRoot root, EnvKey key) noexcept;
 StoreAddr store_addr_piece(PieceAddr addr) noexcept;

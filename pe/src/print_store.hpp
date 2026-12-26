@@ -1,9 +1,10 @@
 #pragma once
 #include "pe/print.hpp"
+#include "piece_store.hpp"
 
 namespace pe {
 
-struct PrinterLayout {
+struct Printer {
     Char* buf;
     U32 len;
     U32 cap;
@@ -14,7 +15,5 @@ struct PrinterLayout {
     U8 text_ready;
 };
 
-inline PrinterLayout* prstore(Printer* printer) noexcept { return reinterpret_cast<PrinterLayout*>(printer); }
-inline const PrinterLayout* prstore(const Printer* printer) noexcept { return reinterpret_cast<const PrinterLayout*>(printer); }
 
 } // namespace pe

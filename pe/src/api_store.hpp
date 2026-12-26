@@ -1,9 +1,17 @@
 #pragma once
 #include "pe/api.hpp"
+#include "ast_store.hpp"
+#include "cesk_store.hpp"
+#include "env_store.hpp"
+#include "ir_store.hpp"
+#include "piece_store.hpp"
+#include "print_store.hpp"
+#include "scope_store.hpp"
+#include "sym_store.hpp"
 
 namespace pe {
 
-struct ArcStateLayout {
+struct ArcState {
     Arena arena;
     SymTab syms;
     SymTab residual_syms;
@@ -22,8 +30,5 @@ struct ArcStateLayout {
     U8* stmt_div;
     U8* param_div;
 };
-
-inline ArcStateLayout* arcstore(ArcState* st) noexcept { return reinterpret_cast<ArcStateLayout*>(st); }
-inline const ArcStateLayout* arcstore(const ArcState* st) noexcept { return reinterpret_cast<const ArcStateLayout*>(st); }
 
 } // namespace pe

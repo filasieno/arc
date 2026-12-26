@@ -18,7 +18,7 @@ struct PieceNode {
     Piece piece;
 };
 
-struct PieceTableLayout {
+struct PieceTable {
     Arena* arena;
     Cell* orig;
     U32 orig_len;
@@ -42,7 +42,5 @@ inline U32 piece_addr_idx(PieceAddr id) noexcept { return id.idx; }
 inline PieceRoot piece_root_from_idx(U32 idx) noexcept { return PieceRoot(idx); }
 inline PieceAddr piece_addr_from_idx(U32 idx) noexcept { return PieceAddr(idx); }
 
-inline PieceTableLayout* ptstore(PieceTable* table) noexcept { return reinterpret_cast<PieceTableLayout*>(table); }
-inline const PieceTableLayout* ptstore(const PieceTable* table) noexcept { return reinterpret_cast<const PieceTableLayout*>(table); }
 
 } // namespace pe

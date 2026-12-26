@@ -3,7 +3,7 @@
 
 namespace pe {
 
-struct SymTabLayout {
+struct SymTab {
     Arena* arena;
     Char* buf;
     U32 buf_len;
@@ -24,7 +24,5 @@ SymId sym_make(U32 off) noexcept;
 inline U32 sym_off(SymId id) noexcept { return id.off; }
 inline SymId sym_make(U32 off) noexcept { return SymId(off); }
 
-inline SymTabLayout* symstore(SymTab* tab) noexcept { return reinterpret_cast<SymTabLayout*>(tab); }
-inline const SymTabLayout* symstore(const SymTab* tab) noexcept { return reinterpret_cast<const SymTabLayout*>(tab); }
 
 } // namespace pe

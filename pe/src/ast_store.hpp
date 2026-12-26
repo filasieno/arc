@@ -4,7 +4,7 @@
 
 namespace pe {
 
-struct AstLayout {
+struct Ast {
     Arena* arena;
     SymTab* syms;
     ScopeGraph* names;
@@ -136,7 +136,5 @@ inline AstParamId ast_param_from_idx(U32 idx) noexcept { return AstParamId(idx);
 inline AstSlotId ast_slot_from_idx(U32 idx) noexcept { return AstSlotId(idx); }
 inline AstArgId ast_arg_from_idx(U32 idx) noexcept { return AstArgId(idx); }
 
-inline AstLayout* astore(Ast* ast) noexcept { return reinterpret_cast<AstLayout*>(ast); }
-inline const AstLayout* astore(const Ast* ast) noexcept { return reinterpret_cast<const AstLayout*>(ast); }
 
 } // namespace pe

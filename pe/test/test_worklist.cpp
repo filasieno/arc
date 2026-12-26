@@ -4,25 +4,25 @@
 #include <gtest/gtest.h>
 
 TEST(Worklist, MainSeedsPendingSpecialization) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(&residual), 1u);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    EXPECT_EQ(pe::ir_sprite_count(residual), 1u);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Worklist, MarkedTailReusesResidualUnit) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  tail loop(frame, n);\n"
@@ -34,28 +34,28 @@ TEST(Worklist, MarkedTailReusesResidualUnit) {
                       "    tail loop(frame, k);\n"
                       "  }\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
     pe::U32 loop_units = 0;
-    for (pe::IrSpriteId i = pe::ir_sprite_first(&residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(&residual, i)) {
-        if (pe::ir_sprite_origin(&residual, i) != pe::ir_main_sprite(&residual)) ++loop_units;
+    for (pe::IrSpriteId i = pe::ir_sprite_first(residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(residual, i)) {
+        if (pe::ir_sprite_origin(residual, i) != pe::ir_main_sprite(residual)) ++loop_units;
     }
     EXPECT_EQ(loop_units, 1u);
     pe::Value args[1] = {{3, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state, pe::arc_program(&state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, specialized.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Worklist, PolyvariantStaticArgsMakeDistinctUnits) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  if n = 0 then tail worker(frame, 1);\n"
@@ -66,57 +66,57 @@ TEST(Worklist, PolyvariantStaticArgsMakeDistinctUnits) {
                       "  worker.v = k;\n"
                       "  halt worker.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
     pe::U32 workers = 0;
-    for (pe::IrSpriteId i = pe::ir_sprite_first(&residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(&residual, i)) {
-        if (i != pe::ir_main_sprite(&residual)) ++workers;
+    for (pe::IrSpriteId i = pe::ir_sprite_first(residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(residual, i)) {
+        if (i != pe::ir_main_sprite(residual)) ++workers;
     }
     EXPECT_EQ(workers, 2u);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 1);
     args[0].data = 4;
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 2);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Worklist, DynamicBranchSpecializesBothSuccessors) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  if n = 0 then halt 1;\n"
                       "  else halt 2;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
     pe::Value args[1] = {{0, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state, pe::arc_program(&state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 1);
     EXPECT_EQ(specialized.data, source.data);
     args[0].data = 5;
-    ASSERT_EQ(pe::cesk_run(&state, pe::arc_program(&state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 2);
     EXPECT_EQ(specialized.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Worklist, DynamicBranchEnqueuesBothCallees) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  if n = 0 then tail left(frame);\n"
@@ -132,25 +132,25 @@ TEST(Worklist, DynamicBranchEnqueuesBothCallees) {
                       "  right.v = 2;\n"
                       "  halt right.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(&residual), 3u);
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    EXPECT_EQ(pe::ir_sprite_count(residual), 3u);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 1);
     args[0].data = 3;
-    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 2);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Worklist, UnreachableSpriteIsAbsentFromResidual) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt 3;\n"
@@ -158,9 +158,9 @@ TEST(Worklist, UnreachableSpriteIsAbsentFromResidual) {
                       "sprite unused(stream frame) {\n"
                       "  halt 9;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(&residual), 1u);
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    EXPECT_EQ(pe::ir_sprite_count(residual), 1u);
+    pe::arc_close(state);
 }

@@ -15,11 +15,9 @@ public:
     constexpr SymId() : off(id_none()) {}
 };
 
-struct SymTab {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[72];
-};
+struct SymTab;
 
+SymTab* sym_alloc(Arena* arena) noexcept;
 Bool operator==(SymId a, SymId b) noexcept;
 Bool operator!=(SymId a, SymId b) noexcept;
 

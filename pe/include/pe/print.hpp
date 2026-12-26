@@ -7,11 +7,9 @@ namespace pe {
 
 struct ArcState;
 
-struct Printer {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[104];
-};
+struct Printer;
 
+Printer* printer_alloc(Arena* arena) noexcept;
 Status print_open(Printer* printer, Arena* arena) noexcept;
 const Char* print_buf(const Printer* printer) noexcept;
 U32 print_len(const Printer* printer) noexcept;

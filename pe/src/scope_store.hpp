@@ -3,7 +3,7 @@
 
 namespace pe {
 
-struct ScopeGraphLayout {
+struct ScopeGraph {
     Arena* arena;
 
     U32 scope_count;
@@ -67,7 +67,5 @@ inline EdgeId edge_from_idx(U32 idx) noexcept { return EdgeId(idx); }
 inline UnitId unit_from_idx(U32 idx) noexcept { return UnitId(idx); }
 inline DefTarget target_from_idx(U32 idx) noexcept { return DefTarget(idx); }
 
-inline ScopeGraphLayout* scstore(ScopeGraph* graph) noexcept { return reinterpret_cast<ScopeGraphLayout*>(graph); }
-inline const ScopeGraphLayout* scstore(const ScopeGraph* graph) noexcept { return reinterpret_cast<const ScopeGraphLayout*>(graph); }
 
 } // namespace pe

@@ -13,11 +13,9 @@
 
 namespace pe {
 
-struct ArcState {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[3320];
-};
+struct ArcState;
 
+ArcState* arc_alloc() noexcept;
 Status arc_open(ArcState* st) noexcept;
 Void arc_close(ArcState* st) noexcept;
 Status arc_load(ArcState* st, const Char* src, U32 len) noexcept;

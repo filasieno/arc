@@ -202,10 +202,7 @@ struct Atom {
     I64 payload;
 };
 
-struct Program {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[528];
-};
+struct Program;
 
 struct Bind {
     IrSlotId slot;
@@ -222,7 +219,9 @@ inline U32 demand_flags(U8 bt) noexcept {
 
 inline Bool stmt_has_flag(U32 flags, U32 bit) noexcept { return (flags & bit) != 0; }
 
+Program* program_alloc(Arena* arena) noexcept;
 Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept;
+Void program_assign(Program* dst, const Program* src) noexcept;
 IrRoutineId program_find_routine(const Program* program, SymId name) noexcept;
 IrSpriteId program_find_sprite(const Program* program, SymId name) noexcept;
 IrClassId program_find_class(const Program* program, SymId name) noexcept;

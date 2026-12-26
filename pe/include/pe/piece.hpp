@@ -31,11 +31,9 @@ struct Cell {
     U8 kind;
 };
 
-struct PieceTable {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[64];
-};
+struct PieceTable;
 
+PieceTable* piece_alloc(Arena* arena) noexcept;
 Status piece_init(PieceTable* table, Arena* arena) noexcept;
 Status piece_get(const PieceTable* table, PieceRoot root, PieceAddr addr, Cell* out) noexcept;
 Status piece_set(PieceTable* table, PieceRoot root, PieceAddr addr, Cell value, PieceRoot* next_root) noexcept;

@@ -76,10 +76,7 @@ public:
     constexpr DefTarget() : idx(id_none()) {}
 };
 
-struct ScopeGraph {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[208];
-};
+struct ScopeGraph;
 
 Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
 Status scope_build(ArcState* st, ParseError* error) noexcept;

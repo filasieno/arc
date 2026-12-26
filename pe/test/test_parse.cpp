@@ -6,8 +6,8 @@
 #include <gtest/gtest.h>
 
 TEST(Parse, COperatorsEvaluate) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int a = 20 / 3;\n"
@@ -18,174 +18,174 @@ TEST(Parse, COperatorsEvaluate) {
                       "  let int f = e ? a + b + c + d : 0;\n"
                       "  halt f;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 19);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, MultiplyBindsTighterThanAdd) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = 1 + 2 * 3;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, UnaryMinusAndBitNot) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int a = -3;\n"
                       "  let int b = ~0;\n"
                       "  halt a + b;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, -4);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, CastTruncatesToI8) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let i8 x = (i8) 300;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 44);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, SizeofI32IsFour) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt sizeof i32;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 4);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, SizeofExpressionUsesOperandType) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let u16 x = 1;\n"
                       "  halt sizeof x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ParenthesizedCommaYieldsRight) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = (1, 2);\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ElseIfSelectsMiddle) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  if false then halt 1;\n"
                       "  else if true then halt 2;\n"
                       "  else halt 3;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, NestedUnbracedIf) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  if true then if true then halt 7; else halt 8;\n"
                       "  else halt 9;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, DivisionFitsI32Local) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let i32 x = 20 / 3;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 6);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsChainedComparison) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt 1 < 2 < 3;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsBoolLessThan) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt true < false;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ShiftXorAndLogicalOr) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int a = 8 >> 1;\n"
@@ -193,62 +193,62 @@ TEST(Parse, ShiftXorAndLogicalOr) {
                       "  let bool c = false || true;\n"
                       "  halt c ? a + b : 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 8);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ParenthesesOverridePrecedence) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = (1 + 2) * 3;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, MainIsSprite) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n  halt 1;\n}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(pe::arc_program(&state)), 1u);
-    EXPECT_FALSE(pe::ir_sprite_none(pe::ir_main_sprite(pe::arc_program(&state))));
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    EXPECT_EQ(pe::ir_sprite_count(pe::arc_program(state)), 1u);
+    EXPECT_FALSE(pe::ir_sprite_none(pe::ir_main_sprite(pe::arc_program(state))));
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsRoutineNamedMainWithoutSprite) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "routine int main() {\n  return 1;\n}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsNonTailSpriteCall) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  next(frame);\n"
                       "}\n"
                       "sprite next(stream frame) {\n"
                       "  halt 0;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsRoutineCallArityMismatch) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "routine int add(int a, int b) {\n"
                       "  return a + b;\n"
                       "}\n"
@@ -256,24 +256,24 @@ TEST(Parse, RejectsRoutineCallArityMismatch) {
                       "  let int s = add(1);\n"
                       "  halt s;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsEmptyIfBranch) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  if 1 = 1 then { }\n"
                       "  else halt 0;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, AllocAndExplicitFrameArgument) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  let stream f = alloc stream;\n"
                       "  tail worker(f);\n"
@@ -281,22 +281,22 @@ TEST(Parse, AllocAndExplicitFrameArgument) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::arc_close(state);
 }
 
 TEST(Parse, SpriteParamCountIncludesFrame) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame, int x) {\n  halt x;\n}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    EXPECT_EQ(pe::ir_sprite_param_count(pe::arc_program(&state), pe::ir_main_sprite(pe::arc_program(&state))), 2u);
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    EXPECT_EQ(pe::ir_sprite_param_count(pe::arc_program(state), pe::ir_main_sprite(pe::arc_program(state))), 2u);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsFrameCreationSyntax) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  let int p = frame worker;\n"
                       "  tail worker(p);\n"
@@ -304,69 +304,69 @@ TEST(Parse, RejectsFrameCreationSyntax) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsSpriteCallWithoutFrame) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  tail worker();\n"
                       "}\n"
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsSpriteWithoutFrameParameter) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main() {\n  halt 1;\n}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsSwitchStatement) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  let stream f = alloc stream;\n"
                       "  switch f;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, SpriteVariableQualifiedName) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  main.n = 4;\n"
                       "  halt main.n;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_slot_count(pe::arc_program(&state)), 1u);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    EXPECT_EQ(pe::ir_slot_count(pe::arc_program(state)), 1u);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ScopeGraphRejectsUnresolvedLocal) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt missing;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ScopeGraphResolvesRoutineName) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "routine int inc(int a) {\n"
                       "  return a + 1;\n"
@@ -375,18 +375,18 @@ TEST(Parse, ScopeGraphResolvesRoutineName) {
                       "  let int s = inc(2);\n"
                       "  halt s;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    ASSERT_NE(pe::ast_names(pe::arc_ast(&state)), nullptr);
-    pe::ScopeId root = pe::scope_root(pe::ast_names(pe::arc_ast(&state)));
-    pe::SymId name = pe::sym_find(pe::ast_syms(pe::arc_ast(&state)), "inc", 3);
-    pe::DefId decl = pe::scope_resolve(&state, root, name, pe::NameNs::Routine);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    ASSERT_NE(pe::ast_names(pe::arc_ast(state)), nullptr);
+    pe::ScopeId root = pe::scope_root(pe::ast_names(pe::arc_ast(state)));
+    pe::SymId name = pe::sym_find(pe::ast_syms(pe::arc_ast(state)), "inc", 3);
+    pe::DefId decl = pe::scope_resolve(state, root, name, pe::NameNs::Routine);
     EXPECT_FALSE(pe::def_none(decl));
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsForeignSpriteVariable) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  main.n = 4;\n"
@@ -395,13 +395,13 @@ TEST(Parse, RejectsForeignSpriteVariable) {
                       "sprite next(stream frame) {\n"
                       "  halt main.n;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, DollarSuffixSpriteKeepsOwnVariable) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  tail loop$1(frame);\n"
                       "}\n"
@@ -414,16 +414,16 @@ TEST(Parse, DollarSuffixSpriteKeepsOwnVariable) {
                       "  loop$1.v = 9;\n"
                       "  halt loop$1.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsDollarSuffixForeignRead) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  tail loop$1(frame);\n"
                       "}\n"
@@ -434,13 +434,13 @@ TEST(Parse, RejectsDollarSuffixForeignRead) {
                       "sprite loop$1(stream frame) {\n"
                       "  halt loop.v;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ClassFieldsComeFromTargetSprites) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "class pipe;\n"
                       "sprite main(stream frame) {\n"
@@ -455,51 +455,51 @@ TEST(Parse, ClassFieldsComeFromTargetSprites) {
                       "  var int consumer.item;\n"
                       "  halt consumer.item;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    EXPECT_EQ(pe::ir_class_count(pe::arc_program(&state)), 2u);
-    pe::IrClassId stream = pe::program_find_class(pe::arc_program(&state), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "stream", 6));
-    pe::IrClassId pipe = pe::program_find_class(pe::arc_program(&state), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "pipe", 4));
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    EXPECT_EQ(pe::ir_class_count(pe::arc_program(state)), 2u);
+    pe::IrClassId stream = pe::program_find_class(pe::arc_program(state), pe::sym_find(pe::program_syms(pe::arc_program(state)), "stream", 6));
+    pe::IrClassId pipe = pe::program_find_class(pe::arc_program(state), pe::sym_find(pe::program_syms(pe::arc_program(state)), "pipe", 4));
     ASSERT_FALSE(pe::ir_class_none(stream));
     ASSERT_FALSE(pe::ir_class_none(pipe));
-    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(&state), stream), 1u);
-    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(&state), pipe), 2u);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(state), stream), 1u);
+    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(state), pipe), 2u);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsSpriteClassWithoutInstanceArgument) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(int stream) {\n"
                       "  halt 1;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsSpriteWithUndefinedClass) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "sprite main(stream frame) {\n  halt 1;\n}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsAllocWithoutClass) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int f = alloc;\n"
                       "  halt 1;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsTailArityMismatch) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  tail worker(frame, 1);\n"
@@ -507,25 +507,25 @@ TEST(Parse, RejectsTailArityMismatch) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsNonFrameIndirectTail) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  tail main.n(frame);\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, PrintsCopiedFrameClass) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "class pipe;\n"
                       "sprite main(stream frame) {\n"
@@ -533,72 +533,72 @@ TEST(Parse, PrintsCopiedFrameClass) {
                       "  let pipe copy = other;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::Printer printer{};
-    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(pe::print_buf(&printer), "let pipe copy = other;"), nullptr);
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, pe::arc_program(state), printer), pe::Status::Ok);
+    EXPECT_NE(std::strstr(pe::print_buf(printer), "let pipe copy = other;"), nullptr);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsUntypedArgument) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, x) {\n"
                       "  halt x;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsUntypedVariable) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var main.n;\n"
                       "  halt 1;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, BoolVariable) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var bool main.flag = true;\n"
                       "  if main.flag then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ParenthesizedComparisonIsNotChained) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let bool ok = (1 < 2) == true;\n"
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, LocalAfterIfIsVisible) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  if true then halt 0;\n"
@@ -606,13 +606,13 @@ TEST(Parse, LocalAfterIfIsVisible) {
                       "  let int later = 7;\n"
                       "  halt later;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::arc_close(state);
 }
 
 TEST(Parse, RepeatedBranchesToOneLabel) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  br true, done, done;\n"
@@ -621,16 +621,16 @@ TEST(Parse, RepeatedBranchesToOneLabel) {
                       "  label done;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsLabelFromAnotherUnit) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "routine int other() {\n"
                       "  label shared;\n"
@@ -639,57 +639,57 @@ TEST(Parse, RejectsLabelFromAnotherUnit) {
                       "sprite main(stream frame) {\n"
                       "  jmp shared;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Parse, ConditionalSkipsUntakenDivision) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int z = 0;\n"
                       "  let int x = false ? 1 / z : 4;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 4);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, UserDollarTempDoesNotCollide) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int $tm0 = 3;\n"
                       "  let int x = $tm0 + 4;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, IdentityAddrCastLoads) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, addr a) {\n"
                       "  let addr b = (addr) a;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsForeignSpriteVariableStore) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  tail next(frame);\n"
@@ -698,13 +698,13 @@ TEST(Parse, RejectsForeignSpriteVariableStore) {
                       "  main.n = 1;\n"
                       "  halt 0;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, AcceptsTwoFrameSpriteParams) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let stream other = alloc stream;\n"
@@ -716,13 +716,13 @@ TEST(Parse, AcceptsTwoFrameSpriteParams) {
                       "  frame01.copy.a = frame02.copy.b;\n"
                       "  halt frame01.copy.a;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsBareSpriteCall) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  worker(frame);\n"
@@ -731,13 +731,13 @@ TEST(Parse, RejectsBareSpriteCall) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsLetSpriteCall) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = worker(frame);\n"
@@ -746,24 +746,24 @@ TEST(Parse, RejectsLetSpriteCall) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsOverflowingIntegerLiteral) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt 18446744073709551616;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Parse, PhiPredecessorLabelNamedEntry) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = 1;\n"
@@ -774,16 +774,16 @@ TEST(Parse, PhiPredecessorLabelNamedEntry) {
                       "  let int y = phi(entry: x);\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsHaltSpriteCall) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  halt worker(frame);\n"
@@ -791,6 +791,6 @@ TEST(Parse, RejectsHaltSpriteCall) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }

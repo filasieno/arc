@@ -3,7 +3,7 @@
 
 namespace pe {
 
-struct ProgramLayout {
+struct Program {
     Arena* arena;
     SymTab* syms;
 
@@ -128,7 +128,5 @@ inline IrParamId ir_param_from_idx(U32 idx) noexcept { return IrParamId(idx); }
 inline IrSlotId ir_slot_from_idx(U32 idx) noexcept { return IrSlotId(idx); }
 inline IrArgId ir_arg_from_idx(U32 idx) noexcept { return IrArgId(idx); }
 
-inline ProgramLayout* irstore(Program* program) noexcept { return reinterpret_cast<ProgramLayout*>(program); }
-inline const ProgramLayout* irstore(const Program* program) noexcept { return reinterpret_cast<const ProgramLayout*>(program); }
 
 } // namespace pe

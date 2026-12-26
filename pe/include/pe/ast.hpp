@@ -197,10 +197,7 @@ struct AstKeyword {
     Tok tok;
 };
 
-struct Ast {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[1408];
-};
+struct Ast;
 
 Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept;
 AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept;

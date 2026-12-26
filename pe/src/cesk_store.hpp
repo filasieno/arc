@@ -14,7 +14,7 @@ struct Kont {
     U32 env_count;
 };
 
-struct CeskLayout {
+struct Cesk {
     const Program* program;
     Arena* arena;
 
@@ -52,7 +52,5 @@ struct CeskLayout {
     Status status;
 };
 
-inline CeskLayout* cestore(Cesk* machine) noexcept { return reinterpret_cast<CeskLayout*>(machine); }
-inline const CeskLayout* cestore(const Cesk* machine) noexcept { return reinterpret_cast<const CeskLayout*>(machine); }
 
 } // namespace pe

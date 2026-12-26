@@ -11,7 +11,7 @@ struct EnvNode {
     U32 height;
 };
 
-struct EnvLayout {
+struct Env {
     Arena* arena;
     EnvNode* nodes;
     U32 count;
@@ -32,7 +32,5 @@ inline EnvRoot env_root_from_idx(U32 idx) noexcept { return EnvRoot(idx); }
 inline EnvKey env_key_from_bits(U32 bits) noexcept { return EnvKey(bits); }
 inline StoreAddr store_addr_from_idx(U32 idx) noexcept { return StoreAddr(idx); }
 
-inline EnvLayout* envstore(Env* env) noexcept { return reinterpret_cast<EnvLayout*>(env); }
-inline const EnvLayout* envstore(const Env* env) noexcept { return reinterpret_cast<const EnvLayout*>(env); }
 
 } // namespace pe

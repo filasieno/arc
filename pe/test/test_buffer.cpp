@@ -6,21 +6,21 @@
 #include <gtest/gtest.h>
 
 static pe::Value run_ok(const char* src, const pe::Value* args, pe::U32 argc) {
-    pe::ArcState state{};
-    EXPECT_EQ(pe::arc_open(&state), pe::Status::Ok);
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    pe::ArcState* state = pe::arc_alloc();
+    EXPECT_EQ(pe::arc_open(state), pe::Status::Ok);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_EQ(pe::arc_run(&state, args, argc, &result), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_run(state, args, argc, &result), pe::Status::Ok);
+    pe::arc_close(state);
     return result;
 }
 
 static pe::Status load_status(const char* src, pe::ParseError* error) {
-    pe::ArcState state{};
-    EXPECT_EQ(pe::arc_open(&state), pe::Status::Ok);
-    pe::Status st = pe::arc_load(&state, src, pe::cstr_len(src));
-    if (error != nullptr) *error = *pe::arc_error(&state);
-    pe::arc_close(&state);
+    pe::ArcState* state = pe::arc_alloc();
+    EXPECT_EQ(pe::arc_open(state), pe::Status::Ok);
+    pe::Status st = pe::arc_load(state, src, pe::cstr_len(src));
+    if (error != nullptr) *error = *pe::arc_error(state);
+    pe::arc_close(state);
     return st;
 }
 
@@ -38,18 +38,18 @@ TEST(Buffer, AllocStoreLoad) {
 }
 
 TEST(Buffer, LazyUseBeforeAllocFails) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "buffer data;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Runtime);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Runtime);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, ReallocKeepsHandleAndOldCells) {
@@ -69,8 +69,8 @@ TEST(Buffer, ReallocKeepsHandleAndOldCells) {
 }
 
 TEST(Buffer, FreeThenLoadFails) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "buffer data;\n"
                       "sprite main(stream frame) {\n"
@@ -80,10 +80,10 @@ TEST(Buffer, FreeThenLoadFails) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Runtime);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Runtime);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, FreeThenAllocAgain) {
@@ -130,8 +130,8 @@ TEST(Buffer, RejectsStoredHandle) {
 }
 
 TEST(Buffer, StaticBufferFoldsToConstant) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static buffer data;\n"
                       "sprite main(stream frame) {\n"
@@ -140,20 +140,20 @@ TEST(Buffer, StaticBufferFoldsToConstant) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    pe::Printer printer{};
-    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 11"), nullptr);
-    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "load"), nullptr);
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 11"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(printer), "load"), nullptr);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, DynamicBufferResidualMatchesInterpreter) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "dynamic buffer data;\n"
                       "sprite main(stream frame, int x) {\n"
@@ -162,22 +162,22 @@ TEST(Buffer, DynamicBufferResidualMatchesInterpreter) {
                       "  let int y = load int data, 0;\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{15, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 15);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, StaticMapLookupFoldsToId) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static buffer keys;\n"
                       "static buffer ids;\n"
@@ -207,22 +207,22 @@ TEST(Buffer, StaticMapLookupFoldsToId) {
                       "  label miss;\n"
                       "  halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
-    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(state, nullptr, 0, &source), pe::Status::Ok);
     EXPECT_EQ(source.data, 2);
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    pe::Printer printer{};
-    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 2"), nullptr);
-    pe::arc_close(&state);
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 2"), nullptr);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, StaticInterpreterLoopResidualIsResult) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static buffer code;\n"
                       "sprite main(stream frame) {\n"
@@ -249,13 +249,13 @@ TEST(Buffer, StaticInterpreterLoopResidualIsResult) {
                       "  label done;\n"
                       "  halt s;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 12);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, StaticBufferDynamicIndexRejected) {
@@ -274,8 +274,8 @@ TEST(Buffer, StaticBufferDynamicIndexRejected) {
 }
 
 TEST(Buffer, StaticInterpreterResidualIsResult) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static buffer code;\n"
                       "sprite main(stream frame) {\n"
@@ -291,18 +291,18 @@ TEST(Buffer, StaticInterpreterResidualIsResult) {
                       "    halt 0;\n"
                       "  }\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 6);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, StaticReallocResidualMatchesInterpreter) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static buffer data;\n"
                       "sprite main(stream frame) {\n"
@@ -314,18 +314,18 @@ TEST(Buffer, StaticReallocResidualMatchesInterpreter) {
                       "  let int b = load int data, 1;\n"
                       "  halt a + b;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 8);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Mix, StaticBufferMatchesResidual) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static buffer data;\n"
                       "sprite main(stream frame) {\n"
@@ -334,18 +334,18 @@ TEST(Mix, StaticBufferMatchesResidual) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, nullptr, 0, nullptr, 0, nullptr, 0, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 19);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Mix, DynamicBufferMatchesResidual) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "dynamic buffer data;\n"
                       "sprite main(stream frame, int x) {\n"
@@ -354,17 +354,17 @@ TEST(Mix, DynamicBufferMatchesResidual) {
                       "  let int y = load int data, 0;\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{21, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 21);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, AcceptsStaticAndDynamicBuffers) {
@@ -413,8 +413,8 @@ TEST(Buffer, LazySecondAccessUsesCachedCells) {
 }
 
 TEST(Buffer, LazyFreeThenLoadFails) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "lazy buffer data, 1;\n"
                       "sprite main(stream frame) {\n"
@@ -423,10 +423,10 @@ TEST(Buffer, LazyFreeThenLoadFails) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Runtime);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_run(state, nullptr, 0, &result), pe::Status::Runtime);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, FixedAllocatedAtStart) {
@@ -453,8 +453,8 @@ TEST(Buffer, FixedStartsZeroed) {
 }
 
 TEST(Buffer, StaticLazyFoldsToConstant) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static lazy buffer data, 1;\n"
                       "sprite main(stream frame) {\n"
@@ -462,20 +462,20 @@ TEST(Buffer, StaticLazyFoldsToConstant) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    pe::Printer printer{};
-    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 11"), nullptr);
-    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "load"), nullptr);
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 11"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(printer), "load"), nullptr);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, DynamicLazyResidualMatchesInterpreter) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "dynamic lazy buffer data, 1;\n"
                       "sprite main(stream frame, int x) {\n"
@@ -483,22 +483,22 @@ TEST(Buffer, DynamicLazyResidualMatchesInterpreter) {
                       "  let int y = load int data, 0;\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{15, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 15);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, StaticFixedFoldsToConstant) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static fixed buffer data, 1;\n"
                       "sprite main(stream frame) {\n"
@@ -506,20 +506,20 @@ TEST(Buffer, StaticFixedFoldsToConstant) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    pe::Printer printer{};
-    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(pe::print_buf(&printer), "halt 13"), nullptr);
-    EXPECT_EQ(std::strstr(pe::print_buf(&printer), "load"), nullptr);
-    pe::arc_close(&state);
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
+    ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 13"), nullptr);
+    EXPECT_EQ(std::strstr(pe::print_buf(printer), "load"), nullptr);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, DynamicFixedResidualMatchesInterpreter) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "dynamic fixed buffer data, 1;\n"
                       "sprite main(stream frame, int x) {\n"
@@ -527,17 +527,17 @@ TEST(Buffer, DynamicFixedResidualMatchesInterpreter) {
                       "  let int y = load int data, 0;\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{17, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 17);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, AcceptsLazyAndFixedBuffers) {
@@ -563,8 +563,8 @@ TEST(Parse, RejectsLazyWithoutSize) {
 }
 
 TEST(Buffer, InferBufferDynamicIndexResidualMatchesInterpreter) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "buffer data;\n"
                       "sprite main(stream frame, int i) {\n"
@@ -574,22 +574,22 @@ TEST(Buffer, InferBufferDynamicIndexResidualMatchesInterpreter) {
                       "  let int x = load int data, i;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{1, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 9);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, ResidualCallDirtiesStaticBuffer) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "buffer data;\n"
                       "routine int put(int x) {\n"
@@ -603,22 +603,22 @@ TEST(Buffer, ResidualCallDirtiesStaticBuffer) {
                       "  let int z = load int data, 0;\n"
                       "  halt z;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{8, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 8);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, FreedLazyStaticLoadKeepsRuntime) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "static lazy buffer data, 1;\n"
                       "sprite main(stream frame) {\n"
@@ -627,12 +627,12 @@ TEST(Buffer, FreedLazyStaticLoadKeepsRuntime) {
                       "  let int x = load int data, 0;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
-    EXPECT_EQ(pe::arc_run(&state, nullptr, 0, &source), pe::Status::Runtime);
-    pe::Program residual{};
-    EXPECT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Runtime);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_run(state, nullptr, 0, &source), pe::Status::Runtime);
+    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
+    EXPECT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Runtime);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, EarlierUnitLocalDoesNotShadowBuffer) {
@@ -717,8 +717,8 @@ TEST(Buffer, ParameterShadowsBufferName) {
 }
 
 TEST(Buffer, BoundedSiblingWithoutExitControlStillGeneralizes) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  let int acc = 0;\n"
@@ -736,13 +736,13 @@ TEST(Buffer, BoundedSiblingWithoutExitControlStillGeneralizes) {
                       "  label done;\n"
                       "  halt s;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     bool generalized = false;
-    for (pe::IrStmtId i = pe::ir_stmt_first(pe::arc_program(&state)); !pe::ir_stmt_none(i); i = pe::ir_next_stmt(pe::arc_program(&state), i)) {
-        if (pe::ir_stmt_op(pe::arc_program(&state), i) == static_cast<pe::U8>(pe::StmtOp::Phi) && pe::ir_stmt_has_flag(pe::arc_program(&state), i, pe::FlagGeneralize)) generalized = true;
+    for (pe::IrStmtId i = pe::ir_stmt_first(pe::arc_program(state)); !pe::ir_stmt_none(i); i = pe::ir_next_stmt(pe::arc_program(state), i)) {
+        if (pe::ir_stmt_op(pe::arc_program(state), i) == static_cast<pe::U8>(pe::StmtOp::Phi) && pe::ir_stmt_has_flag(pe::arc_program(state), i, pe::FlagGeneralize)) generalized = true;
     }
     EXPECT_TRUE(generalized);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Buffer, DeadStaticBufferUseIsIgnored) {
@@ -759,8 +759,8 @@ TEST(Buffer, DeadStaticBufferUseIsIgnored) {
 }
 
 TEST(Mix, ResidualRoutineKeepsBranchCondition) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "routine int pick(int x) {\n"
                       "  if x = 0 then {\n"
@@ -773,17 +773,17 @@ TEST(Mix, ResidualRoutineKeepsBranchCondition) {
                       "  let int y = pick(x);\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(pe::arc_program(&state), pe::sym_intern(pe::program_syms(pe::arc_program(&state)), "$dyn", 4));
+    dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
     pe::Value args[1] = {{0, 0}};
     pe::Value source{};
     pe::Value residual{};
-    ASSERT_EQ(pe::mix_check(&state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::mix_check(state, args, 1, nullptr, 0, &dyn, 1, &source, &residual), pe::Status::Ok);
     EXPECT_EQ(source.data, 1);
     EXPECT_EQ(residual.data, source.data);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Parse, RejectsFixedWithoutSize) {
