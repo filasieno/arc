@@ -41,6 +41,8 @@ Bool sym_eq(SymId a, SymId b) noexcept { return a == b; }
 
 Bool sym_none(SymId id) noexcept { return sym_off(id) == id_none(); }
 
+Bool sym_lt(SymId a, SymId b) noexcept { return sym_off(a) < sym_off(b); }
+
 SymTab* sym_alloc(Arena* arena) noexcept {
     if (arena == nullptr) return nullptr;
     return static_cast<SymTab*>(arena_alloc(arena, sizeof(SymTab), alignof(SymTab)));

@@ -5,17 +5,18 @@
 
 namespace pe {
 
+struct SymTab;
+
 struct SymId {
 private:
     U32 off;
     constexpr explicit SymId(U32 v) : off(v) {}
+    friend struct SymTab;
     friend U32 sym_off(SymId id) noexcept;
     friend SymId sym_make(U32 off) noexcept;
 public:
     constexpr SymId() : off(id_none()) {}
 };
-
-struct SymTab;
 
 SymTab* sym_alloc(Arena* arena) noexcept;
 Bool operator==(SymId a, SymId b) noexcept;
@@ -29,6 +30,7 @@ U32 sym_len(const SymTab* tab, SymId id) noexcept;
 Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept;
 Bool sym_eq(SymId a, SymId b) noexcept;
 Bool sym_none(SymId id) noexcept;
+Bool sym_lt(SymId a, SymId b) noexcept;
 SymId sym_intern_created(SymTab* tab, const Char* text, U32 len, Bool* created) noexcept;
 SymId sym_first(const SymTab* tab) noexcept;
 SymId sym_next(const SymTab* tab, SymId id) noexcept;

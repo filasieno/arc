@@ -441,7 +441,7 @@ static PieceAddr pe_store_end(const Pe* pe) noexcept { return piece_store_end(pe
 static PieceAddr pe_addr_from_i64(I64 value) noexcept { return piece_addr_from_payload(value); }
 
 static AbsVal local_get(Pe* pe, SymId name) noexcept {
-    StoreAddr found = env_find(pe->env, pe->env_root, env_key_sym(name));
+    StoreAddr found = env_find(pe->env, pe->env_root, name);
     if (store_addr_none(found)) {
         pe->status = Status::Runtime;
         return abs_int(0);
@@ -454,7 +454,7 @@ static AbsVal local_get(Pe* pe, SymId name) noexcept {
     }
     AbsVal v = cell_abs(cell);
     if (!abs_static(v)) v.atom = pe_atom_at(pe, addr);
-    StoreAddr inst = env_find(pe->env, pe->frame_local_root, env_key_sym(name));
+    StoreAddr inst = env_find(pe->env, pe->frame_local_root, name);
     if (!store_addr_none(inst)) return abs_frame(piece_addr_payload(piece_addr_store(inst)), v.atom);
     return v;
 }
@@ -466,7 +466,7 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     if (val.op == static_cast<U8>(AbsOp::Frame)) {
         if (ir_atom_none(stored.atom)) stored.atom = program_add_local(pe->dst, dst_intern_src(pe, name));
         stored.op = static_cast<U8>(AbsOp::Dynamic);
-        if (env_insert(pe->env, pe->frame_local_root, env_key_sym(name), store_addr_piece(piece_addr_from_payload(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
+        if (env_insert(pe->env, pe->frame_local_root, name, store_addr_piece(piece_addr_from_payload(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
             pe->status = Status::Full;
             return;
         }
@@ -479,7 +479,7 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     }
     pe->piece_root = piece_next;
     pe_note_atom(pe, at, stored.atom);
-    if (env_insert(pe->env, pe->env_root, env_key_sym(name), store_addr_piece(at), &next) != Status::Ok) {
+    if (env_insert(pe->env, pe->env_root, name, store_addr_piece(at), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
@@ -491,7 +491,7 @@ static Status pe_bind_sprite_slots(Pe* pe, IrSpriteId sprite) noexcept {
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         if (ir_slot_sprite(pe->src, slot) != sprite) continue;
         EnvRoot next = env_root_none();
-        if (env_insert(pe->env, pe->env_root, env_key_slot(slot), store_addr_piece(piece_addr_add(pe->frame_base, ir_slot_offset(pe->src, slot))), &next) != Status::Ok) return Status::Full;
+        if (env_insert_slot(pe->env, pe->env_root, slot, store_addr_piece(piece_addr_add(pe->frame_base, ir_slot_offset(pe->src, slot))), &next) != Status::Ok) return Status::Full;
         pe->env_root = next;
     }
     return Status::Ok;

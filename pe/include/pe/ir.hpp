@@ -180,6 +180,7 @@ struct IrSlotId {
 private:
     U32 idx;
     constexpr explicit IrSlotId(U32 v) : idx(v) {}
+    friend struct Program;
     friend U32 ir_slot_idx(IrSlotId id) noexcept;
     friend IrSlotId ir_slot_from_idx(U32 idx) noexcept;
 public:
@@ -263,6 +264,7 @@ Bool ir_class_none(IrClassId id) noexcept;
 Bool ir_buf_none(IrBufId id) noexcept;
 Bool ir_param_none(IrParamId id) noexcept;
 Bool ir_slot_none(IrSlotId id) noexcept;
+Bool ir_slot_lt(IrSlotId a, IrSlotId b) noexcept;
 Bool operator==(IrAtomId a, IrAtomId b) noexcept;
 Bool operator!=(IrAtomId a, IrAtomId b) noexcept;
 Bool operator==(IrStmtId a, IrStmtId b) noexcept;

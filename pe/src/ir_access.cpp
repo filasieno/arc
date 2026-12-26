@@ -12,6 +12,7 @@ Bool ir_class_none(IrClassId id) noexcept { return ir_class_idx(id) == id_none()
 Bool ir_buf_none(IrBufId id) noexcept { return ir_buf_idx(id) == id_none(); }
 Bool ir_param_none(IrParamId id) noexcept { return ir_param_idx(id) == id_none(); }
 Bool ir_slot_none(IrSlotId id) noexcept { return ir_slot_idx(id) == id_none(); }
+Bool ir_slot_lt(IrSlotId a, IrSlotId b) noexcept { return ir_slot_idx(a) < ir_slot_idx(b); }
 Bool operator==(IrAtomId a, IrAtomId b) noexcept { return ir_atom_idx(a) == ir_atom_idx(b); }
 Bool operator!=(IrAtomId a, IrAtomId b) noexcept { return ir_atom_idx(a) != ir_atom_idx(b); }
 Bool operator==(IrStmtId a, IrStmtId b) noexcept { return ir_stmt_idx(a) == ir_stmt_idx(b); }
