@@ -69,9 +69,9 @@ struct Pe {
     IrAtomId* store_atom;
     U32 store_atom_n;
     IdMap residual_label;
-    U8* param_div;
-    U8* slot_div;
-    U8* stmt_div;
+    IdMap param_div;
+    IdMap slot_div;
+    IdMap stmt_div;
     Status status;
     IrStmtId pc;
     U8 mode;
@@ -181,7 +181,9 @@ struct PeKont {
 static Bool div_static_stmt(const Pe* pe, IrStmtId pc) noexcept {
     if (pe->src != nullptr && ir_stmt_live(pe->src, pc) && stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagGeneralize)) return false;
     if (pe->src != nullptr && ir_stmt_live(pe->src, pc) && stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagStatic)) return true;
-    return pe->stmt_div != nullptr && ir_stmt_live(pe->src, pc) && ir_stmt_byte(pe->stmt_div, pc) == static_cast<U8>(BindTime::Static);
+    U8 stmt_bt = 0;
+    if (pe->stmt_div.values != nullptr) ir_stmt_map_get(&pe->stmt_div, pc, &stmt_bt);
+    return pe->stmt_div.values != nullptr && ir_stmt_live(pe->src, pc) && stmt_bt == static_cast<U8>(BindTime::Static);
 }
 
 static Bool pe_label_dynamic_ctrl(Pe* pe, IrStmtId label) noexcept {
@@ -206,11 +208,15 @@ static Bool pe_label_dynamic_ctrl(Pe* pe, IrStmtId label) noexcept {
 }
 
 static Bool div_static_param(const Pe* pe, IrParamId at) noexcept {
-    return pe->param_div != nullptr && ir_param_live(pe->src, at) && ir_param_byte(pe->param_div, at) == static_cast<U8>(BindTime::Static);
+    U8 param_bt = 0;
+    if (pe->param_div.values != nullptr) ir_param_map_get(&pe->param_div, at, &param_bt);
+    return pe->param_div.values != nullptr && ir_param_live(pe->src, at) && param_bt == static_cast<U8>(BindTime::Static);
 }
 
 static Bool div_static_slot(const Pe* pe, IrSlotId slot) noexcept {
-    return pe->slot_div != nullptr && ir_slot_live(pe->src, slot) && ir_slot_byte(pe->slot_div, slot) == static_cast<U8>(BindTime::Static);
+    U8 slot_bt = 0;
+    if (pe->slot_div.values != nullptr) ir_slot_map_get(&pe->slot_div, slot, &slot_bt);
+    return pe->slot_div.values != nullptr && ir_slot_live(pe->src, slot) && slot_bt == static_cast<U8>(BindTime::Static);
 }
 
 static U32 hash_mix(U32 h, U32 v) noexcept {
@@ -2995,10 +3001,7 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     pe.pred_label = IrStmtId{};
     pe.cur_label = IrStmtId{};
     pe.live_dynamic = 0;
-    pe.param_div = static_cast<U8*>(arena_alloc(arena, ir_param_count(program) + 1u, 1));
-    pe.slot_div = static_cast<U8*>(arena_alloc(arena, ir_slot_count(program) + 1u, 1));
-    pe.stmt_div = static_cast<U8*>(arena_alloc(arena, ir_stmt_count(program) + 1u, 1));
-    if (pe.param_div == nullptr || pe.slot_div == nullptr || pe.stmt_div == nullptr) return Status::Full;
+    if (ir_param_map_init(&pe.param_div, program, 1) != Status::Ok || ir_slot_map_init(&pe.slot_div, program, 1) != Status::Ok || ir_stmt_map_init(&pe.stmt_div, program, 1) != Status::Ok) return Status::Full;
 
     IrSpriteId sprite = ir_main_sprite(program);
     if (ir_sprite_param_count(program, sprite) == 0 || main_argc != program_sprite_value_argc(program, sprite)) return Status::BadArg;
@@ -3033,10 +3036,12 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
         p += 1;
     }
     if (value_i != main_argc) return Status::BadArg;
-    Status divided = program_division(program, main_div, main_argc, pe.param_div, pe.slot_div, pe.stmt_div);
+    Status divided = program_division(st, main_div, main_argc, &pe.param_div, &pe.slot_div, &pe.stmt_div);
     if (divided != Status::Ok) return divided;
     for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
-        if (ir_stmt_byte(pe.stmt_div, stmt) == static_cast<U8>(BindTime::Dynamic)) pe.live_dynamic = 1;
+        U8 stmt_bt = 0;
+        ir_stmt_map_get(&pe.stmt_div, stmt, &stmt_bt);
+        if (stmt_bt == static_cast<U8>(BindTime::Dynamic)) pe.live_dynamic = 1;
     }
     for (IrSlotId slot = ir_slot_first(program); !ir_slot_none(slot); slot = ir_next_slot(program, slot)) {
         if (ir_slot_sprite(program, slot) != sprite) continue;

@@ -54,19 +54,21 @@ TEST(Book, OnlineSafetyRejectsStaticFlagOnDynamicAdd) {
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::U8 main_div[1] = {static_cast<pe::U8>(pe::BindTime::Dynamic)};
-    pe::U8* param_div = static_cast<pe::U8*>(pe::arena_alloc(pe::arc_arena(&state), pe::ir_param_count(pe::arc_program(&state)) + 1u, 1));
-    pe::U8* slot_div = static_cast<pe::U8*>(pe::arena_alloc(pe::arc_arena(&state), pe::ir_slot_count(pe::arc_program(&state)) + 1u, 1));
-    pe::U8* stmt_div = static_cast<pe::U8*>(pe::arena_alloc(pe::arc_arena(&state), pe::ir_stmt_count(pe::arc_program(&state)) + 1u, 1));
-    ASSERT_NE(param_div, nullptr);
-    ASSERT_NE(slot_div, nullptr);
-    ASSERT_NE(stmt_div, nullptr);
-    ASSERT_EQ(pe::program_division(pe::arc_program(&state), main_div, 1, param_div, slot_div, stmt_div), pe::Status::Ok);
+    pe::IdMap param_div{};
+    pe::IdMap slot_div{};
+    pe::IdMap stmt_div{};
+    ASSERT_EQ(pe::ir_param_map_init(&param_div, pe::arc_program(&state), 1), pe::Status::Ok);
+    ASSERT_EQ(pe::ir_slot_map_init(&slot_div, pe::arc_program(&state), 1), pe::Status::Ok);
+    ASSERT_EQ(pe::ir_stmt_map_init(&stmt_div, pe::arc_program(&state), 1), pe::Status::Ok);
+    ASSERT_EQ(pe::program_division(&state, main_div, 1, &param_div, &slot_div, &stmt_div), pe::Status::Ok);
     pe::IrStmtId add{};
     for (pe::IrStmtId i = pe::ir_stmt_first(pe::arc_program(&state)); !pe::ir_stmt_none(i); i = pe::ir_next_stmt(pe::arc_program(&state), i)) {
         if (pe::ir_stmt_op(pe::arc_program(&state), i) == static_cast<pe::U8>(pe::StmtOp::Add)) add = i;
     }
     ASSERT_FALSE(pe::ir_stmt_none(add));
-    EXPECT_EQ(pe::ir_stmt_byte(stmt_div, add), static_cast<pe::U8>(pe::BindTime::Dynamic));
+        pe::U8 add_bt = 0;
+    pe::ir_stmt_map_get(&stmt_div, add, &add_bt);
+    EXPECT_EQ(add_bt, static_cast<pe::U8>(pe::BindTime::Dynamic));
     pe::ir_or_stmt_flags(pe::arc_program(&state), add, pe::DemandStatic);
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
