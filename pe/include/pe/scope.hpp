@@ -2,6 +2,7 @@
 
 #include "pe/ast.hpp"
 #include "pe/parse.hpp"
+#include "pe/sym.hpp"
 
 namespace pe {
 
@@ -26,7 +27,7 @@ struct ScopeGraph {
     U32 decl_count;
     U32 decl_cap;
     U32* decl_scope;
-    U32* decl_name;
+    SymId* decl_name;
     U8* decl_ns;
     U8* decl_kind;
     U8* decl_type;
@@ -42,7 +43,7 @@ struct ScopeGraph {
     U32 ref_count;
     U32 ref_cap;
     U32* ref_scope;
-    U32* ref_name;
+    SymId* ref_name;
     U8* ref_ns;
     U32* ref_decl;
 
@@ -53,9 +54,9 @@ struct ScopeGraph {
 
 Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
 Status scope_build(Ast* ast, ParseError* error) noexcept;
-U32 scope_resolve(const Ast* ast, U32 scope, U32 name, NameNs ns) noexcept;
-Bool scope_name_type(const Ast* ast, U32 scope, U32 name, U8* type) noexcept;
-Bool scope_name_class(const Ast* ast, U32 scope, U32 name, U32* cls) noexcept;
+U32 scope_resolve(const Ast* ast, U32 scope, SymId name, NameNs ns) noexcept;
+Bool scope_name_type(const Ast* ast, U32 scope, SymId name, U8* type) noexcept;
+Bool scope_name_class(const Ast* ast, U32 scope, SymId name, U32* cls) noexcept;
 U32 scope_unit(const Ast* ast, U8 unit_kind, U32 unit) noexcept;
 
 } // namespace pe

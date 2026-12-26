@@ -4,48 +4,48 @@
 #include <gtest/gtest.h>
 
 TEST(FrameBind, QualifiedNameReadsCurrentInstance) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  frame.main.n = 4;\n"
                       "  halt frame.main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 4);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, ShortNameBindsCurrentFrameInstance) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  main.n = 5;\n"
                       "  halt main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
-    ASSERT_EQ(session.program.atom_count > 0, true);
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(state.program.atom_count > 0, true);
     pe::Bool saw = false;
-    for (pe::U32 i = 0; i < session.program.atom_count; ++i) {
-        if (session.program.atom_op[i] != static_cast<pe::U8>(pe::AtomOp::Slot)) continue;
-        EXPECT_NE(session.program.atom_frame[i], pe::kNone);
+    for (pe::U32 i = 0; i < state.program.atom_count; ++i) {
+        if (state.program.atom_op[i] != static_cast<pe::U8>(pe::AtomOp::Slot)) continue;
+        EXPECT_FALSE(pe::sym_none(state.program.atom_frame[i]));
         saw = true;
     }
     EXPECT_EQ(saw, true);
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, FreshInstanceKeepsOwnSlot) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
@@ -54,16 +54,16 @@ TEST(FrameBind, FreshInstanceKeepsOwnSlot) {
                       "  other.main.n = 9;\n"
                       "  halt frame.main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 3);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, OtherInstanceSlotIsIndependent) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
@@ -72,29 +72,29 @@ TEST(FrameBind, OtherInstanceSlotIsIndependent) {
                       "  other.main.n = 9;\n"
                       "  halt other.main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, RejectsNonFrameInstance) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  var int main.v;\n"
                       "  n.main.v = 1;\n"
                       "  halt n;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&session);
+    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, RejectsWrongClassInstance) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "class pipe;\n"
                       "sprite main(stream frame) {\n"
@@ -103,51 +103,51 @@ TEST(FrameBind, RejectsWrongClassInstance) {
                       "  other.main.n = 1;\n"
                       "  halt 0;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&session);
+    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, ResidualPrintsInstanceQualifiedSlot) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  var int main.v;\n"
                       "  frame.main.v = n;\n"
                       "  halt frame.main.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = &session.arena;
+    printer.arena = &state.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(printer.buf, "frame.main.v"), nullptr);
     pe::Value args[1] = {{7, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&residual, &session.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 7);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, RejectsUnknownInstance) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
                       "  missing.main.n = 1;\n"
                       "  halt 0;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&session);
+    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, DynamicOtherInstanceMatchesResidual) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  var int main.v;\n"
@@ -155,28 +155,28 @@ TEST(FrameBind, DynamicOtherInstanceMatchesResidual) {
                       "  other.main.v = n;\n"
                       "  halt other.main.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = &session.arena;
+    printer.arena = &state.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(printer.buf, "other.main.v"), nullptr);
     pe::Value args[1] = {{11, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&session.program, &session.arena, args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &session.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 11);
     EXPECT_EQ(specialized.data, source.data);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, ResidualLetKeepsInstanceQualifiedSlot) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame, int n) {\n"
                       "  var int main.v;\n"
@@ -184,25 +184,25 @@ TEST(FrameBind, ResidualLetKeepsInstanceQualifiedSlot) {
                       "  let int x = frame.main.v;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
-    printer.arena = &session.arena;
+    printer.arena = &state.arena;
     ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(printer.buf, "frame.main.v"), nullptr);
     pe::Value args[1] = {{6, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&residual, &session.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 6);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, RejectsForeignSpriteReadAfterTail) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
@@ -213,13 +213,13 @@ TEST(FrameBind, RejectsForeignSpriteReadAfterTail) {
                       "  var int loop.v;\n"
                       "  halt frame.main.n;\n"
                       "}\n";
-    EXPECT_NE(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok);
-    pe::arc_close(&session);
+    EXPECT_NE(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, NamedAccessSurvivesTailCompact) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  tail loop(frame, 40);\n"
@@ -233,16 +233,16 @@ TEST(FrameBind, NamedAccessSurvivesTailCompact) {
                       "    tail loop(frame, k);\n"
                       "  }\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, CurrentInstanceAfterTailUsesCalleeFrame) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
@@ -255,21 +255,21 @@ TEST(FrameBind, CurrentInstanceAfterTailUsesCalleeFrame) {
                       "  frame.worker.v = 7;\n"
                       "  halt worker.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&residual, &session.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 7);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, SpecializeKeepsOtherInstanceIndependent) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  var int main.n;\n"
@@ -278,18 +278,18 @@ TEST(FrameBind, SpecializeKeepsOtherInstanceIndependent) {
                       "  other.main.n = 9;\n"
                       "  halt other.main.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&residual, &session.arena, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, TwoFrameParamsCopySlot) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let stream other = alloc stream;\n"
@@ -302,16 +302,16 @@ TEST(FrameBind, TwoFrameParamsCopySlot) {
                       "  frame01.copy.a = frame02.copy.b;\n"
                       "  halt frame01.copy.a;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, MainTwoFramesAssignAcrossInstances) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame01, stream frame02) {\n"
                       "  var int main.a;\n"
@@ -320,16 +320,16 @@ TEST(FrameBind, MainTwoFramesAssignAcrossInstances) {
                       "  frame01.main.a = frame02.main.b;\n"
                       "  halt frame01.main.a;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::arc_run(&session, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }
 
 TEST(FrameBind, SpecializeTwoFrameAssign) {
-    pe::ArcState session{};
-    ASSERT_EQ(pe::arc_open(&session), pe::Status::Ok);
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let stream other = alloc stream;\n"
@@ -342,11 +342,11 @@ TEST(FrameBind, SpecializeTwoFrameAssign) {
                       "  frame01.copy.a = frame02.copy.b;\n"
                       "  halt frame01.copy.a;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&session, src, pe::cstr_len(src)), pe::Status::Ok) << session.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Program residual{};
-    ASSERT_EQ(pe::arc_specialize(&session, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&residual, &session.arena, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
-    pe::arc_close(&session);
+    pe::arc_close(&state);
 }

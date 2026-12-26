@@ -111,6 +111,14 @@ inline U32 demand_flags(U8 bt) noexcept {
 
 inline Bool stmt_has_flag(U32 flags, U32 bit) noexcept { return (flags & bit) != 0; }
 
+struct AtomId {
+    U32 idx;
+};
+
+struct StmtId {
+    U32 idx;
+};
+
 struct Atom {
     U8 op;
     U8 pad[7];
@@ -123,7 +131,7 @@ struct Program {
 
     U32 routine_count;
     U32 routine_cap;
-    U32* routine_name;
+    SymId* routine_name;
     U32* routine_param_begin;
     U32* routine_param_count;
     U32* routine_entry;
@@ -131,7 +139,7 @@ struct Program {
 
     U32 sprite_count;
     U32 sprite_cap;
-    U32* sprite_name;
+    SymId* sprite_name;
     U32* sprite_param_begin;
     U32* sprite_param_count;
     U32* sprite_slot_begin;
@@ -143,19 +151,19 @@ struct Program {
 
     U32 class_count;
     U32 class_cap;
-    U32* class_name;
+    SymId* class_name;
     U32* class_slot_count;
 
     U32 buf_count;
     U32 buf_cap;
-    U32* buf_name;
+    SymId* buf_name;
     U8* buf_bt;
     U8* buf_kind;
     U32* buf_size;
 
     U32 param_count;
     U32 param_cap;
-    U32* param_name;
+    SymId* param_name;
     U8* param_type;
     U32* param_class;
     U8* param_bt;
@@ -164,8 +172,8 @@ struct Program {
     U32 slot_cap;
     U8 slots_indexed;
     U32* slot_sprite;
-    U32* slot_owner_name;
-    U32* slot_name;
+    SymId* slot_owner_name;
+    SymId* slot_name;
     U32* slot_class;
     U32* slot_offset;
     U8* slot_type;
@@ -176,10 +184,12 @@ struct Program {
     U32 stmt_count;
     U32 stmt_cap;
     U8* stmt_op;
-    U32* stmt_dst;
+    SymId* stmt_dst;
+    U32* stmt_slot;
     U32* stmt_a;
     U32* stmt_b;
     U32* stmt_c;
+    SymId* stmt_sym;
     U32* stmt_next;
     U32* stmt_arg_begin;
     U32* stmt_arg_count;
@@ -192,12 +202,14 @@ struct Program {
     U8* atom_op;
     U8* atom_kind;
     I64* atom_payload;
-    U32* atom_frame;
+    SymId* atom_name;
+    SymId* atom_frame;
 
     U32 arg_count;
     U32 arg_cap;
     U32* arg_atom;
     U32* arg_pred;
+    SymId* arg_pred_name;
 };
 
 struct Bind {
@@ -208,30 +220,36 @@ struct Bind {
 };
 
 Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept;
-U32 program_find_routine(const Program* program, U32 name) noexcept;
-U32 program_find_sprite(const Program* program, U32 name) noexcept;
-U32 program_find_class(const Program* program, U32 name) noexcept;
-U32 program_find_buf(const Program* program, U32 name) noexcept;
-U32 program_find_slot(const Program* program, U32 sprite_name, U32 var_name) noexcept;
+U32 program_find_routine(const Program* program, SymId name) noexcept;
+U32 program_find_sprite(const Program* program, SymId name) noexcept;
+U32 program_find_class(const Program* program, SymId name) noexcept;
+U32 program_find_buf(const Program* program, SymId name) noexcept;
+U32 program_find_slot(const Program* program, SymId sprite_name, SymId var_name) noexcept;
 U32 program_sprite_value_argc(const Program* program, U32 sprite) noexcept;
 U32 program_sprite_value_param(const Program* program, U32 sprite, U32 value_index) noexcept;
 
 U32 program_add_atom(Program* program, AtomOp op, I64 payload) noexcept;
+U32 program_add_local(Program* program, SymId name) noexcept;
 Void program_set_atom_kind(Program* program, U32 atom, U8 kind) noexcept;
-Void program_set_atom_frame(Program* program, U32 atom, U32 frame) noexcept;
+Void program_set_atom_frame(Program* program, U32 atom, SymId frame) noexcept;
 U32 program_add_stmt(Program* program, StmtOp op) noexcept;
 Status program_add_arg(Program* program, U32 atom) noexcept;
-U32 program_add_routine(Program* program, U32 name) noexcept;
-U32 program_add_sprite(Program* program, U32 name) noexcept;
-U32 program_add_class(Program* program, U32 name) noexcept;
-U32 program_add_buf(Program* program, U32 name) noexcept;
-Status program_add_param(Program* program, U32 name) noexcept;
-Status program_add_slot(Program* program, U32 sprite, U32 var_name) noexcept;
+U32 program_add_routine(Program* program, SymId name) noexcept;
+U32 program_add_sprite(Program* program, SymId name) noexcept;
+U32 program_add_class(Program* program, SymId name) noexcept;
+U32 program_add_buf(Program* program, SymId name) noexcept;
+Status program_add_param(Program* program, SymId name) noexcept;
+Status program_add_slot(Program* program, U32 sprite, SymId var_name) noexcept;
 Status program_layout_classes(Program* program) noexcept;
 Status program_add_phi_arg(Program* program, U32 atom, U32 pred) noexcept;
-Status program_set_br(Program* program, U32 br, U32 then_name, U32 else_name) noexcept;
+Status program_add_phi_pred(Program* program, U32 atom, SymId pred) noexcept;
+Status program_set_br(Program* program, U32 br, SymId then_name, SymId else_name) noexcept;
 
 Status program_validate(const Program* program) noexcept;
 Status program_check(Program* program) noexcept;
+inline U32 atom_idx(AtomId id) noexcept { return id.idx; }
+inline U32 stmt_idx(StmtId id) noexcept { return id.idx; }
+inline AtomId atom_id(U32 idx) noexcept { return AtomId{idx}; }
+inline StmtId stmt_id(U32 idx) noexcept { return StmtId{idx}; }
 
 } // namespace pe

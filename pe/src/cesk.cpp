@@ -1,5 +1,7 @@
+#include "pe/api.hpp"
 #include "pe/avl.hpp"
 #include "pe/cesk.hpp"
+#include "pe/sym.hpp"
 #include "pe/num.hpp"
 #include "pe/piece.hpp"
 #include "pe/step.hpp"
@@ -26,11 +28,19 @@ static Status grow_u32(Arena* arena, U32** ptr, U32 old_cap, U32 new_cap) noexce
     return Status::Ok;
 }
 
+static Status grow_sym(Arena* arena, SymId** ptr, U32 old_cap, U32 new_cap) noexcept {
+    SymId* next = static_cast<SymId*>(arena_alloc(arena, sizeof(SymId) * new_cap, 4));
+    if (next == nullptr) return Status::Full;
+    for (U32 i = 0; i < old_cap; ++i) next[i] = (*ptr)[i];
+    *ptr = next;
+    return Status::Ok;
+}
+
 static Status grow_env(Cesk* m, U32 need) noexcept {
     if (need <= m->env_cap) return Status::Ok;
     U32 cap = m->env_cap == 0 ? 8u : m->env_cap;
     while (cap < need) cap *= 2u;
-    if (grow_u32(m->arena, &m->env_name, m->env_count, cap) != Status::Ok) return Status::Full;
+    if (grow_sym(m->arena, &m->env_name, m->env_count, cap) != Status::Ok) return Status::Full;
     if (grow_u32(m->arena, &m->env_addr, m->env_count, cap) != Status::Ok) return Status::Full;
     m->env_cap = cap;
     return Status::Ok;
@@ -69,7 +79,7 @@ struct MachineExt {
     U32 frame_cap;
     U32 snap_count;
     U32 snap_cap;
-    U32* snap_name;
+    SymId* snap_name;
     U32* snap_addr;
     U32 frame_base;
     U32 frame_class;
@@ -124,16 +134,19 @@ static Status grow_kont(Cesk* m, U32 need) noexcept {
     return Status::Ok;
 }
 
-static U32 env_lookup(const Cesk* m, U32 name) noexcept { return avl_find(&ext_of(const_cast<Cesk*>(m))->avl, m->env_root, name); }
+static U32 env_lookup_key(const Cesk* m, U32 key) noexcept { return avl_find(&ext_of(const_cast<Cesk*>(m))->avl, m->env_root, key); }
+static U32 env_lookup(const Cesk* m, SymId name) noexcept { return env_lookup_key(m, name_avl_key(name)); }
 
-static Status env_bind(Cesk* m, U32 name, U32 addr) noexcept {
+static Status env_bind_key(Cesk* m, U32 key, U32 addr) noexcept {
     U32 next = kNone;
-    Status st = avl_insert(&ext_of(m)->avl, m->env_root, name, addr, &next);
+    Status st = avl_insert(&ext_of(m)->avl, m->env_root, key, addr, &next);
     if (st != Status::Ok) return st;
     m->env_root = next;
     m->env_count += 1;
     return Status::Ok;
 }
+
+static Status env_bind(Cesk* m, SymId name, U32 addr) noexcept { return env_bind_key(m, name_avl_key(name), addr); }
 
 static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     Cell cell{v.data, v.kind};
@@ -163,7 +176,7 @@ static Status store_write(Cesk* m, U32 addr, Value v) noexcept {
     return Status::Ok;
 }
 
-static Status bind_value(Cesk* m, U32 local, Value v) noexcept {
+static Status bind_value(Cesk* m, SymId local, Value v) noexcept {
     U32 addr = 0;
     Status st = store_alloc(m, v, &addr);
     if (st != Status::Ok) return st;
@@ -178,7 +191,7 @@ static Status snap_push_env(Cesk* m, U32* begin, U32* count) noexcept {
     if (need > ext->snap_cap) {
         U32 cap = ext->snap_cap == 0 ? 16u : ext->snap_cap;
         while (cap < need) cap *= 2u;
-        if (grow_u32(m->arena, &ext->snap_name, ext->snap_count, cap) != Status::Ok) return Status::Full;
+        if (grow_sym(m->arena, &ext->snap_name, ext->snap_count, cap) != Status::Ok) return Status::Full;
         if (grow_u32(m->arena, &ext->snap_addr, ext->snap_count, cap) != Status::Ok) return Status::Full;
         ext->snap_cap = cap;
     }
@@ -501,7 +514,7 @@ static Void atom_eval_bool(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
 }
 
 static Void atom_eval_local(Cesk* m, U32 atom, AtomJobs* jobs) noexcept {
-    U32 name = static_cast<U32>(m->program->atom_payload[atom]);
+    SymId name = m->program->atom_name[atom];
     U32 addr = env_lookup(m, name);
     if (addr == kNone || addr >= m->store_count) {
         m->status = Status::Runtime;
@@ -520,8 +533,8 @@ static Bool slot_private_here(Cesk* m, U32 slot) noexcept {
 
 static U32 slot_field_addr(Cesk* m, U32 slot) noexcept { return ext_of(m)->frame_base + m->program->slot_offset[slot]; }
 
-static Bool slot_addr_on_frame(Cesk* m, U32 slot, U32 frame_name, U32* addr) noexcept {
-    if (!slot_private_here(m, slot) || frame_name == kNone) return false;
+static Bool slot_addr_on_frame(Cesk* m, U32 slot, SymId frame_name, U32* addr) noexcept {
+    if (!slot_private_here(m, slot) || sym_none(frame_name)) return false;
     U32 cell = env_lookup(m, frame_name);
     if (cell == kNone) return false;
     Value frame{};
@@ -580,7 +593,7 @@ static Status bind_sprite_slots(Cesk* m) noexcept {
     if (m->unit_kind != static_cast<U8>(UnitKind::Sprite)) return Status::Ok;
     for (U32 i = 0; i < m->slot_count; ++i) {
         if (m->program->slot_sprite[i] != m->unit) continue;
-        if (env_bind(m, sprite_slot_key(i), slot_field_addr(m, i)) != Status::Ok) return Status::Full;
+        if (env_bind_key(m, sprite_slot_key(i), slot_field_addr(m, i)) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
@@ -776,10 +789,10 @@ static Void kernel_store(Cesk* m, const U32* jobs, U32 count) noexcept {
         U32 pc = jobs[i];
         Value v{};
         if (eval_atom(m, m->program->stmt_a[pc], &v) != Status::Ok) return;
-        U32 slot = m->program->stmt_dst[pc];
-        U32 frame_name = kNone;
+        U32 slot = m->program->stmt_slot[pc];
+        SymId frame_name = kNoSym;
         if (m->program->stmt_b[pc] < m->program->atom_count && m->program->atom_op[m->program->stmt_b[pc]] == static_cast<U8>(AtomOp::Local)) {
-            frame_name = static_cast<U32>(m->program->atom_payload[m->program->stmt_b[pc]]);
+            frame_name = m->program->atom_name[m->program->stmt_b[pc]];
         }
         U32 addr = kNone;
         if (!slot_addr_on_frame(m, slot, frame_name, &addr)) {
@@ -842,7 +855,7 @@ static Void kernel_call(Cesk* m, const U32* jobs, U32 count) noexcept {
         m->unit = routine;
         m->pc = m->program->routine_entry[routine];
         for (U32 a = 0; a < argc; ++a) {
-            U32 pname = m->program->param_name[m->program->routine_param_begin[routine] + a];
+            SymId pname = m->program->param_name[m->program->routine_param_begin[routine] + a];
             if (bind_value(m, pname, args[a]) != Status::Ok) {
                 m->status = Status::Full;
                 return;
@@ -881,7 +894,7 @@ static Void kernel_tail(Cesk* m, const U32* jobs, U32 count) noexcept {
             return;
         }
         for (U32 a = 0; a < argc; ++a) {
-            U32 pname = m->program->param_name[m->program->sprite_param_begin[sprite] + a];
+            SymId pname = m->program->param_name[m->program->sprite_param_begin[sprite] + a];
             if (bind_value(m, pname, args[a]) != Status::Ok) {
                 m->status = Status::Full;
                 return;
@@ -1096,7 +1109,7 @@ static Void kernel_tail_frame(Cesk* m, const U32* jobs, U32 count) noexcept {
             return;
         }
         for (U32 a = 0; a < argc; ++a) {
-            U32 pname = m->program->param_name[m->program->sprite_param_begin[sprite] + a];
+            SymId pname = m->program->param_name[m->program->sprite_param_begin[sprite] + a];
             U8 want = m->program->param_type[m->program->sprite_param_begin[sprite] + a];
             if (type_is_num(want) && args[a].kind != type_kind(want)) {
                 Value fitted{};
@@ -1552,12 +1565,12 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     ext->frames[0].env_root = kNone;
     ext->frames[0].started = 1;
     ext->frame_count = 1;
-    U32 frame_param = program->param_name[program->sprite_param_begin[sprite]];
+    SymId frame_param = program->param_name[program->sprite_param_begin[sprite]];
     if (bind_value(m, frame_param, main_frame) != Status::Ok) return Status::Full;
     U32 value_i = 0;
     for (U32 p = 1; p < program->sprite_param_count[sprite]; ++p) {
         U32 at = program->sprite_param_begin[sprite] + p;
-        U32 pname = program->param_name[at];
+        SymId pname = program->param_name[at];
         if (program->param_type[at] == static_cast<U8>(Type::Frame)) {
             Value extra{};
             if (program->param_class[at] >= program->class_count) return Status::BadArg;
@@ -1708,5 +1721,30 @@ Status cesk_run_kont_peak(const Program* program, Arena* arena, const Value* arg
 }
 
 Status cesk_run(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result) noexcept { return cesk_run_slots(program, arena, args, argc, nullptr, 0, result); }
+
+Status cesk_run_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result) noexcept { return cesk_run(program, arena, args, argc, result); }
+Status cesk_run_slots_tables(const Program* program, Arena* arena, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept { return cesk_run_slots(program, arena, args, argc, binds, bind_count, result); }
+Status cesk_run_trace_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept { return cesk_run_trace(program, arena, args, argc, result, trace, cap, n); }
+Status cesk_run_kont_peak_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* peak) noexcept { return cesk_run_kont_peak(program, arena, args, argc, result, peak); }
+
+Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return cesk_run(program, &st->arena, args, argc, result);
+}
+
+Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return cesk_run_slots(program, &st->arena, args, argc, binds, bind_count, result);
+}
+
+Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return cesk_run_trace(program, &st->arena, args, argc, result, trace, cap, n);
+}
+
+Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return cesk_run_kont_peak(program, &st->arena, args, argc, result, peak);
+}
 
 } // namespace pe

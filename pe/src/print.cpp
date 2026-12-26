@@ -1,3 +1,4 @@
+#include "pe/api.hpp"
 #include "pe/mem.hpp"
 #include "pe/num.hpp"
 #include "pe/print.hpp"
@@ -71,15 +72,14 @@ static Status put_i64(Printer* printer, I64 v) noexcept {
     return put_u64(printer, static_cast<U64>(v));
 }
 
-static Status put_name(Printer* printer, const Program* program, U32 name) noexcept {
-    if (program->syms == nullptr || name == kNone) return puts(printer, "?");
-    SymId id = sym_from_off(name);
-    U32 n = sym_len(program->syms, id);
-    if (n == 0 && sym_index(program->syms, id) == kNone) return puts(printer, "?");
-    return put(printer, sym_text(program->syms, id), n);
+static Status put_name(Printer* printer, const Program* program, SymId name) noexcept {
+    if (program->syms == nullptr || sym_none(name)) return puts(printer, "?");
+    U32 n = sym_len(program->syms, name);
+    if (n == 0 && sym_index(program->syms, name) == kNone) return puts(printer, "?");
+    return put(printer, sym_text(program->syms, name), n);
 }
 
-static Status put_type(Printer* printer, const Program* program, U8 type, U32 class_name) noexcept {
+static Status put_type(Printer* printer, const Program* program, U8 type, SymId class_name) noexcept {
     if (type == static_cast<U8>(Type::Frame)) return put_name(printer, program, class_name);
     return puts(printer, type_name(type));
 }
@@ -141,7 +141,7 @@ static Status print_atom(Printer* printer, const Program* program, U32 atom, U32
     }
     if (op == static_cast<U8>(AtomOp::Float)) return put_f64(printer, float_value(payload, program->atom_kind[atom]));
     if (op == static_cast<U8>(AtomOp::Bool)) return puts(printer, payload ? "true" : "false");
-    if (op == static_cast<U8>(AtomOp::Local)) return put_name(printer, program, static_cast<U32>(payload));
+    if (op == static_cast<U8>(AtomOp::Local)) return put_name(printer, program, program->atom_name[atom]);
     if (op == static_cast<U8>(AtomOp::Buf)) {
         U32 buf = static_cast<U32>(payload);
         if (buf >= program->buf_count) return puts(printer, "?");
@@ -150,10 +150,10 @@ static Status print_atom(Printer* printer, const Program* program, U32 atom, U32
     if (op == static_cast<U8>(AtomOp::Slot)) {
         U32 slot = static_cast<U32>(payload);
         if (slot >= program->slot_count) return puts(printer, "?");
-        U32 owner = program->slot_owner_name[slot];
+        SymId owner = program->slot_owner_name[slot];
         (void)sprite;
         Status st = Status::Ok;
-        if (program->atom_frame[atom] != kNone) {
+        if (!sym_none(program->atom_frame[atom])) {
             st = put_name(printer, program, program->atom_frame[atom]);
             if (st != Status::Ok) return st;
             st = puts(printer, ".");
@@ -219,7 +219,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (op == static_cast<U8>(StmtOp::Let)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        U32 frame_class = program->stmt_type[pc] == static_cast<U8>(Type::Frame) && program->stmt_c[pc] < program->class_count ? program->class_name[program->stmt_c[pc]] : 0;
+        SymId frame_class = program->stmt_type[pc] == static_cast<U8>(Type::Frame) && program->stmt_c[pc] < program->class_count ? program->class_name[program->stmt_c[pc]] : kNoSym;
         st = put_type(printer, program, program->stmt_type[pc], frame_class);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
@@ -235,7 +235,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (stmt_is_unary(op)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -255,7 +255,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (stmt_is_cast(op)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -263,7 +263,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         if (st != Status::Ok) return st;
         st = puts(printer, " = (");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, ") ");
         if (st != Status::Ok) return st;
@@ -274,7 +274,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (stmt_is_sizeof(op)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -289,7 +289,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (stmt_is_comma(op)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -308,7 +308,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (op == static_cast<U8>(StmtOp::Select)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -331,7 +331,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (stmt_is_bin(op)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -365,11 +365,11 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         return puts(printer, ";\n");
     }
     if (op == static_cast<U8>(StmtOp::Store)) {
-        U32 slot = program->stmt_dst[pc];
-        U32 owner = program->slot_owner_name[slot];
+        U32 slot = program->stmt_slot[pc];
+        SymId owner = program->slot_owner_name[slot];
         (void)sprite;
         if (program->stmt_b[pc] < program->atom_count && program->atom_op[program->stmt_b[pc]] == static_cast<U8>(AtomOp::Local)) {
-            st = put_name(printer, program, static_cast<U32>(program->atom_payload[program->stmt_b[pc]]));
+            st = put_name(printer, program, program->atom_name[program->stmt_b[pc]]);
             if (st != Status::Ok) return st;
             st = puts(printer, ".");
             if (st != Status::Ok) return st;
@@ -389,7 +389,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (op == static_cast<U8>(StmtOp::Call)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -472,7 +472,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         st = puts(printer, "jmp ");
         if (st != Status::Ok) return st;
         U32 target = program->stmt_b[pc];
-        U32 name = target < program->stmt_count ? program->stmt_dst[target] : kNone;
+        SymId name = target < program->stmt_count ? program->stmt_dst[target] : kNoSym;
         st = put_name(printer, program, name);
         if (st != Status::Ok) return st;
         return puts(printer, ";\n");
@@ -486,18 +486,18 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         if (st != Status::Ok) return st;
         U32 then_pc = program->stmt_b[pc];
         U32 else_pc = program->stmt_c[pc];
-        st = put_name(printer, program, then_pc < program->stmt_count ? program->stmt_dst[then_pc] : kNone);
+        st = put_name(printer, program, then_pc < program->stmt_count ? program->stmt_dst[then_pc] : kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, ", ");
         if (st != Status::Ok) return st;
-        st = put_name(printer, program, else_pc < program->stmt_count ? program->stmt_dst[else_pc] : kNone);
+        st = put_name(printer, program, else_pc < program->stmt_count ? program->stmt_dst[else_pc] : kNoSym);
         if (st != Status::Ok) return st;
         return puts(printer, ";\n");
     }
     if (op == static_cast<U8>(StmtOp::Phi)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -512,7 +512,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
             }
             U32 pred = program->arg_pred[program->stmt_arg_begin[pc] + i];
             if (pred == kNone) st = puts(printer, "entry");
-            else st = put_name(printer, program, pred < program->stmt_count ? program->stmt_dst[pred] : kNone);
+            else st = put_name(printer, program, pred < program->stmt_count ? program->stmt_dst[pred] : kNoSym);
             if (st != Status::Ok) return st;
             st = puts(printer, ": ");
             if (st != Status::Ok) return st;
@@ -525,7 +525,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     if (op == static_cast<U8>(StmtOp::Load)) {
         st = puts(printer, "let ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -533,7 +533,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         if (st != Status::Ok) return st;
         st = puts(printer, " = load ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->stmt_type[pc], 0);
+        st = put_type(printer, program, program->stmt_type[pc], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -549,7 +549,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         st = puts(printer, op == static_cast<U8>(StmtOp::BufAlloc) ? "alloc " : "realloc ");
         if (st != Status::Ok) return st;
         U32 buf = program->stmt_c[pc];
-        st = put_name(printer, program, buf < program->buf_count ? program->buf_name[buf] : kNone);
+        st = put_name(printer, program, buf < program->buf_count ? program->buf_name[buf] : kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, ", ");
         if (st != Status::Ok) return st;
@@ -561,7 +561,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
         st = puts(printer, "free ");
         if (st != Status::Ok) return st;
         U32 buf = program->stmt_c[pc];
-        st = put_name(printer, program, buf < program->buf_count ? program->buf_name[buf] : kNone);
+        st = put_name(printer, program, buf < program->buf_count ? program->buf_name[buf] : kNoSym);
         if (st != Status::Ok) return st;
         return puts(printer, ";\n");
     }
@@ -644,7 +644,7 @@ Status print_program(const Program* program, Printer* printer) noexcept {
     for (U32 r = 0; r < program->routine_count; ++r) {
         Status st = puts(printer, "routine ");
         if (st != Status::Ok) return st;
-        st = put_type(printer, program, program->routine_result[r], 0);
+        st = put_type(printer, program, program->routine_result[r], kNoSym);
         if (st != Status::Ok) return st;
         st = puts(printer, " ");
         if (st != Status::Ok) return st;
@@ -659,7 +659,7 @@ Status print_program(const Program* program, Printer* printer) noexcept {
             }
             st = put_bt(printer, program->param_bt[program->routine_param_begin[r] + i]);
             if (st != Status::Ok) return st;
-            st = put_type(printer, program, program->param_type[program->routine_param_begin[r] + i], 0);
+            st = put_type(printer, program, program->param_type[program->routine_param_begin[r] + i], kNoSym);
             if (st != Status::Ok) return st;
             st = puts(printer, " ");
             if (st != Status::Ok) return st;
@@ -694,7 +694,7 @@ Status print_program(const Program* program, Printer* printer) noexcept {
             if (i != 0) {
                 U32 at = program->sprite_param_begin[s] + i;
                 U32 cls = program->param_class[at];
-                U32 cname = cls < program->class_count ? program->class_name[cls] : 0;
+                SymId cname = cls < program->class_count ? program->class_name[cls] : kNoSym;
                 st = put_bt(printer, program->param_bt[at]);
                 if (st != Status::Ok) return st;
                 st = put_type(printer, program, program->param_type[at], cname);
@@ -713,7 +713,7 @@ Status print_program(const Program* program, Printer* printer) noexcept {
             if (st != Status::Ok) return st;
             st = put_bt(printer, program->slot_bt[i]);
             if (st != Status::Ok) return st;
-            st = put_type(printer, program, program->slot_type[i], 0);
+            st = put_type(printer, program, program->slot_type[i], kNoSym);
             if (st != Status::Ok) return st;
             st = puts(printer, " ");
             if (st != Status::Ok) return st;
@@ -885,6 +885,21 @@ Status print_residual(const Program* program, Printer* printer) noexcept {
     Status st = print_program(program, printer);
     if (st != Status::Ok) return st;
     return print_flag_table(program, printer);
+}
+
+Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept {
+    (void)st;
+    return print_program(program, printer);
+}
+
+Status print_division(ArcState* st, const Program* program, Printer* printer) noexcept {
+    (void)st;
+    return print_division(program, printer);
+}
+
+Status print_residual(ArcState* st, const Program* program, Printer* printer) noexcept {
+    (void)st;
+    return print_residual(program, printer);
 }
 
 } // namespace pe

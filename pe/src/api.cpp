@@ -1,7 +1,23 @@
 #include "pe/api.hpp"
+#include "pe/frontend.hpp"
 #include "pe/ir_gen.hpp"
 
 namespace pe {
+
+Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return frontend_prescan_slots_ast(&st->ast, src, len, error);
+}
+
+Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return frontend_parse_ast(&st->ast, src, len, error);
+}
+
+Status frontend_link(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return frontend_link_ast(&st->ast, error);
+}
 
 Status arc_open(ArcState* st) noexcept {
     if (st == nullptr) return Status::BadArg;
@@ -38,7 +54,7 @@ Status arc_load(ArcState* st, const Char* src, U32 len) noexcept {
     if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
     st->ast.names = &st->scopes;
     if (program_init(&st->program, &st->arena, &st->syms) != Status::Ok) return Status::Full;
-    return parse_program(&st->ast, &st->program, &st->scopes, copy, flat, &st->error);
+    return parse_program(st, copy, flat);
 }
 
 Status arc_source(const ArcState* st, U32 root, Char* out, U32 cap, U32* len) noexcept {
@@ -48,12 +64,12 @@ Status arc_source(const ArcState* st, U32 root, Char* out, U32 cap, U32* len) no
 
 Status arc_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run(&st->program, &st->arena, args, argc, result);
+    return cesk_run(st, &st->program, args, argc, result);
 }
 
 Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {
     if (st == nullptr || residual == nullptr) return Status::BadArg;
-    return pe_specialize(&st->program, &st->arena, binds, bind_count, main_args, main_argc, residual);
+    return pe_specialize(st, binds, bind_count, main_args, main_argc, residual);
 }
 
 } // namespace pe

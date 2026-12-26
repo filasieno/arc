@@ -39,6 +39,10 @@ Bool sym_none(SymId id) noexcept { return id.off == kNone; }
 
 SymId sym_from_off(U32 off) noexcept { return SymId{off}; }
 
+U32 name_key(SymId id) noexcept { return id.off; }
+
+U32 name_avl_key(SymId id) noexcept { return id.off; }
+
 Status sym_init(SymTab* tab, Arena* arena) noexcept {
     if (tab == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(tab, 0, sizeof(SymTab));
@@ -134,27 +138,27 @@ U32 sym_index(const SymTab* tab, SymId id) noexcept {
 }
 
 SymId sym_find(const SymTab* tab, const Char* text, U32 len) noexcept {
-    if (tab == nullptr || text == nullptr) return SymId{kNone};
-    if (tab->map_cap == 0) return SymId{kNone};
+    if (tab == nullptr || text == nullptr) return kNoSym;
+    if (tab->map_cap == 0) return kNoSym;
     Bool hit = false;
     U32 slot = map_probe(tab, hash_bytes(text, len), text, len, &hit);
-    if (!hit || slot == kNone) return SymId{kNone};
+    if (!hit || slot == kNone) return kNoSym;
     return tab->id[tab->map[slot]];
 }
 
 SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept {
-    if (tab == nullptr || text == nullptr) return SymId{kNone};
+    if (tab == nullptr || text == nullptr) return kNoSym;
     SymId found = sym_find(tab, text, len);
     if (found.off != kNone) return found;
     if (tab->map_cap == 0 || (tab->map_count + 1u) * 10u >= tab->map_cap * 7u) {
-        if (map_grow(tab) != Status::Ok) return SymId{kNone};
+        if (map_grow(tab) != Status::Ok) return kNoSym;
     }
-    if (ensure_ids(tab) != Status::Ok) return SymId{kNone};
-    if (ensure_buf(tab, kPrefix + len) != Status::Ok) return SymId{kNone};
+    if (ensure_ids(tab) != Status::Ok) return kNoSym;
+    if (ensure_buf(tab, kPrefix + len) != Status::Ok) return kNoSym;
     U32 hash = hash_bytes(text, len);
     Bool hit = false;
     U32 slot = map_probe(tab, hash, text, len, &hit);
-    if (slot == kNone || hit) return hit ? found : SymId{kNone};
+    if (slot == kNone || hit) return hit ? found : kNoSym;
     U32 rec = tab->buf_len;
     store_u32(tab->buf, rec, slot);
     store_u32(tab->buf, rec + 4u, len);
