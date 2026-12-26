@@ -1,0 +1,31 @@
+{
+  "name": "Starts with newline",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "\nABCDE"
+    },
+    {
+      "op": "lineCount",
+      "id": 1,
+      "expect": {
+        "ok": true,
+        "lineCount": 2
+      }
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 1,
+      "expect": {
+        "ok": true,
+        "line": 1,
+        "character": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "Newline characters CRLF",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "ABCDE\r\nFGHIJ"
+    },
+    {
+      "op": "lineCount",
+      "id": 1,
+      "expect": {
+        "ok": true,
+        "lineCount": 2
+      }
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 1,
+      "character": 0,
+      "expect": {
+        "ok": true,
+        "offset": 7
+      }
+    }
+  ]
+}

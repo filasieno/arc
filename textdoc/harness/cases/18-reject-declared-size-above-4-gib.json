@@ -1,0 +1,12 @@
+{
+  "name": "Reject declared size above 4 GiB",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "text": "",
+      "declaredSize": 4294967297,
+      "expectOk": false
+    }
+  ]
+}

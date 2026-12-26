@@ -1,0 +1,41 @@
+{
+  "name": "Single line",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "Hello World"
+    },
+    {
+      "op": "lineCount",
+      "id": 1,
+      "expect": {
+        "ok": true,
+        "lineCount": 1
+      }
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 5,
+      "expect": {
+        "ok": true,
+        "offset": 5
+      }
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 5,
+      "expect": {
+        "ok": true,
+        "line": 0,
+        "character": 5
+      }
+    }
+  ]
+}
