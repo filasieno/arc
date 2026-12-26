@@ -481,7 +481,7 @@ Bool ast_routine_too_many(const Ast* ast) noexcept;
 Bool ast_sprite_too_many(const Ast* ast) noexcept;
 Bool ast_param_none(AstParamId id) noexcept;
 Bool ast_arg_none(AstArgId id) noexcept;
-AstStmtId ast_stmt_cursor(const Ast* ast) noexcept;
+AstStmtId ast_last_stmt(const Ast* ast) noexcept;
 Void ast_expr_store(Void* table, U32 bytes, AstExprId id, const Void* value) noexcept;
 Void ast_expr_load(const Void* table, U32 bytes, AstExprId id, Void* value) noexcept;
 Void ast_stmt_store(Void* table, U32 bytes, AstStmtId id, const Void* value) noexcept;

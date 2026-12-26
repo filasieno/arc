@@ -279,15 +279,14 @@ static Status collect_env_root(Cesk* m, EnvRoot root, U32* count) noexcept {
             if (!env_root_live(&ext->env, at)) return Status::Runtime;
             if (sp >= ext->env_stack_cap) return Status::Full;
             ext->env_stack[sp++] = at;
-            at = env_node(&ext->env, at).left;
+            at = env_left(&ext->env, at);
         }
         at = ext->env_stack[--sp];
         if (n >= ext->env_live_cap) return Status::Full;
-        EnvNode node = env_node(&ext->env, at);
-        ext->env_keys[n] = node.key;
-        ext->env_addrs[n] = store_addr_get(node.addr);
+        ext->env_keys[n] = env_node_key(&ext->env, at);
+        ext->env_addrs[n] = store_addr_get(env_node_addr(&ext->env, at));
         ++n;
-        at = node.right;
+        at = env_right(&ext->env, at);
     }
     *count = n;
     return Status::Ok;

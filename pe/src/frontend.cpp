@@ -176,7 +176,7 @@ static Bool name_is_local_or_param(Parser* p, SymId name) noexcept {
             if (ast_param_name(p->ast, at) == name) return true;
         }
     }
-    for (AstStmtId i = p->unit_stmt_begin; ast_stmt_live(p->ast, i); i = ast_next_stmt(p->ast, i)) {
+    for (AstStmtId i = ast_stmt_none(p->unit_stmt_begin) ? ast_stmt_first(p->ast) : ast_next_stmt(p->ast, p->unit_stmt_begin); ast_stmt_live(p->ast, i); i = ast_next_stmt(p->ast, i)) {
         U8 op = ast_stmt_op(p->ast, i);
         if ((op == static_cast<U8>(AstStmtOp::Let) || op == static_cast<U8>(AstStmtOp::Call) || op == static_cast<U8>(AstStmtOp::Load) || op == static_cast<U8>(AstStmtOp::Phi) || op == static_cast<U8>(AstStmtOp::Alloc)) && ast_stmt_dst(p->ast, i) == name) return true;
     }
@@ -893,7 +893,7 @@ static AstStmtId start_if(Parser* p) noexcept {
 }
 
 static AstStmtId parse_body(Parser* p) noexcept {
-    p->unit_stmt_begin = ast_stmt_cursor(p->ast);
+    p->unit_stmt_begin = ast_last_stmt(p->ast);
     struct Frame { AstStmtId head; AstStmtId tail; AstStmtId if_stmt; U8 kind; };
     Frame stack[64];
     U32 sp = 0;

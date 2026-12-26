@@ -204,7 +204,7 @@ Bool ast_sprite_too_many(const Ast* ast) noexcept { return ast != nullptr && ast
 Bool ast_param_none(AstParamId id) noexcept { return AstStore::param(id) == id_none(); }
 Bool ast_arg_none(AstArgId id) noexcept { return AstStore::arg(id) == id_none(); }
 
-AstStmtId ast_stmt_cursor(const Ast* ast) noexcept { return ast == nullptr ? AstStmtId{} : AstStore::make_stmt(ast->stmt_count); }
+AstStmtId ast_last_stmt(const Ast* ast) noexcept { return ast == nullptr || ast->stmt_count == 0 ? AstStmtId{} : AstStore::make_stmt(ast->stmt_count - 1u); }
 Void ast_expr_store(Void* table, U32 bytes, AstExprId id, const Void* value) noexcept {
     if (table == nullptr || value == nullptr || ast_expr_none(id)) return;
     mem_copy(static_cast<U8*>(table) + static_cast<Size>(AstStore::expr(id)) * bytes, value, bytes);

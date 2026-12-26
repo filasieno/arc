@@ -143,15 +143,24 @@ U32 store_addr_get(StoreAddr addr) noexcept { return EnvStore::addr(addr); }
 
 Bool env_root_live(const Env* env, EnvRoot root) noexcept { return env != nullptr && !env_none(root) && EnvStore::root(root) < env->count; }
 
-EnvNode env_node(const Env* env, EnvRoot root) noexcept {
-    EnvNode empty{};
-    empty.key = env_key(0);
-    empty.addr = StoreAddr{};
-    empty.left = EnvRoot{};
-    empty.right = EnvRoot{};
-    empty.height = 0;
-    if (env == nullptr || env_none(root) || EnvStore::root(root) >= env->count) return empty;
-    return env->nodes[EnvStore::root(root)];
+EnvRoot env_left(const Env* env, EnvRoot root) noexcept {
+    if (env == nullptr || env_none(root) || EnvStore::root(root) >= env->count) return EnvRoot{};
+    return env->nodes[EnvStore::root(root)].left;
+}
+
+EnvRoot env_right(const Env* env, EnvRoot root) noexcept {
+    if (env == nullptr || env_none(root) || EnvStore::root(root) >= env->count) return EnvRoot{};
+    return env->nodes[EnvStore::root(root)].right;
+}
+
+EnvKey env_node_key(const Env* env, EnvRoot root) noexcept {
+    if (env == nullptr || env_none(root) || EnvStore::root(root) >= env->count) return EnvKey{};
+    return env->nodes[EnvStore::root(root)].key;
+}
+
+StoreAddr env_node_addr(const Env* env, EnvRoot root) noexcept {
+    if (env == nullptr || env_none(root) || EnvStore::root(root) >= env->count) return StoreAddr{};
+    return env->nodes[EnvStore::root(root)].addr;
 }
 
 } // namespace pe

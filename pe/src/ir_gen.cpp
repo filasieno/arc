@@ -146,19 +146,19 @@ static Void chain_append(Program* program, IrStmtId* head, IrStmtId* tail, IrStm
     *tail = stmt;
 }
 
-static IrAtomId atom_map_get(const IrAtomId* map, AstExprId expr) noexcept {
+static IrAtomId atom_map_get(const IdMap* map, AstExprId expr) noexcept {
     IrAtomId atom = IrAtomId{};
-    if (!ast_expr_none(expr)) ast_expr_load(map, sizeof(IrAtomId), expr, &atom);
+    if (!ast_expr_none(expr)) ast_expr_map_get(map, expr, &atom);
     return atom;
 }
-static Void atom_map_set(IrAtomId* map, AstExprId expr, IrAtomId atom) noexcept { ast_expr_store(map, sizeof(IrAtomId), expr, &atom); }
+static Void atom_map_set(IdMap* map, AstExprId expr, IrAtomId atom) noexcept { ast_expr_map_set(map, expr, &atom); }
 
 static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId* head, IrStmtId* tail, U32* seq) noexcept {
     AstExprId* stack = static_cast<AstExprId*>(arena_alloc(ast_arena(ast), sizeof(AstExprId) * (ast_expr_count(ast) + 1u), 4));
-    IrAtomId* atom = static_cast<IrAtomId*>(arena_alloc(ast_arena(ast), sizeof(IrAtomId) * (ast_expr_count(ast) + 1u), 4));
+    IdMap atom{};
     IdBitSet seen{};
-    if (stack == nullptr || atom == nullptr || ast_expr_bits_init(&seen, ast) != Status::Ok) return IrAtomId{};
-    for (AstExprId e = ast_expr_first(ast); !ast_expr_none(e); e = ast_next_expr(ast, e)) atom_map_set(atom, e, IrAtomId{});
+    if (stack == nullptr || ast_expr_map_init(&atom, ast, sizeof(IrAtomId)) != Status::Ok || ast_expr_bits_init(&seen, ast) != Status::Ok) return IrAtomId{};
+    for (AstExprId e = ast_expr_first(ast); !ast_expr_none(e); e = ast_next_expr(ast, e)) atom_map_set(&atom, e, IrAtomId{});
     U32 sp = 0;
     stack[sp++] = expr;
     while (sp != 0) {
@@ -181,13 +181,13 @@ static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId*
             if (op == static_cast<U8>(ExprOp::Int)) {
                 IrAtomId made = program_add_atom(program, AtomOp::Int, ast_expr_payload(ast, at));
                 program_set_atom_kind(program, made, ir_kind(ast_expr_kind(ast, at)));
-                atom_map_set(atom, at, made);
+                atom_map_set(&atom, at, made);
             } else if (op == static_cast<U8>(ExprOp::Float)) {
                 IrAtomId made = program_add_atom(program, AtomOp::Float, ast_expr_payload(ast, at));
                 program_set_atom_kind(program, made, ir_kind(ast_expr_kind(ast, at)));
-                atom_map_set(atom, at, made);
+                atom_map_set(&atom, at, made);
             } else if (op == static_cast<U8>(ExprOp::Bool)) {
-                atom_map_set(atom, at, program_add_atom(program, AtomOp::Bool, ast_expr_payload(ast, at)));
+                atom_map_set(&atom, at, program_add_atom(program, AtomOp::Bool, ast_expr_payload(ast, at)));
             } else if (op == static_cast<U8>(ExprOp::Slot)) {
                 IrAtomId made = program_add_atom(program, AtomOp::Slot, 0);
                 ir_set_atom_slot(program, made, program_find_slot(program, ast_slot_owner_name(ast, ast_expr_slot(ast, at)), ast_slot_name(ast, ast_expr_slot(ast, at))));
@@ -195,13 +195,13 @@ static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId*
                 if (ast_expr_live(ast, frame) && ast_expr_op(ast, frame) == static_cast<U8>(ExprOp::Local)) {
                     program_set_atom_frame(program, made, ast_expr_name(ast, frame));
                 }
-                atom_map_set(atom, at, made);
+                atom_map_set(&atom, at, made);
             } else if (op == static_cast<U8>(ExprOp::Buf)) {
                 IrAtomId made = program_add_atom(program, AtomOp::Buf, 0);
                 ir_set_atom_buf(program, made, program_find_buf(program, ast_buf_name(ast, ast_expr_buf(ast, at))));
-                atom_map_set(atom, at, made);
+                atom_map_set(&atom, at, made);
             } else {
-                atom_map_set(atom, at, program_add_local(program, ast_expr_name(ast, at)));
+                atom_map_set(&atom, at, program_add_local(program, ast_expr_name(ast, at)));
             }
             continue;
         }
@@ -234,7 +234,7 @@ static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId*
         if (op == static_cast<U8>(ExprOp::Sizeof) && !ast_expr_live(ast, ast_expr_a(ast, at))) {
             IrAtomId made = program_add_atom(program, AtomOp::Int, ast_expr_payload(ast, at));
             program_set_atom_kind(program, made, static_cast<U8>(ValKind::Int));
-            atom_map_set(atom, at, made);
+            atom_map_set(&atom, at, made);
             continue;
         }
         if (short_circuit) {
@@ -244,7 +244,7 @@ static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId*
             SymId no_exit = fresh_label(program, seq);
             SymId join_lab = fresh_label(program, seq);
             IrStmtId br = program_add_stmt(program, StmtOp::Br);
-            ir_set_stmt_a_atom(program, br, atom_map_get(atom, ast_expr_a(ast, at)));
+            ir_set_stmt_a_atom(program, br, atom_map_get(&atom, ast_expr_a(ast, at)));
             if (program_set_br(program, br, yes_lab, no_lab) != Status::Ok) return IrAtomId{};
             chain_append(program, head, tail, br);
 
@@ -302,35 +302,35 @@ static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId*
             program_add_phi_pred(program, no_atom, no_exit);
             ir_set_stmt_arg_count(program, phi, 2);
             chain_append(program, head, tail, phi);
-            atom_map_set(atom, at, program_add_local(program, tmp));
+            atom_map_set(&atom, at, program_add_local(program, tmp));
             continue;
         }
         SymId tmp = fresh_tmp(program, seq);
         IrStmtId st = program_add_stmt(program, stmt_op);
         ir_set_stmt_dst(program, st, tmp);
-        if (ast_expr_live(ast, ast_expr_a(ast, at))) ir_set_stmt_a_atom(program, st, atom_map_get(atom, ast_expr_a(ast, at)));
-        if (ast_expr_live(ast, ast_expr_b(ast, at))) ir_set_stmt_b_atom(program, st, atom_map_get(atom, ast_expr_b(ast, at)));
-        if (op == static_cast<U8>(ExprOp::Select)) ir_set_stmt_c_atom(program, st, atom_map_get(atom, ast_expr_select_alt(ast, at)));
+        if (ast_expr_live(ast, ast_expr_a(ast, at))) ir_set_stmt_a_atom(program, st, atom_map_get(&atom, ast_expr_a(ast, at)));
+        if (ast_expr_live(ast, ast_expr_b(ast, at))) ir_set_stmt_b_atom(program, st, atom_map_get(&atom, ast_expr_b(ast, at)));
+        if (op == static_cast<U8>(ExprOp::Select)) ir_set_stmt_c_atom(program, st, atom_map_get(&atom, ast_expr_select_alt(ast, at)));
         if (op == static_cast<U8>(ExprOp::Sizeof)) ir_set_stmt_c_size(program, st, static_cast<U32>(ast_expr_payload(ast, at)));
         ir_set_stmt_type(program, st, ir_type(ast_expr_type(ast, at)));
         chain_append(program, head, tail, st);
-        atom_map_set(atom, at, program_add_local(program, tmp));
+        atom_map_set(&atom, at, program_add_local(program, tmp));
     }
-    return atom_map_get(atom, expr);
+    return atom_map_get(&atom, expr);
 }
 
-static IrStmtId stmt_map_get(const IrStmtId* map, AstStmtId stmt) noexcept {
+static IrStmtId stmt_map_get(const IdMap* map, AstStmtId stmt) noexcept {
     IrStmtId ir = IrStmtId{};
-    if (!ast_stmt_none(stmt)) ast_stmt_load(map, sizeof(IrStmtId), stmt, &ir);
+    if (!ast_stmt_none(stmt)) ast_stmt_map_get(map, stmt, &ir);
     return ir;
 }
-static Void stmt_map_set(IrStmtId* map, AstStmtId stmt, IrStmtId ir) noexcept { ast_stmt_store(map, sizeof(IrStmtId), stmt, &ir); }
+static Void stmt_map_set(IdMap* map, AstStmtId stmt, IrStmtId ir) noexcept { ast_stmt_map_set(map, stmt, &ir); }
 
 static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
     if (ast == nullptr || program == nullptr) return Status::BadArg;
-    IrStmtId* map = static_cast<IrStmtId*>(arena_alloc(ast_arena(ast), sizeof(IrStmtId) * (ast_stmt_count(ast) + 1u), 4));
-    IrStmtId* body = static_cast<IrStmtId*>(arena_alloc(ast_arena(ast), sizeof(IrStmtId) * (ast_stmt_count(ast) + 1u), 4));
-    if (map == nullptr || body == nullptr) return Status::Full;
+    IdMap map{};
+    IdMap body{};
+    if (ast_stmt_map_init(&map, ast, sizeof(IrStmtId)) != Status::Ok || ast_stmt_map_init(&body, ast, sizeof(IrStmtId)) != Status::Ok) return Status::Full;
     U32 seq = 0;
     for (AstStmtId i = ast_stmt_first(ast); !ast_stmt_none(i); i = ast_next_stmt(ast, i)) {
         IrStmtId head = IrStmtId{};
@@ -338,8 +338,8 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
         U8 op = ast_stmt_op(ast, i);
         IrStmtId st = program_add_stmt(program, ir_stmt_op(op));
         if (ir_stmt_none(st)) return Status::Full;
-        stmt_map_set(map, i, st);
-        stmt_map_set(body, i, st);
+        stmt_map_set(&map, i, st);
+        stmt_map_set(&body, i, st);
         ir_set_stmt_dst(program, st, ast_stmt_dst(ast, i));
         ir_set_stmt_slot(program, st, program_find_slot(program, ast_slot_owner_name(ast, ast_stmt_slot(ast, i)), ast_slot_name(ast, ast_stmt_slot(ast, i))));
         ir_set_stmt_sym(program, st, ast_stmt_sym(ast, i));
@@ -367,17 +367,17 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
         }
         if (!ir_stmt_none(head)) {
             ir_set_stmt_next(program, tail, st);
-            stmt_map_set(map, i, head);
+            stmt_map_set(&map, i, head);
         }
         (void)error;
     }
     for (AstStmtId i = ast_stmt_first(ast); !ast_stmt_none(i); i = ast_next_stmt(ast, i)) {
-        IrStmtId st = stmt_map_get(body, i);
-        if (!ast_stmt_none(ast_stmt_next(ast, i))) ir_set_stmt_next(program, st, stmt_map_get(map, ast_stmt_next(ast, i)));
+        IrStmtId st = stmt_map_get(&body, i);
+        if (!ast_stmt_none(ast_stmt_next(ast, i))) ir_set_stmt_next(program, st, stmt_map_get(&map, ast_stmt_next(ast, i)));
         if (ast_stmt_op(ast, i) == static_cast<U8>(AstStmtOp::If)) {
             if (!ast_stmt_live(ast, ast_stmt_b_stmt(ast, i)) || !ast_stmt_live(ast, ast_stmt_c_stmt(ast, i))) return Status::Parse;
-            ir_set_stmt_b_stmt(program, st, stmt_map_get(map, ast_stmt_b_stmt(ast, i)));
-            ir_set_stmt_c_stmt(program, st, stmt_map_get(map, ast_stmt_c_stmt(ast, i)));
+            ir_set_stmt_b_stmt(program, st, stmt_map_get(&map, ast_stmt_b_stmt(ast, i)));
+            ir_set_stmt_c_stmt(program, st, stmt_map_get(&map, ast_stmt_c_stmt(ast, i)));
         } else if (ast_stmt_op(ast, i) == static_cast<U8>(AstStmtOp::Br)) {
             if (program_set_br(program, st, ast_stmt_sym(ast, i), ast_stmt_dst(ast, i)) != Status::Ok) return Status::Full;
         }
@@ -385,13 +385,13 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
     AstRoutineId ar = ast_routine_first(ast);
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
         AstStmtId entry = ast_routine_entry(ast, ar);
-        ir_set_routine_entry(program, r, ast_stmt_none(entry) ? IrStmtId{} : stmt_map_get(map, entry));
+        ir_set_routine_entry(program, r, ast_stmt_none(entry) ? IrStmtId{} : stmt_map_get(&map, entry));
         ar = ast_next_routine(ast, ar);
     }
     AstSpriteId as = ast_sprite_first(ast);
     for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
         AstStmtId entry = ast_sprite_entry(ast, as);
-        ir_set_sprite_entry(program, s, ast_stmt_none(entry) ? IrStmtId{} : stmt_map_get(map, entry));
+        ir_set_sprite_entry(program, s, ast_stmt_none(entry) ? IrStmtId{} : stmt_map_get(&map, entry));
         as = ast_next_sprite(ast, as);
     }
     return Status::Ok;
@@ -1129,7 +1129,7 @@ static IrParamId ir_param_matching(const Ast* ast, const Program* program, AstPa
         if (p == want) return ir;
         ir = ir_next_param(program, ir);
     }
-    return ir_param_none(ir) ? ir_param_cursor(program) : ir;
+    return ir_param_none(ir) ? IrParamId{} : ir;
 }
 
 static IrSlotId ir_slot_matching(const Ast* ast, const Program* program, AstSlotId want) noexcept {
@@ -1138,7 +1138,7 @@ static IrSlotId ir_slot_matching(const Ast* ast, const Program* program, AstSlot
         if (p == want) return ir;
         ir = ir_next_slot(program, ir);
     }
-    return ir_slot_none(ir) ? ir_slot_cursor(program) : ir;
+    return ir_slot_none(ir) ? IrSlotId{} : ir;
 }
 
 static Status copy_decls(Ast* ast, Program* program) noexcept {
