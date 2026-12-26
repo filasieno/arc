@@ -25,3 +25,11 @@ Follow Data-Oriented Design. Access paths first. Process homogeneous tables. Do 
 
 - Do not call `malloc` / `calloc` / `realloc` / `free`.
 - Header style: one line per function declaration, and every struct before any routine.
+
+## Data structure internals
+
+Do not leak data structure internals. Only the owning container may read or write layout fields, SoA columns, or raw ID indexes. External code uses typed IDs, accessors, and first/next/empty. Do not publish column pointers, count-as-ID cursors, or unwrap helpers that expose the internal index.
+
+## State and globals
+
+No static variables, no globals, and no `thread_local`. Compiler state lives in a threaded `ArcState*` passed first. Container routines stay table-first. File-local helper functions may stay `static`; they must not keep storage.

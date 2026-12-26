@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pe/id.hpp"
 #include "pe/mem.hpp"
 #include "pe/sym.hpp"
 #include "pe/types.hpp"
@@ -109,7 +110,8 @@ struct IrAtomId {
 private:
     U32 idx;
     constexpr explicit IrAtomId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_atom_idx(IrAtomId id) noexcept;
+    friend IrAtomId ir_atom_from_idx(U32 idx) noexcept;
 public:
     constexpr IrAtomId() : idx(id_none()) {}
 };
@@ -118,7 +120,8 @@ struct IrStmtId {
 private:
     U32 idx;
     constexpr explicit IrStmtId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_stmt_idx(IrStmtId id) noexcept;
+    friend IrStmtId ir_stmt_from_idx(U32 idx) noexcept;
 public:
     constexpr IrStmtId() : idx(id_none()) {}
 };
@@ -127,7 +130,8 @@ struct IrRoutineId {
 private:
     U32 idx;
     constexpr explicit IrRoutineId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_routine_idx(IrRoutineId id) noexcept;
+    friend IrRoutineId ir_routine_from_idx(U32 idx) noexcept;
 public:
     constexpr IrRoutineId() : idx(id_none()) {}
 };
@@ -136,7 +140,8 @@ struct IrSpriteId {
 private:
     U32 idx;
     constexpr explicit IrSpriteId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_sprite_idx(IrSpriteId id) noexcept;
+    friend IrSpriteId ir_sprite_from_idx(U32 idx) noexcept;
 public:
     constexpr IrSpriteId() : idx(id_none()) {}
 };
@@ -145,7 +150,8 @@ struct IrClassId {
 private:
     U32 idx;
     constexpr explicit IrClassId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_class_idx(IrClassId id) noexcept;
+    friend IrClassId ir_class_from_idx(U32 idx) noexcept;
 public:
     constexpr IrClassId() : idx(id_none()) {}
 };
@@ -154,7 +160,8 @@ struct IrBufId {
 private:
     U32 idx;
     constexpr explicit IrBufId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_buf_idx(IrBufId id) noexcept;
+    friend IrBufId ir_buf_from_idx(U32 idx) noexcept;
 public:
     constexpr IrBufId() : idx(id_none()) {}
 };
@@ -163,7 +170,8 @@ struct IrParamId {
 private:
     U32 idx;
     constexpr explicit IrParamId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_param_idx(IrParamId id) noexcept;
+    friend IrParamId ir_param_from_idx(U32 idx) noexcept;
 public:
     constexpr IrParamId() : idx(id_none()) {}
 };
@@ -172,7 +180,8 @@ struct IrSlotId {
 private:
     U32 idx;
     constexpr explicit IrSlotId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_slot_idx(IrSlotId id) noexcept;
+    friend IrSlotId ir_slot_from_idx(U32 idx) noexcept;
 public:
     constexpr IrSlotId() : idx(id_none()) {}
 };
@@ -181,7 +190,8 @@ struct IrArgId {
 private:
     U32 idx;
     constexpr explicit IrArgId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_arg_idx(IrArgId id) noexcept;
+    friend IrArgId ir_arg_from_idx(U32 idx) noexcept;
 public:
     constexpr IrArgId() : idx(id_none()) {}
 };
@@ -308,19 +318,19 @@ IrAtomId program_add_local(Program* program, SymId name) noexcept;
 Void program_set_atom_kind(Program* program, IrAtomId atom, U8 kind) noexcept;
 Void program_set_atom_frame(Program* program, IrAtomId atom, SymId frame) noexcept;
 IrStmtId program_add_stmt(Program* program, StmtOp op) noexcept;
-Status program_add_arg(Program* program, IrAtomId atom) noexcept;
+IrArgId program_add_arg(Program* program, IrAtomId atom) noexcept;
 IrRoutineId program_add_routine(Program* program, SymId name) noexcept;
 IrSpriteId program_add_sprite(Program* program, SymId name) noexcept;
 IrClassId program_add_class(Program* program, SymId name) noexcept;
 IrBufId program_add_buf(Program* program, SymId name) noexcept;
-Status program_add_param(Program* program, SymId name) noexcept;
-Status program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
-Status program_layout_classes(Program* program) noexcept;
+IrParamId program_add_param(Program* program, SymId name) noexcept;
+IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
+Status program_layout_classes(ArcState* st, Program* program) noexcept;
 Status program_add_phi_arg(Program* program, IrAtomId atom, IrStmtId pred) noexcept;
 Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcept;
 Status program_set_br(Program* program, IrStmtId br, SymId then_name, SymId else_name) noexcept;
 
-Status program_validate(const Program* program) noexcept;
+Status program_validate(ArcState* st, const Program* program) noexcept;
 Status program_check(ArcState* st) noexcept;
 Bool ir_atom_none(IrAtomId id) noexcept;
 Bool ir_stmt_none(IrStmtId id) noexcept;
@@ -539,10 +549,73 @@ Void ir_buf_load(const Void* table, U32 bytes, IrBufId id, Void* value) noexcept
 Void ir_class_store(Void* table, U32 bytes, IrClassId id, const Void* value) noexcept;
 Void ir_class_load(const Void* table, U32 bytes, IrClassId id, Void* value) noexcept;
 U32 ir_slot_key(IrSlotId id) noexcept;
+I64 ir_class_word(IrClassId id) noexcept;
+IrClassId ir_class_from_word(I64 word) noexcept;
 U8 ir_stmt_byte(const U8* table, IrStmtId id) noexcept;
 Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept;
 U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept;
 U8 ir_param_byte(const U8* table, IrParamId id) noexcept;
-Void ir_trace_stmt(U32* trace, U32 at, IrStmtId id) noexcept;
+Void ir_slot_set_byte(U8* table, IrSlotId id, U8 value) noexcept;
+Void ir_param_set_byte(U8* table, IrParamId id, U8 value) noexcept;
+U8 ir_buf_byte(const U8* table, IrBufId id) noexcept;
+Void ir_buf_set_byte(U8* table, IrBufId id, U8 value) noexcept;
+U8 ir_sprite_byte(const U8* table, IrSpriteId id) noexcept;
+Void ir_sprite_set_byte(U8* table, IrSpriteId id, U8 value) noexcept;
+U8 ir_routine_byte(const U8* table, IrRoutineId id) noexcept;
+Void ir_routine_set_byte(U8* table, IrRoutineId id, U8 value) noexcept;
+Void ir_trace_stmt(IrStmtId* trace, U32 at, IrStmtId id) noexcept;
+Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept;
+IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept;
+IrParamId ir_sprite_value_param_next(const Program* program, IrSpriteId sprite, IrParamId id) noexcept;
+IrSlotId ir_sprite_slot_first(const Program* program, IrSpriteId sprite) noexcept;
+IrSlotId ir_sprite_slot_next(const Program* program, IrSpriteId sprite, IrSlotId id) noexcept;
+Status ir_stmt_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_atom_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_slot_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_param_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_buf_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_sprite_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_routine_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Void ir_stmt_bits_mark(struct IdBitSet* set, IrStmtId id) noexcept;
+Bool ir_stmt_bits_marked(const struct IdBitSet* set, IrStmtId id) noexcept;
+Void ir_atom_bits_mark(struct IdBitSet* set, IrAtomId id) noexcept;
+Bool ir_atom_bits_marked(const struct IdBitSet* set, IrAtomId id) noexcept;
+Void ir_slot_bits_mark(struct IdBitSet* set, IrSlotId id) noexcept;
+Bool ir_slot_bits_marked(const struct IdBitSet* set, IrSlotId id) noexcept;
+Void ir_param_bits_mark(struct IdBitSet* set, IrParamId id) noexcept;
+Bool ir_param_bits_marked(const struct IdBitSet* set, IrParamId id) noexcept;
+Void ir_buf_bits_mark(struct IdBitSet* set, IrBufId id) noexcept;
+Bool ir_buf_bits_marked(const struct IdBitSet* set, IrBufId id) noexcept;
+Void ir_sprite_bits_mark(struct IdBitSet* set, IrSpriteId id) noexcept;
+Bool ir_sprite_bits_marked(const struct IdBitSet* set, IrSpriteId id) noexcept;
+Void ir_routine_bits_mark(struct IdBitSet* set, IrRoutineId id) noexcept;
+Bool ir_routine_bits_marked(const struct IdBitSet* set, IrRoutineId id) noexcept;
+Status ir_stmt_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_atom_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_slot_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_param_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_buf_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_sprite_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_routine_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Void ir_stmt_map_set(struct IdMap* map, IrStmtId id, const Void* value) noexcept;
+Void ir_stmt_map_get(const struct IdMap* map, IrStmtId id, Void* value) noexcept;
+Void ir_atom_map_set(struct IdMap* map, IrAtomId id, const Void* value) noexcept;
+Void ir_atom_map_get(const struct IdMap* map, IrAtomId id, Void* value) noexcept;
+Void ir_slot_map_set(struct IdMap* map, IrSlotId id, const Void* value) noexcept;
+Void ir_slot_map_get(const struct IdMap* map, IrSlotId id, Void* value) noexcept;
+Void ir_param_map_set(struct IdMap* map, IrParamId id, const Void* value) noexcept;
+Void ir_param_map_get(const struct IdMap* map, IrParamId id, Void* value) noexcept;
+Void ir_buf_map_set(struct IdMap* map, IrBufId id, const Void* value) noexcept;
+Void ir_buf_map_get(const struct IdMap* map, IrBufId id, Void* value) noexcept;
+Void ir_sprite_map_set(struct IdMap* map, IrSpriteId id, const Void* value) noexcept;
+Void ir_sprite_map_get(const struct IdMap* map, IrSpriteId id, Void* value) noexcept;
+Void ir_routine_map_set(struct IdMap* map, IrRoutineId id, const Void* value) noexcept;
+Void ir_routine_map_get(const struct IdMap* map, IrRoutineId id, Void* value) noexcept;
+Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept;
+Void program_mark_slots_indexed(Program* program) noexcept;
+Bool program_slots_indexed(const Program* program) noexcept;
+SymTab* program_syms(const Program* program) noexcept;
+Arena* program_arena(const Program* program) noexcept;
+U8* program_stmt_bt_col(Program* program) noexcept;
 
 } // namespace pe

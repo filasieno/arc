@@ -18,8 +18,8 @@ struct ArcState {
     SymTab syms;
     SymTab residual_syms;
     PieceTable source;
-    U32 source_root;
-    U32 saved_source_root;
+    PieceRoot source_root;
+    PieceRoot saved_source_root;
     ParseError error;
     Ast ast;
     ScopeGraph scopes;
@@ -38,6 +38,13 @@ Void arc_close(ArcState* st) noexcept;
 Status arc_load(ArcState* st, const Char* src, U32 len) noexcept;
 Status arc_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept;
 Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept;
-Status arc_source(const ArcState* st, U32 root, Char* out, U32 cap, U32* len) noexcept;
+Status arc_source(const ArcState* st, PieceRoot root, Char* out, U32 cap, U32* len) noexcept;
+PieceRoot arc_source_root(const ArcState* st) noexcept;
+Arena* arc_arena(ArcState* st) noexcept;
+SymTab* arc_syms(ArcState* st) noexcept;
+Ast* arc_ast(ArcState* st) noexcept;
+Program* arc_program(ArcState* st) noexcept;
+ParseError* arc_error(ArcState* st) noexcept;
+ScopeGraph* arc_scopes(ArcState* st) noexcept;
 
 } // namespace pe

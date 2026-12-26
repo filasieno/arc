@@ -8,7 +8,7 @@ namespace pe {
 struct ArcState;
 
 Status program_bta(ArcState* st, ParseError* error) noexcept;
-Status program_division(Program* program, const U8* main_div, U32 main_argc, U8* param_div, U8* slot_div, U8* stmt_div) noexcept;
-Void stamp_stmt_flags(Program* program, const U8* stmt_div) noexcept;
+Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* param_div, IdMap* slot_div, IdMap* stmt_div) noexcept;
+Void stamp_stmt_flags(ArcState* st, const IdMap* stmt_div) noexcept;
 
 } // namespace pe

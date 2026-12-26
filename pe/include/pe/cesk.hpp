@@ -3,6 +3,7 @@
 #include "pe/env.hpp"
 #include "pe/ir.hpp"
 #include "pe/num.hpp"
+#include "pe/piece.hpp"
 #include "pe/sym.hpp"
 
 namespace pe {
@@ -14,8 +15,9 @@ enum class KontOp : U8 { Halt = 0, Return = 1 };
 struct Kont {
     U8 op;
     U8 unit_kind;
-    U32 unit;
-    U32 pc;
+    IrSpriteId sprite;
+    IrRoutineId routine;
+    IrStmtId pc;
     SymId dst_local;
     EnvRoot env_begin;
     U32 env_count;
@@ -26,8 +28,9 @@ struct Cesk {
     Arena* arena;
 
     U8 unit_kind;
-    U32 unit;
-    U32 pc;
+    IrSpriteId sprite;
+    IrRoutineId routine;
+    IrStmtId pc;
 
     EnvRoot env_root;
     U32 env_count;
@@ -39,7 +42,7 @@ struct Cesk {
     U8* store_kind;
 
     U32 stream_addr;
-    U32 store_root;
+    PieceRoot store_root;
     U32 frame;
     U32 slot_count;
     I64* slot_data;
@@ -60,7 +63,7 @@ struct Cesk {
 
 Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result) noexcept;
 Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
-Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept;
+Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept;
 Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
 
 } // namespace pe

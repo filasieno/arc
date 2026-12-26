@@ -14,7 +14,7 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     error->line = 0;
     error->col = 0;
     error->message[0] = 0;
-    st->ast.names = &st->scopes;
+    ast_set_names(&st->ast, &st->scopes);
     Status pre = frontend_prescan_slots(st, src, len, error);
     if (pre != Status::Ok) return pre;
     Status parsed = frontend_parse(st, src, len, error);
@@ -33,9 +33,9 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
 #endif
     Status timed = program_bta(st, error);
     if (timed != Status::Ok) return timed;
-    SymId main_name = st->program.syms == nullptr ? SymId{0xffffffffu} : sym_find(st->program.syms, "main", 4);
+    SymId main_name = program_syms(&st->program) == nullptr ? SymId{} : sym_find(program_syms(&st->program), "main", 4);
     ir_set_main_sprite(&st->program, program_find_sprite(&st->program, main_name));
-    return program_validate(&st->program);
+    return program_validate(st, &st->program);
 }
 
 } // namespace pe

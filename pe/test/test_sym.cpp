@@ -15,15 +15,14 @@ TEST(Sym, InternIdentityAndPrefixLayout) {
     pe::SymId a = pe::sym_intern(&tab, "alpha", 5);
     pe::SymId b = pe::sym_intern(&tab, "alpha", 5);
     pe::SymId c = pe::sym_intern(&tab, "beta", 4);
-    EXPECT_EQ(a.off, b.off);
-    EXPECT_NE(a.off, c.off);
-    EXPECT_NE(a.off, pe::id_none());
-    EXPECT_GE(a.off, 8u);
+    EXPECT_TRUE(pe::sym_eq(a, b));
+    EXPECT_FALSE(pe::sym_eq(a, c));
+    EXPECT_FALSE(pe::sym_none(a));
     EXPECT_EQ(pe::sym_len(&tab, a), 5u);
     EXPECT_EQ(pe::sym_text(&tab, a)[0], 'a');
-    EXPECT_EQ(pe::sym_index(&tab, a), 0u);
-    EXPECT_EQ(pe::sym_index(&tab, c), 1u);
-    EXPECT_EQ(pe::sym_find(&tab, "beta", 4).off, c.off);
+    EXPECT_TRUE(pe::sym_eq(pe::sym_first(&tab), a));
+    EXPECT_TRUE(pe::sym_eq(pe::sym_next(&tab, a), c));
+    EXPECT_TRUE(pe::sym_eq(pe::sym_find(&tab, "beta", 4), c));
     pe::arena_destroy(&arena);
 }
 
@@ -32,20 +31,23 @@ TEST(Sym, HashmapGrowthKeepsOffsets) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 20), pe::Status::Ok);
     pe::SymTab tab{};
     ASSERT_EQ(pe::sym_init(&tab, &arena), pe::Status::Ok);
-    pe::U32 first = pe::id_none();
+    pe::SymId first{};
+    pe::U32 n = 0;
     for (pe::U32 i = 0; i < 64; ++i) {
         char buf[16];
         buf[0] = 'n';
         buf[1] = static_cast<char>('0' + (i / 10u));
         buf[2] = static_cast<char>('0' + (i % 10u));
         pe::SymId id = pe::sym_intern(&tab, buf, 3);
-        ASSERT_NE(id.off, pe::id_none());
-        if (i == 0) first = id.off;
-        EXPECT_EQ(pe::sym_index(&tab, id), i);
+        ASSERT_FALSE(pe::sym_none(id));
+        if (i == 0) first = id;
+        ++n;
     }
-    EXPECT_EQ(pe::sym_intern(&tab, "n00", 3).off, first);
-    EXPECT_EQ(pe::sym_index(&tab, pe::sym_from_off(first)), 0u);
-    EXPECT_EQ(tab.sym_count, 64u);
+    EXPECT_TRUE(pe::sym_eq(pe::sym_intern(&tab, "n00", 3), first));
+    EXPECT_TRUE(pe::sym_eq(pe::sym_first(&tab), first));
+    pe::U32 seen = 0;
+    for (pe::SymId id = pe::sym_first(&tab); !pe::sym_none(id); id = pe::sym_next(&tab, id)) ++seen;
+    EXPECT_EQ(seen, n);
     pe::arena_destroy(&arena);
 }
 
@@ -59,21 +61,21 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
                       "}\n";
     ASSERT_EQ(pe::frontend_prescan_slots(&state, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::frontend_parse(&state, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
-    ASSERT_EQ(state.ast.sprite_count, 1u);
-    pe::AstClassId cls = pe::ast_find_class(&state.ast, pe::sym_find(&state.syms, "stream", 6));
+    ASSERT_EQ(pe::ast_sprite_count(pe::arc_ast(&state)), 1u);
+    pe::AstClassId cls = pe::ast_find_class(pe::arc_ast(&state), pe::sym_find(pe::ast_syms(pe::arc_ast(&state)), "stream", 6));
     ASSERT_FALSE(pe::ast_class_none(cls));
-    pe::AstSpriteId sprite = pe::ast_sprite_first(&state.ast);
-    pe::ast_set_sprite_class(&state.ast, sprite, cls);
-    pe::AstParamId param = pe::ast_sprite_param_first(&state.ast, sprite);
-    pe::ast_set_param_class(&state.ast, param, cls);
-    state.ast.slots_indexed = 1;
-    ASSERT_EQ(pe::ast_layout_classes(&state.ast), pe::Status::Ok);
+    pe::AstSpriteId sprite = pe::ast_sprite_first(pe::arc_ast(&state));
+    pe::ast_set_sprite_class(pe::arc_ast(&state), sprite, cls);
+    pe::AstParamId param = pe::ast_sprite_param_first(pe::arc_ast(&state), sprite);
+    pe::ast_set_param_class(pe::arc_ast(&state), param, cls);
+    pe::ast_index_slots(pe::arc_ast(&state));
+    ASSERT_EQ(pe::ast_layout_classes(&state, pe::arc_ast(&state)), pe::Status::Ok);
     ASSERT_EQ(pe::scope_build(&state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ast_typecheck(&state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ir_gen(&state, nullptr), pe::Status::Ok);
-    EXPECT_EQ(state.program.stmt_count > 0u, true);
-    EXPECT_EQ(state.program.sprite_count, 1u);
-    pe::SymId main_name = pe::sym_find(&state.syms, "main", 4);
-    EXPECT_FALSE(pe::ir_sprite_none(pe::program_find_sprite(&state.program, main_name)));
+    EXPECT_EQ(pe::ir_stmt_count(pe::arc_program(&state)) > 0u, true);
+    EXPECT_EQ(pe::ir_sprite_count(pe::arc_program(&state)), 1u);
+    pe::SymId main_name = pe::sym_find(pe::program_syms(pe::arc_program(&state)), "main", 4);
+    EXPECT_FALSE(pe::ir_sprite_none(pe::program_find_sprite(pe::arc_program(&state), main_name)));
     pe::arc_close(&state);
 }

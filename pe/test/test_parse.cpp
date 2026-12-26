@@ -18,7 +18,7 @@ TEST(Parse, COperatorsEvaluate) {
                       "  let int f = e ? a + b + c + d : 0;\n"
                       "  halt f;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 19);
@@ -33,7 +33,7 @@ TEST(Parse, MultiplyBindsTighterThanAdd) {
                       "  let int x = 1 + 2 * 3;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
@@ -49,7 +49,7 @@ TEST(Parse, UnaryMinusAndBitNot) {
                       "  let int b = ~0;\n"
                       "  halt a + b;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, -4);
@@ -64,7 +64,7 @@ TEST(Parse, CastTruncatesToI8) {
                       "  let i8 x = (i8) 300;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 44);
@@ -78,7 +78,7 @@ TEST(Parse, SizeofI32IsFour) {
                       "sprite main(stream frame) {\n"
                       "  halt sizeof i32;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 4);
@@ -93,7 +93,7 @@ TEST(Parse, SizeofExpressionUsesOperandType) {
                       "  let u16 x = 1;\n"
                       "  halt sizeof x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
@@ -108,7 +108,7 @@ TEST(Parse, ParenthesizedCommaYieldsRight) {
                       "  let int x = (1, 2);\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
@@ -124,7 +124,7 @@ TEST(Parse, ElseIfSelectsMiddle) {
                       "  else if true then halt 2;\n"
                       "  else halt 3;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
@@ -139,7 +139,7 @@ TEST(Parse, NestedUnbracedIf) {
                       "  if true then if true then halt 7; else halt 8;\n"
                       "  else halt 9;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
@@ -154,7 +154,7 @@ TEST(Parse, DivisionFitsI32Local) {
                       "  let i32 x = 20 / 3;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 6);
@@ -193,7 +193,7 @@ TEST(Parse, ShiftXorAndLogicalOr) {
                       "  let bool c = false || true;\n"
                       "  halt c ? a + b : 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 8);
@@ -208,7 +208,7 @@ TEST(Parse, ParenthesesOverridePrecedence) {
                       "  let int x = (1 + 2) * 3;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9);
@@ -220,8 +220,8 @@ TEST(Parse, MainIsSprite) {
     ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n  halt 1;\n}\n";
     EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    EXPECT_EQ(state.program.sprite_count, 1u);
-    EXPECT_EQ(state.program.main_sprite, 0u);
+    EXPECT_EQ(pe::ir_sprite_count(pe::arc_program(&state)), 1u);
+    EXPECT_FALSE(pe::ir_sprite_none(pe::ir_main_sprite(pe::arc_program(&state))));
     pe::arc_close(&state);
 }
 
@@ -281,7 +281,7 @@ TEST(Parse, AllocAndExplicitFrameArgument) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::arc_close(&state);
 }
 
@@ -289,8 +289,8 @@ TEST(Parse, SpriteParamCountIncludesFrame) {
     pe::ArcState state{};
     ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame, int x) {\n  halt x;\n}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    EXPECT_EQ(state.program.sprite_param_count[state.program.main_sprite], 2u);
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    EXPECT_EQ(pe::ir_sprite_param_count(pe::arc_program(&state), pe::ir_main_sprite(pe::arc_program(&state))), 2u);
     pe::arc_close(&state);
 }
 
@@ -349,7 +349,7 @@ TEST(Parse, SpriteVariableQualifiedName) {
                       "  halt main.n;\n"
                       "}\n";
     EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
-    EXPECT_EQ(state.program.slot_count, 1u);
+    EXPECT_EQ(pe::ir_slot_count(pe::arc_program(&state)), 1u);
     pe::arc_close(&state);
 }
 
@@ -375,10 +375,10 @@ TEST(Parse, ScopeGraphResolvesRoutineName) {
                       "  let int s = inc(2);\n"
                       "  halt s;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    ASSERT_NE(state.ast.names, nullptr);
-    pe::ScopeId root = state.ast.names->root;
-    pe::SymId name = pe::sym_find(&state.syms, "inc", 3);
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_NE(pe::ast_names(pe::arc_ast(&state)), nullptr);
+    pe::ScopeId root = pe::scope_root(pe::ast_names(pe::arc_ast(&state)));
+    pe::SymId name = pe::sym_find(pe::ast_syms(pe::arc_ast(&state)), "inc", 3);
     pe::DefId decl = pe::scope_resolve(&state, root, name, pe::NameNs::Routine);
     EXPECT_FALSE(pe::def_none(decl));
     pe::arc_close(&state);
@@ -414,7 +414,7 @@ TEST(Parse, DollarSuffixSpriteKeepsOwnVariable) {
                       "  loop$1.v = 9;\n"
                       "  halt loop$1.v;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 9);
@@ -455,14 +455,14 @@ TEST(Parse, ClassFieldsComeFromTargetSprites) {
                       "  var int consumer.item;\n"
                       "  halt consumer.item;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    EXPECT_EQ(state.program.class_count, 2u);
-    pe::IrClassId stream = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "stream", 6));
-    pe::IrClassId pipe = pe::program_find_class(&state.program, pe::sym_find(&state.syms, "pipe", 4));
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    EXPECT_EQ(pe::ir_class_count(pe::arc_program(&state)), 2u);
+    pe::IrClassId stream = pe::program_find_class(pe::arc_program(&state), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "stream", 6));
+    pe::IrClassId pipe = pe::program_find_class(pe::arc_program(&state), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "pipe", 4));
     ASSERT_FALSE(pe::ir_class_none(stream));
     ASSERT_FALSE(pe::ir_class_none(pipe));
-    EXPECT_EQ(pe::ir_class_slot_count(&state.program, stream), 1u);
-    EXPECT_EQ(pe::ir_class_slot_count(&state.program, pipe), 2u);
+    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(&state), stream), 1u);
+    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(&state), pipe), 2u);
     pe::arc_close(&state);
 }
 
@@ -533,11 +533,11 @@ TEST(Parse, PrintsCopiedFrameClass) {
                       "  let pipe copy = other;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Printer printer{};
-    printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&state, &state.program, &printer), pe::Status::Ok);
-    EXPECT_NE(std::strstr(printer.buf, "let pipe copy = other;"), nullptr);
+    ASSERT_EQ(pe::print_open(&printer, pe::arc_arena(&state)), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
+    EXPECT_NE(std::strstr(pe::print_buf(&printer), "let pipe copy = other;"), nullptr);
     pe::arc_close(&state);
 }
 
@@ -573,7 +573,7 @@ TEST(Parse, BoolVariable) {
                       "  if main.flag then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -589,7 +589,7 @@ TEST(Parse, ParenthesizedComparisonIsNotChained) {
                       "  if ok then halt 1;\n"
                       "  else halt 0;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -606,7 +606,7 @@ TEST(Parse, LocalAfterIfIsVisible) {
                       "  let int later = 7;\n"
                       "  halt later;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::arc_close(&state);
 }
 
@@ -621,7 +621,7 @@ TEST(Parse, RepeatedBranchesToOneLabel) {
                       "  label done;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -652,7 +652,7 @@ TEST(Parse, ConditionalSkipsUntakenDivision) {
                       "  let int x = false ? 1 / z : 4;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 4);
@@ -668,7 +668,7 @@ TEST(Parse, UserDollarTempDoesNotCollide) {
                       "  let int x = $tm0 + 4;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
@@ -683,7 +683,7 @@ TEST(Parse, IdentityAddrCastLoads) {
                       "  let addr b = (addr) a;\n"
                       "  halt 1;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::arc_close(&state);
 }
 
@@ -716,7 +716,7 @@ TEST(Parse, AcceptsTwoFrameSpriteParams) {
                       "  frame01.copy.a = frame02.copy.b;\n"
                       "  halt frame01.copy.a;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::arc_close(&state);
 }
 
@@ -774,7 +774,7 @@ TEST(Parse, PhiPredecessorLabelNamedEntry) {
                       "  let int y = phi(entry: x);\n"
                       "  halt y;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
+    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
