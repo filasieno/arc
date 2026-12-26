@@ -534,5 +534,10 @@ Bool program_slots_indexed(const Program* program) noexcept;
 SymTab* program_syms(const Program* program) noexcept;
 Arena* program_arena(const Program* program) noexcept;
 U8* program_stmt_bt_col(Program* program) noexcept;
+Status ir_stmt_list_init(IrStmtList* list, const Program* program) noexcept;
+Status ir_stmt_list_push(IrStmtList* list, IrStmtId id) noexcept;
+IrStmtId ir_stmt_list_pop(IrStmtList* list) noexcept;
+IrStmtId ir_stmt_list_peek(const IrStmtList* list) noexcept;
+Bool ir_stmt_list_empty(const IrStmtList* list) noexcept;
 
 } // namespace pe

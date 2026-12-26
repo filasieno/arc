@@ -6,28 +6,32 @@
 namespace pe {
 
 struct IdBitSet {
-    Arena* arena;
-    U64* words;
-    U32 nwords;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[24];
 };
 
 struct IdMap {
-    Arena* arena;
-    Void* values;
-    U32 elem_size;
-    U32 cap;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[24];
+};
+
+struct AstExprList {
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[24];
+};
+
+struct AstStmtList {
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[24];
 };
 
 struct IrStmtList {
-    Arena* arena;
-    struct IrStmtId* ids;
-    U32 count;
-    U32 cap;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[24];
 };
 
-Status id_bitset_init(IdBitSet* set, Arena* arena, U32 bits) noexcept;
-Status id_map_init(IdMap* map, Arena* arena, U32 elem_size, U32 cap) noexcept;
-Status ir_stmt_list_init(IrStmtList* list, Arena* arena, U32 cap) noexcept;
-Status ir_stmt_list_push(IrStmtList* list, struct IrStmtId id) noexcept;
+Bool id_bitset_ready(const IdBitSet* set) noexcept;
+Void id_bitset_clear(IdBitSet* set) noexcept;
+Bool id_map_ready(const IdMap* map) noexcept;
 
 } // namespace pe

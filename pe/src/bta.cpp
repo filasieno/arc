@@ -130,10 +130,7 @@ static Void stmt_div_set(Program* program, IdMap* stmt_div, IrStmtId id, U8 valu
     else stmt_map_set(stmt_div, id, value);
 }
 
-static Void bits_clear(IdBitSet* set) noexcept {
-    if (set == nullptr || set->words == nullptr) return;
-    mem_set(set->words, 0, sizeof(U64) * set->nwords);
-}
+static Void bits_clear(IdBitSet* set) noexcept { id_bitset_clear(set); }
 
 static Status stmt_bits_col(const Program* program, IdBitSet* set) noexcept { return ir_stmt_bits_init(set, program); }
 static Status stmt_map_col(const Program* program, IdMap* map) noexcept { return ir_stmt_map_init(map, program, 1); }

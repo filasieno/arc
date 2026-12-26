@@ -432,5 +432,15 @@ U32 ast_stmt_count(const Ast* ast) noexcept;
 U32 ast_expr_count(const Ast* ast) noexcept;
 U32 ast_routine_count(const Ast* ast) noexcept;
 U32 ast_sprite_count(const Ast* ast) noexcept;
+Status ast_expr_list_init(AstExprList* list, const Ast* ast) noexcept;
+Status ast_expr_list_push(AstExprList* list, AstExprId id) noexcept;
+AstExprId ast_expr_list_pop(AstExprList* list) noexcept;
+AstExprId ast_expr_list_peek(const AstExprList* list) noexcept;
+Bool ast_expr_list_empty(const AstExprList* list) noexcept;
+Status ast_stmt_list_init(AstStmtList* list, const Ast* ast) noexcept;
+Status ast_stmt_list_push(AstStmtList* list, AstStmtId id) noexcept;
+AstStmtId ast_stmt_list_pop(AstStmtList* list) noexcept;
+AstStmtId ast_stmt_list_peek(const AstStmtList* list) noexcept;
+Bool ast_stmt_list_empty(const AstStmtList* list) noexcept;
 
 } // namespace pe

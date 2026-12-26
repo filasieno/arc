@@ -202,17 +202,14 @@ ScopeId scope_unit(ArcState* st, U8 unit_kind, UnitId unit) noexcept {
 
 static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, ParseError* error) noexcept {
     IdBitSet seen{};
-    if (ast_stmt_bits_init(&seen, ast) != Status::Ok) return Status::Full;
-    U32 cap = ast_stmt_count(ast) + 1u;
-    AstStmtId* stack = static_cast<AstStmtId*>(arena_alloc(ast_arena(ast), sizeof(AstStmtId) * cap, 4));
-    if (stack == nullptr) return Status::Full;
-    U32 sp = 0;
+    AstStmtList stack{};
+    if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
     if (ast_stmt_live(ast, entry)) {
         ast_stmt_bits_mark(&seen, entry);
-        stack[sp++] = entry;
+        if (ast_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
     }
-    while (sp != 0) {
-        AstStmtId pc = stack[--sp];
+    while (!ast_stmt_list_empty(&stack)) {
+        AstStmtId pc = ast_stmt_list_pop(&stack);
         if (!ast_stmt_live(ast, pc)) continue;
         U8 op = ast_stmt_op(ast, pc);
         if (op == static_cast<U8>(AstStmtOp::Label)) {
@@ -236,9 +233,9 @@ static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, Pars
         if (!ast_stmt_none(ast_stmt_next(ast, pc))) edges[edge_n++] = ast_stmt_next(ast, pc);
         for (U32 e = 0; e < edge_n; ++e) {
             AstStmtId next = edges[e];
-            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(&seen, next) || sp >= cap) continue;
+            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(&seen, next)) continue;
             ast_stmt_bits_mark(&seen, next);
-            stack[sp++] = next;
+            if (ast_stmt_list_push(&stack, next) != Status::Ok) return Status::Full;
         }
         if (op == static_cast<U8>(AstStmtOp::Br)) {
             if (!sym_none(ast_stmt_sym(ast, pc)) && add_ref(ast_names(ast), scope, ast_stmt_sym(ast, pc), NameNs::Label) != Status::Ok) return Status::Full;
@@ -277,17 +274,14 @@ static Status add_expr_ref(Ast* ast, ScopeId scope, AstExprId expr) noexcept {
 
 static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexcept {
     IdBitSet seen{};
-    if (ast_stmt_bits_init(&seen, ast) != Status::Ok) return Status::Full;
-    U32 cap = ast_stmt_count(ast) + 1u;
-    AstStmtId* stack = static_cast<AstStmtId*>(arena_alloc(ast_arena(ast), sizeof(AstStmtId) * cap, 4));
-    if (stack == nullptr) return Status::Full;
-    U32 sp = 0;
+    AstStmtList stack{};
+    if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
     if (ast_stmt_live(ast, entry)) {
         ast_stmt_bits_mark(&seen, entry);
-        stack[sp++] = entry;
+        if (ast_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
     }
-    while (sp != 0) {
-        AstStmtId pc = stack[--sp];
+    while (!ast_stmt_list_empty(&stack)) {
+        AstStmtId pc = ast_stmt_list_pop(&stack);
         if (!ast_stmt_live(ast, pc)) continue;
         U8 op = ast_stmt_op(ast, pc);
         if (op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br)) {
@@ -337,9 +331,9 @@ static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexce
         if (!ast_stmt_none(ast_stmt_next(ast, pc))) edges[edge_n++] = ast_stmt_next(ast, pc);
         for (U32 e = 0; e < edge_n; ++e) {
             AstStmtId next = edges[e];
-            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(&seen, next) || sp >= cap) continue;
+            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(&seen, next)) continue;
             ast_stmt_bits_mark(&seen, next);
-            stack[sp++] = next;
+            if (ast_stmt_list_push(&stack, next) != Status::Ok) return Status::Full;
         }
     }
     return Status::Ok;
