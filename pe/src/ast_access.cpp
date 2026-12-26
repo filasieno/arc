@@ -1,5 +1,6 @@
 #include "ast_store.hpp"
 #include "pe/ast.hpp"
+#include "pe/mem.hpp"
 #include "id_store.hpp"
 
 namespace pe {
@@ -119,6 +120,7 @@ Void ast_add_sprite_slot(Ast* ast, AstSpriteId id) noexcept { if (ast_sprite_liv
 Void ast_set_main_sprite(Ast* ast, AstSpriteId id) noexcept { if (ast != nullptr) ast->main_sprite = ast_sprite_idx(id); }
 SymId ast_class_name(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_name[ast_class_idx(id)] : SymId{}; }
 U32 ast_class_slot_count(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_slot_count[ast_class_idx(id)] : 0; }
+Void ast_set_class_slot_count(Ast* ast, AstClassId id, U32 count) noexcept { if (ast_class_live(ast, id)) ast->class_slot_count[ast_class_idx(id)] = count; }
 SymId ast_buf_name(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_name[ast_buf_idx(id)] : SymId{}; }
 U8 ast_buf_bt(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_bt[ast_buf_idx(id)] : 0; }
 U8 ast_buf_kind(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_kind[ast_buf_idx(id)] : 0; }
@@ -145,6 +147,8 @@ U8 ast_slot_bt(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast
 I64 ast_slot_init_data(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_init_data[ast_slot_idx(id)] : 0; }
 U8 ast_slot_init_kind(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_init_kind[ast_slot_idx(id)] : 0; }
 Void ast_set_slot_sprite(Ast* ast, AstSlotId id, AstSpriteId sprite) noexcept { if (ast_slot_live(ast, id)) ast->slot_sprite[ast_slot_idx(id)] = ast_sprite_idx(sprite); }
+Void ast_set_slot_class(Ast* ast, AstSlotId id, AstClassId cls) noexcept { if (ast_slot_live(ast, id)) ast->slot_class[ast_slot_idx(id)] = ast_class_idx(cls); }
+Void ast_set_slot_offset(Ast* ast, AstSlotId id, U32 offset) noexcept { if (ast_slot_live(ast, id)) ast->slot_offset[ast_slot_idx(id)] = offset; }
 Void ast_set_slot_type(Ast* ast, AstSlotId id, U8 type) noexcept { if (ast_slot_live(ast, id)) ast->slot_type[ast_slot_idx(id)] = type; }
 Void ast_set_slot_bt(Ast* ast, AstSlotId id, U8 bt) noexcept { if (ast_slot_live(ast, id)) ast->slot_bt[ast_slot_idx(id)] = bt; }
 Void ast_set_slot_init_data(Ast* ast, AstSlotId id, I64 data) noexcept { if (ast_slot_live(ast, id)) ast->slot_init_data[ast_slot_idx(id)] = data; }
@@ -204,6 +208,23 @@ U32 ast_prec_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->p
 AstOpPrec ast_prec_at(const Ast* ast, U32 i) noexcept { return ast == nullptr || i >= ast->prec_count ? AstOpPrec{} : ast->prec[i]; }
 U32 ast_keyword_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->keyword_count; }
 AstKeyword ast_keyword_at(const Ast* ast, U32 i) noexcept { return ast == nullptr || i >= ast->keyword_count ? AstKeyword{} : ast->keyword[i]; }
+Tok ast_keyword_tok(const Ast* ast, const Char* text, U32 len) noexcept {
+    if (ast == nullptr || text == nullptr) return Tok::Ident;
+    for (U32 i = 0; i < ast->keyword_count; ++i) {
+        if (mem_eq(text, len, ast->keyword[i].text, cstr_len(ast->keyword[i].text))) return ast->keyword[i].tok;
+    }
+    return Tok::Ident;
+}
+Bool ast_find_prec(const Ast* ast, Tok tok, AstOpPrec* out) noexcept {
+    if (ast == nullptr || out == nullptr) return false;
+    for (U32 i = 0; i < ast->prec_count; ++i) {
+        if (ast->prec[i].tok == tok) {
+            *out = ast->prec[i];
+            return true;
+        }
+    }
+    return false;
+}
 Status ast_stmt_bits_init(IdBitSet* set, const Ast* ast) noexcept { return id_bitset_init(set, ast == nullptr ? nullptr : ast->arena, ast == nullptr ? 0 : ast->stmt_count); }
 Status ast_expr_bits_init(IdBitSet* set, const Ast* ast) noexcept { return id_bitset_init(set, ast == nullptr ? nullptr : ast->arena, ast == nullptr ? 0 : ast->expr_count); }
 Void ast_stmt_bits_mark(IdBitSet* set, AstStmtId id) noexcept { id_bitset_mark_raw(set, ast_stmt_idx(id)); }
@@ -217,7 +238,17 @@ Void ast_stmt_map_get(const IdMap* map, AstStmtId id, Void* value) noexcept { id
 Void ast_expr_map_set(IdMap* map, AstExprId id, const Void* value) noexcept { id_map_set_raw(map, ast_expr_idx(id), value); }
 Void ast_expr_map_get(const IdMap* map, AstExprId id, Void* value) noexcept { id_map_get_raw(map, ast_expr_idx(id), value); }
 AstStmtId ast_unit_stmt_first(const Ast* ast, AstStmtId begin) noexcept { return ast_stmt_live(ast, begin) ? begin : AstStmtId{}; }
-AstStmtId ast_unit_stmt_next(const Ast* ast, AstStmtId id) noexcept { return ast_next_stmt(ast, id); }
+AstStmtId ast_unit_stmt_next(const Ast* ast, AstStmtId id) noexcept {
+    AstStmtId next = ast_next_stmt(ast, id);
+    if (ast_stmt_none(next)) return AstStmtId{};
+    for (AstRoutineId r = ast_routine_first(ast); !ast_routine_none(r); r = ast_next_routine(ast, r)) {
+        if (ast_routine_entry(ast, r) == next) return AstStmtId{};
+    }
+    for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
+        if (ast_sprite_entry(ast, s) == next) return AstStmtId{};
+    }
+    return next;
+}
 Arena* ast_arena(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->arena; }
 SymTab* ast_syms(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->syms; }
 ScopeGraph* ast_names(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->names; }

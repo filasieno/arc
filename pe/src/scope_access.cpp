@@ -56,14 +56,14 @@ U8 def_kind(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph,
 U8 def_type(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_type[def_idx(id)] : 0; }
 DefTarget def_target(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_target[def_idx(id)] : DefTarget{}; }
 ScopeId scope_for_routine(const ScopeGraph* graph, AstRoutineId routine) noexcept {
-    if (graph == nullptr || graph->routine_scope == nullptr) return ScopeId{};
+    if (graph == nullptr) return ScopeId{};
     for (ScopeId s = scope_first(graph); !scope_none(s); s = scope_next(graph, s)) {
         if (graph->scope_kind[scope_idx(s)] == static_cast<U8>(ScopeKind::Routine) && unit_as_routine(graph->scope_unit[scope_idx(s)]) == routine) return s;
     }
     return ScopeId{};
 }
 ScopeId scope_for_sprite(const ScopeGraph* graph, AstSpriteId sprite) noexcept {
-    if (graph == nullptr || graph->sprite_scope == nullptr) return ScopeId{};
+    if (graph == nullptr) return ScopeId{};
     for (ScopeId s = scope_first(graph); !scope_none(s); s = scope_next(graph, s)) {
         if (graph->scope_kind[scope_idx(s)] == static_cast<U8>(ScopeKind::Sprite) && unit_as_sprite(graph->scope_unit[scope_idx(s)]) == sprite) return s;
     }

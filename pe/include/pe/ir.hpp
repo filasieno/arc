@@ -204,6 +204,12 @@ struct Atom {
 
 struct Program;
 
+struct ProgramMark {
+    IrStmtId last_stmt;
+    IrArgId last_arg;
+    IrAtomId last_atom;
+};
+
 struct Bind {
     IrSlotId slot;
     I64 value;
@@ -488,6 +494,8 @@ Void ir_sprite_map_get(const struct IdMap* map, IrSpriteId id, Void* value) noex
 Void ir_routine_map_set(struct IdMap* map, IrRoutineId id, const Void* value) noexcept;
 Void ir_routine_map_get(const struct IdMap* map, IrRoutineId id, Void* value) noexcept;
 Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept;
+ProgramMark program_mark(const Program* program) noexcept;
+Status program_rollback(Program* program, ProgramMark mark) noexcept;
 Void program_mark_slots_indexed(Program* program) noexcept;
 Bool program_slots_indexed(const Program* program) noexcept;
 SymTab* program_syms(const Program* program) noexcept;

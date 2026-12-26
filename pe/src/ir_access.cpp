@@ -285,6 +285,21 @@ Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 ato
     program->atom_count = atom_count;
     return Status::Ok;
 }
+ProgramMark program_mark(const Program* program) noexcept {
+    ProgramMark mark{};
+    if (program == nullptr) return mark;
+    mark.last_stmt = program->stmt_count == 0 ? IrStmtId{} : ir_stmt_from_idx(program->stmt_count - 1u);
+    mark.last_arg = program->arg_count == 0 ? IrArgId{} : ir_arg_from_idx(program->arg_count - 1u);
+    mark.last_atom = program->atom_count == 0 ? IrAtomId{} : ir_atom_from_idx(program->atom_count - 1u);
+    return mark;
+}
+Status program_rollback(Program* program, ProgramMark mark) noexcept {
+    if (program == nullptr) return Status::BadArg;
+    U32 stmt_count = ir_stmt_none(mark.last_stmt) ? 0 : ir_stmt_idx(mark.last_stmt) + 1u;
+    U32 arg_count = ir_arg_none(mark.last_arg) ? 0 : ir_arg_idx(mark.last_arg) + 1u;
+    U32 atom_count = ir_atom_none(mark.last_atom) ? 0 : ir_atom_idx(mark.last_atom) + 1u;
+    return program_truncate(program, stmt_count, arg_count, atom_count);
+}
 Void program_mark_slots_indexed(Program* program) noexcept { if (program != nullptr) program->slots_indexed = 1; }
 Bool program_slots_indexed(const Program* program) noexcept { return program != nullptr && program->slots_indexed != 0; }
 SymTab* program_syms(const Program* program) noexcept { return program == nullptr ? nullptr : program->syms; }

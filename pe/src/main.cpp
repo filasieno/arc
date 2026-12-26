@@ -134,14 +134,15 @@ static Void mark_dynamic(ArcState* state, const Char* name, Bind* binds, U32* bi
         return;
     }
     SymId pname = sym_find(program_syms(arc_program(state)), name, len);
-    for (U32 p = 0; p < main_n; ++p) {
-        IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), p);
-        SymId id = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
+    U32 p = 0;
+    for (IrParamId at = ir_sprite_value_param_first(arc_program(state), ir_main_sprite(arc_program(state))); !ir_param_none(at) && p < main_n; at = ir_sprite_value_param_next(arc_program(state), ir_main_sprite(arc_program(state)), at)) {
+        SymId id = ir_param_name(arc_program(state), at);
         if (id == pname) {
             main_args[p].op = static_cast<U8>(AbsOp::Dynamic);
             main_args[p].payload = 0;
             main_args[p].atom = program_add_local(arc_program(state), pname);
         }
+        p += 1;
     }
 }
 
@@ -181,14 +182,15 @@ int main(int argc, char** argv) {
             arc_close(state);
             return 1;
         }
-        for (U32 i = 0; i < nargs; ++i) {
-            IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), i);
-            U8 ptype = ir_param_none(at) ? static_cast<U8>(Type::Int) : ir_param_type(arc_program(state), at);
+        U32 i = 0;
+        for (IrParamId at = ir_sprite_value_param_first(arc_program(state), ir_main_sprite(arc_program(state))); !ir_param_none(at) && i < nargs; at = ir_sprite_value_param_next(arc_program(state), ir_main_sprite(arc_program(state)), at)) {
+            U8 ptype = ir_param_type(arc_program(state), at);
             if (!bind_cli_value(argv[i + 3], ptype, &args[i].data, &args[i].kind)) {
                 fprintf(stderr, "bad argument %s\n", argv[i + 3]);
                 arc_close(state);
                 return 1;
             }
+            i += 1;
         }
         Value result{};
         st = arc_run(state, args, nargs, &result);
@@ -210,11 +212,12 @@ int main(int argc, char** argv) {
             arc_close(state);
             return 1;
         }
-        for (U32 i = 0; i < main_n; ++i) {
+        U32 i = 0;
+        for (IrParamId at = ir_sprite_value_param_first(arc_program(state), ir_main_sprite(arc_program(state))); !ir_param_none(at) && i < main_n; at = ir_sprite_value_param_next(arc_program(state), ir_main_sprite(arc_program(state)), at)) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
-            IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), i);
-            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
+            SymId pname = ir_param_name(arc_program(state), at);
             main_args[i].atom = program_add_local(arc_program(state), pname);
+            i += 1;
         }
         for (int i = 3; i < argc; ++i) {
             if (cstr_eq(argv[i], "--static") && i + 1 < argc) {
@@ -248,9 +251,9 @@ int main(int argc, char** argv) {
                     }
                 } else {
                     SymId pname = sym_find(program_syms(arc_program(state)), spec, eq);
-                    for (U32 p = 0; p < main_n; ++p) {
-                        IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), p);
-                        SymId id = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
+                    U32 p = 0;
+                    for (IrParamId at = ir_sprite_value_param_first(arc_program(state), ir_main_sprite(arc_program(state))); !ir_param_none(at) && p < main_n; at = ir_sprite_value_param_next(arc_program(state), ir_main_sprite(arc_program(state)), at)) {
+                        SymId id = ir_param_name(arc_program(state), at);
                         if (id == pname) {
                             U8 ptype = ir_param_type(arc_program(state), at);
                             I64 v = 0;
@@ -265,6 +268,7 @@ int main(int argc, char** argv) {
                             main_args[p].payload = v;
                             main_args[p].atom = IrAtomId{};
                         }
+                        p += 1;
                     }
                 }
             } else if (cstr_eq(argv[i], "--dynamic") && i + 1 < argc) {
@@ -316,11 +320,12 @@ int main(int argc, char** argv) {
             arc_close(state);
             return 1;
         }
-        for (U32 i = 0; i < main_n; ++i) {
+        U32 i = 0;
+        for (IrParamId at = ir_sprite_value_param_first(arc_program(state), ir_main_sprite(arc_program(state))); !ir_param_none(at) && i < main_n; at = ir_sprite_value_param_next(arc_program(state), ir_main_sprite(arc_program(state)), at)) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
-            IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), i);
-            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
+            SymId pname = ir_param_name(arc_program(state), at);
             main_args[i].atom = program_add_local(arc_program(state), pname);
+            i += 1;
         }
         Program* residual = program_alloc(arc_arena(state));
         st = arc_specialize(state, binds, bind_n, main_args, main_n, residual);
