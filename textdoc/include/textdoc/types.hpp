@@ -23,6 +23,7 @@ struct RecordId { U32 v; };
 struct SegmentId { U32 v; };
 struct TextRootId { U32 v; };
 struct PieceId { U32 v; };
+struct PageId { U32 v; };
 
 enum class Encoding : U8 { Utf16 = 0, Utf8 = 1, Utf32 = 2 };
 enum class TextDocumentSyncKind : I32 { None = 0, Full = 1, Incremental = 2 };

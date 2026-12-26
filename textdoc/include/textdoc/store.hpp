@@ -32,5 +32,9 @@ bool store_snapshot_next(ArcState* state, TextDocId id, Version version, Chunk* 
 U32 store_edit_report_count(ArcState* state);
 EditReport store_edit_report(ArcState* state, U32 index);
 bool store_version_text_eq(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes);
+PageId store_page_id(ArcState* state, TextDocId id, Version version);
+Version store_page_version(ArcState* state, TextDocId id, Version version);
+TextRootId store_piece_root(ArcState* state, TextDocId id, Version version);
+TextRootId store_line_root(ArcState* state, TextDocId id, Version version);
 
 }

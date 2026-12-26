@@ -35,11 +35,20 @@ struct Segment {
     U8 free;
 };
 
+struct Page {
+    Version version;
+    U32 cap;
+    U64 bytes;
+    RecordId record;
+    U32 refs;
+    U8 live;
+};
+
 struct DocVer {
     Version version;
     DocForm form;
     U32 page_cap;
-    RecordId page;
+    PageId page;
     NodeId piece_root;
     NodeId line_root;
     U64 units;
@@ -75,6 +84,9 @@ struct Store {
     U32 segment_cap;
     U32* segment_free;
     U32 segment_free_count;
+    Page* pages;
+    U32 page_count;
+    U32 page_cap;
     Doc* docs;
     U32 doc_count;
     U32 doc_cap;
@@ -92,6 +104,10 @@ static U64 get_u64(const U8* p) { U64 v; memcpy(&v, p, 8); return v; }
 
 static U8* node_bytes(Store* store, NodeId id) { return store->nodes[id.v].bytes; }
 
+static U32 page_cap_for(U64 bytes);
+static void retain_record(Store* store, RecordId id);
+static void release_record(Store* store, RecordId id);
+
 static NodeId alloc_node(Store* store) {
     if (store->node_free_count > 0) {
         NodeId id{store->node_free[--store->node_free_count]};
@@ -108,6 +124,16 @@ static NodeId alloc_node(Store* store) {
     NodeId id{store->node_count++};
     memset(store->nodes[id.v].bytes, 0, kNodeBytes);
     return id;
+}
+
+static NodeId copy_node(Store* store, NodeId src) {
+    NodeId id = alloc_node(store);
+    memcpy(store->nodes[id.v].bytes, store->nodes[src.v].bytes, kNodeBytes);
+    return id;
+}
+
+static NodeId publish_root(Store* store, NodeId built) {
+    return copy_node(store, built);
 }
 
 static SegmentId alloc_segment(Store* store) {
@@ -190,6 +216,41 @@ static RecordId alloc_record(Store* store, const U8* data, U64 bytes, Version ve
     fill_line_starts(store, rec);
     store->segments[rec->segment.v].live_records++;
     return id;
+}
+
+static PageId alloc_page(Store* store, Version version, const U8* text, U64 bytes) {
+    if (store->page_count == store->page_cap) {
+        U32 cap = store->page_cap ? store->page_cap * 2 : 16;
+        Page* next = (Page*)arena_alloc(store->arena, sizeof(Page) * cap, 8);
+        if (store->pages) memcpy(next, store->pages, sizeof(Page) * store->page_count);
+        store->pages = next;
+        store->page_cap = cap;
+    }
+    PageId id{store->page_count++};
+    Page* page = &store->pages[id.v];
+    page->version = version;
+    page->cap = page_cap_for(bytes);
+    page->bytes = bytes;
+    page->record = alloc_record(store, text, bytes, version);
+    page->refs = 0;
+    page->live = 1;
+    return id;
+}
+
+static RecordId page_record(Store* store, PageId id) {
+    return store->pages[id.v].record;
+}
+
+static void retain_page(Store* store, PageId id) {
+    store->pages[id.v].refs++;
+    retain_record(store, store->pages[id.v].record);
+}
+
+static void release_page(Store* store, PageId id) {
+    Page* page = &store->pages[id.v];
+    if (page->refs > 0) page->refs--;
+    release_record(store, page->record);
+    if (page->refs == 0) page->live = 0;
 }
 
 static void retain_record(Store* store, RecordId id) {
@@ -361,20 +422,65 @@ static void collect_piece_leaves(Store* store, NodeId id, NodeId* out, U32* coun
     }
 }
 
+static void collect_piece_internals(Store* store, NodeId id, NodeId* out, U32* count) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 2) return;
+    out[(*count)++] = id;
+    for (U32 i = 0; i < n[1]; i++) {
+        collect_piece_internals(store, NodeId{get_u32(n + 16 + i * 12)}, out, count);
+    }
+}
+
+static bool piece_internal_matches(Store* store, NodeId id, const NodeId* children, U32 count) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 2 || n[1] != count) return false;
+    for (U32 i = 0; i < count; i++) {
+        if (get_u32(n + 16 + i * 12) != children[i].v) return false;
+    }
+    return true;
+}
+
+static NodeId reuse_or_build_piece_level(Store* store, const NodeId* nodes, const U64* sums, U32 count, NodeId* old_internals, U32 old_count) {
+    const U32 fan = 40;
+    if (count <= fan) {
+        for (U32 i = 0; i < old_count; i++) {
+            if (piece_internal_matches(store, old_internals[i], nodes, count)) return old_internals[i];
+        }
+        return build_piece_level(store, nodes, sums, count);
+    }
+    U32 groups = (count + fan - 1) / fan;
+    NodeId* parents = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * groups, 4);
+    U64* ps = (U64*)arena_alloc(store->arena, sizeof(U64) * groups, 8);
+    for (U32 g = 0; g < groups; g++) {
+        U32 begin = g * fan;
+        U32 n = count - begin;
+        if (n > fan) n = fan;
+        parents[g] = reuse_or_build_piece_level(store, nodes + begin, sums + begin, n, old_internals, old_count);
+        ps[g] = get_u64(node_bytes(store, parents[g]) + 8);
+    }
+    return reuse_or_build_piece_level(store, parents, ps, groups, old_internals, old_count);
+}
+
 static NodeId build_piece_tree(Store* store, const Piece* pieces, U32 count, NodeId old_root, U8 has_old) {
     const U32 leaf_cap = 15;
+    NodeId built{0};
     if (count == 0) {
         Piece empty{};
-        return make_piece_leaf(store, &empty, 0);
+        built = make_piece_leaf(store, &empty, 0);
+        return publish_root(store, built);
     }
     U32 child_count = (count + leaf_cap - 1) / leaf_cap;
     NodeId* children = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * child_count, 4);
     U64* sums = (U64*)arena_alloc(store->arena, sizeof(U64) * child_count, 8);
     NodeId* old_leaves = nullptr;
+    NodeId* old_internals = nullptr;
     U32 old_leaf_count = 0;
+    U32 old_internal_count = 0;
     if (has_old) {
         old_leaves = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * (store->node_count + 1), 4);
+        old_internals = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * (store->node_count + 1), 4);
         collect_piece_leaves(store, old_root, old_leaves, &old_leaf_count);
+        collect_piece_internals(store, old_root, old_internals, &old_internal_count);
     }
     for (U32 i = 0; i < child_count; i++) {
         U32 begin = i * leaf_cap;
@@ -392,8 +498,9 @@ static NodeId build_piece_tree(Store* store, const Piece* pieces, U32 count, Nod
         children[i] = reused.v != 0xFFFFFFFFu ? reused : make_piece_leaf(store, pieces + begin, n);
         sums[i] = get_u64(node_bytes(store, children[i]) + 8);
     }
-    if (child_count == 1) return children[0];
-    return build_piece_level(store, children, sums, child_count);
+    if (child_count == 1) built = children[0];
+    else built = reuse_or_build_piece_level(store, children, sums, child_count, old_internals ? old_internals : children, old_internal_count);
+    return publish_root(store, built);
 }
 
 static void collect_pieces(Store* store, NodeId id, Piece* out, U32* count) {
@@ -520,9 +627,96 @@ static void scan_piece_lines(Store* store, const Piece* pieces, U32 piece_count,
     *units_out = units;
 }
 
-static NodeId build_line_tree_from_leaves(Store* store, const LineLeaf* lines, U64 line_count) {
+static void collect_line_leaves(Store* store, NodeId id, NodeId* out, U32* count) {
+    U8* n = node_bytes(store, id);
+    if (n[0] == 3) {
+        out[(*count)++] = id;
+        return;
+    }
+    if (n[0] != 4) return;
+    for (U32 i = 0; i < n[1]; i++) {
+        collect_line_leaves(store, NodeId{get_u32(n + 16 + i * 16)}, out, count);
+    }
+}
+
+static void collect_line_internals(Store* store, NodeId id, NodeId* out, U32* count) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 4) return;
+    out[(*count)++] = id;
+    for (U32 i = 0; i < n[1]; i++) {
+        collect_line_internals(store, NodeId{get_u32(n + 16 + i * 16)}, out, count);
+    }
+}
+
+static bool line_leaf_matches(Store* store, NodeId id, const LineLeaf* lines, U32 count) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 3 || n[1] != count) return false;
+    for (U32 i = 0; i < count; i++) {
+        U8* e = n + 16 + i * 16;
+        if (get_u64(e) != lines[i].content || e[8] != lines[i].eol_len || e[9] != lines[i].eol0 || e[10] != lines[i].eol1) return false;
+    }
+    return true;
+}
+
+static bool line_internal_matches(Store* store, NodeId id, const NodeId* children, U32 count) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 4 || n[1] != count) return false;
+    for (U32 i = 0; i < count; i++) {
+        if (get_u32(n + 16 + i * 16) != children[i].v) return false;
+    }
+    return true;
+}
+
+static NodeId reuse_or_build_line_level(Store* store, const NodeId* nodes, const U32* line_sums, const U64* unit_sums, U32 count, NodeId* old_internals, U32 old_count) {
+    const U32 fan = 32;
+    if (count <= fan) {
+        for (U32 i = 0; i < old_count; i++) {
+            if (line_internal_matches(store, old_internals[i], nodes, count)) return old_internals[i];
+        }
+        return build_line_level(store, nodes, line_sums, unit_sums, count);
+    }
+    U32 groups = (count + fan - 1) / fan;
+    NodeId* parents = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * groups, 4);
+    U32* pl = (U32*)arena_alloc(store->arena, sizeof(U32) * groups, 4);
+    U64* pu = (U64*)arena_alloc(store->arena, sizeof(U64) * groups, 8);
+    for (U32 g = 0; g < groups; g++) {
+        U32 begin = g * fan;
+        U32 n = count - begin;
+        if (n > fan) n = fan;
+        parents[g] = reuse_or_build_line_level(store, nodes + begin, line_sums + begin, unit_sums + begin, n, old_internals, old_count);
+        U8* pn = node_bytes(store, parents[g]);
+        pl[g] = get_u32(pn + 4);
+        pu[g] = get_u64(pn + 8);
+    }
+    return reuse_or_build_line_level(store, parents, pl, pu, groups, old_internals, old_count);
+}
+
+static NodeId build_line_tree_from_leaves(Store* store, const LineLeaf* lines, U64 line_count, NodeId old_root, U8 has_old) {
     const U32 leaf_cap = 30;
-    if (line_count <= leaf_cap) return make_line_leaf(store, lines, (U32)line_count);
+    NodeId built{0};
+    NodeId* old_leaves = nullptr;
+    NodeId* old_internals = nullptr;
+    U32 old_leaf_count = 0;
+    U32 old_internal_count = 0;
+    if (has_old) {
+        old_leaves = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * (store->node_count + 1), 4);
+        old_internals = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * (store->node_count + 1), 4);
+        collect_line_leaves(store, old_root, old_leaves, &old_leaf_count);
+        collect_line_internals(store, old_root, old_internals, &old_internal_count);
+    }
+    if (line_count <= leaf_cap) {
+        NodeId reused{0xFFFFFFFFu};
+        if (has_old) {
+            for (U32 k = 0; k < old_leaf_count; k++) {
+                if (line_leaf_matches(store, old_leaves[k], lines, (U32)line_count)) {
+                    reused = old_leaves[k];
+                    break;
+                }
+            }
+        }
+        built = reused.v != 0xFFFFFFFFu ? reused : make_line_leaf(store, lines, (U32)line_count);
+        return publish_root(store, built);
+    }
     U32 child_count = (U32)((line_count + leaf_cap - 1) / leaf_cap);
     NodeId* children = (NodeId*)arena_alloc(store->arena, sizeof(NodeId) * child_count, 4);
     U32* line_sums = (U32*)arena_alloc(store->arena, sizeof(U32) * child_count, 4);
@@ -531,11 +725,21 @@ static NodeId build_line_tree_from_leaves(Store* store, const LineLeaf* lines, U
         U64 begin = (U64)c * leaf_cap;
         U32 ln = (U32)(line_count - begin);
         if (ln > leaf_cap) ln = leaf_cap;
-        children[c] = make_line_leaf(store, lines + begin, ln);
+        NodeId reused{0xFFFFFFFFu};
+        if (has_old) {
+            for (U32 k = 0; k < old_leaf_count; k++) {
+                if (line_leaf_matches(store, old_leaves[k], lines + begin, ln)) {
+                    reused = old_leaves[k];
+                    break;
+                }
+            }
+        }
+        children[c] = reused.v != 0xFFFFFFFFu ? reused : make_line_leaf(store, lines + begin, ln);
         line_sums[c] = ln;
         unit_sums[c] = get_u64(node_bytes(store, children[c]) + 8);
     }
-    return build_line_level(store, children, line_sums, unit_sums, child_count);
+    built = reuse_or_build_line_level(store, children, line_sums, unit_sums, child_count, old_internals ? old_internals : children, old_internal_count);
+    return publish_root(store, built);
 }
 
 static bool line_leaf_at(Store* store, NodeId id, U64 line, LineLeaf* out, U64* start_units) {
@@ -640,15 +844,16 @@ static U32 load_pieces(Store* store, DocVer* ver, Piece* out) {
         return count;
     }
     if (ver->form == DocForm::Empty) return 0;
-    Record* rec = &store->records[ver->page.v];
-    out[count++] = make_piece(store, ver->page, 0, (U32)rec->bytes);
+    RecordId rec_id = page_record(store, ver->page);
+    Record* rec = &store->records[rec_id.v];
+    out[count++] = make_piece(store, rec_id, 0, (U32)rec->bytes);
     return count;
 }
 
 static U64 materialize_ver(Store* store, DocVer* ver, U8* out, U64 cap) {
     if (ver->form == DocForm::Empty) return 0;
     if (ver->form == DocForm::Page) {
-        Record* rec = &store->records[ver->page.v];
+        Record* rec = &store->records[page_record(store, ver->page).v];
         U64 n = rec->bytes < cap ? rec->bytes : cap;
         memcpy(out, rec->data, n);
         return n;
@@ -672,13 +877,13 @@ static void add_report(Store* store, EditReport report) {
 
 static void retain_ver_records(Store* store, DocVer* ver, const Piece* pieces, U32 count) {
     if (ver->form == DocForm::Page || ver->form == DocForm::Empty) {
-        if (ver->form == DocForm::Page) retain_record(store, ver->page);
+        if (ver->form == DocForm::Page) retain_page(store, ver->page);
         return;
     }
     for (U32 i = 0; i < count; i++) retain_record(store, pieces[i].record);
 }
 
-static bool publish_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes, NodeId old_piece, U8 has_old) {
+static bool publish_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes, NodeId old_piece, NodeId old_line, U8 has_old) {
     if (bytes > kMaxDocBytes) return false;
     if (doc->ver_count == doc->ver_cap) {
         U32 cap = doc->ver_cap ? doc->ver_cap * 2 : 8;
@@ -701,11 +906,12 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
     if (bytes <= 4096) {
         ver->form = DocForm::Page;
         ver->page_cap = page_cap_for(bytes);
-        ver->page = alloc_record(store, text, bytes, version);
-        retain_record(store, ver->page);
-        ver->units = store->records[ver->page.v].units;
+        ver->page = alloc_page(store, version, text, bytes);
+        retain_page(store, ver->page);
+        RecordId rec = page_record(store, ver->page);
+        ver->units = store->records[rec.v].units;
         LineLeaf* lines = (LineLeaf*)arena_alloc(store->arena, sizeof(LineLeaf) * (bytes + 2), 8);
-        Piece piece = make_piece(store, ver->page, 0, (U32)bytes);
+        Piece piece = make_piece(store, rec, 0, (U32)bytes);
         U64 lc = 0;
         U64 units = 0;
         scan_piece_lines(store, &piece, 1, lines, &lc, &units);
@@ -741,21 +947,21 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
     U64 lc = 0;
     U64 units = 0;
     scan_piece_lines(store, pieces, piece_count, lines, &lc, &units);
-    ver->line_root = build_line_tree_from_leaves(store, lines, lc);
+    ver->line_root = build_line_tree_from_leaves(store, lines, lc, old_line, has_old);
     ver->line_count = lc;
     ver->units = units;
     retain_ver_records(store, ver, pieces, piece_count);
     return true;
 }
 
-static bool publish_pieces(Store* store, Doc* doc, Version version, Piece* pieces, U32 piece_count, NodeId old_piece, U8 has_old) {
+static bool publish_pieces(Store* store, Doc* doc, Version version, Piece* pieces, U32 piece_count, NodeId old_piece, NodeId old_line, U8 has_old) {
     U64 bytes = 0;
     for (U32 i = 0; i < piece_count; i++) bytes += pieces[i].end.byte - pieces[i].start.byte;
     if (bytes > kMaxDocBytes) return false;
     if (bytes <= 4096) {
         U8* flat = (U8*)arena_alloc(store->arena, bytes + 1, 1);
         materialize_pieces(store, pieces, piece_count, flat, bytes + 1);
-        return publish_text(store, doc, version, flat, bytes, old_piece, has_old);
+        return publish_text(store, doc, version, flat, bytes, old_piece, old_line, has_old);
     }
     if (doc->ver_count == doc->ver_cap) {
         U32 cap = doc->ver_cap ? doc->ver_cap * 2 : 8;
@@ -775,7 +981,7 @@ static bool publish_pieces(Store* store, Doc* doc, Version version, Piece* piece
     U64 lc = 0;
     U64 units = 0;
     scan_piece_lines(store, pieces, piece_count, lines, &lc, &units);
-    ver->line_root = build_line_tree_from_leaves(store, lines, lc);
+    ver->line_root = build_line_tree_from_leaves(store, lines, lc, old_line, has_old);
     ver->line_count = lc;
     ver->units = units;
     retain_ver_records(store, ver, pieces, piece_count);
@@ -793,7 +999,7 @@ static I64 clamp_offset_ver(Store* store, DocVer* ver, Position position) {
         if (n == 0) {
             lines[0] = LineLeaf{0, 0, 0, 0, {0, 0, 0, 0, 0}};
         } else {
-            RecordId tmp = ver->page;
+            RecordId tmp = page_record(store, ver->page);
             dummy = make_piece(store, tmp, 0, (U32)n);
             scan_piece_lines(store, &dummy, 1, lines, &lc, &units);
         }
@@ -882,7 +1088,7 @@ bool store_open(ArcState* state, TextDocId id, Version version, Encoding encodin
     doc->open = 1;
     doc->ver_count = 0;
     store->report_count = 0;
-    return publish_text(store, doc, version, decoded, n, NodeId{0}, 0);
+    return publish_text(store, doc, version, decoded, n, NodeId{0}, NodeId{0}, 0);
 }
 
 bool store_change_full(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes) {
@@ -894,8 +1100,9 @@ bool store_change_full(ArcState* state, TextDocId id, Version version, const U8*
     U64 n = utf8_decode_replace(text, bytes, decoded, bytes * 3 + 4);
     DocVer* prev = current(doc);
     add_report(store, EditReport{{{0, 0}, store_position_at(state, id, (I64)prev->units)}, prev->units, utf16_units(decoded, n), 0});
-    NodeId old = prev->form == DocForm::Tree ? prev->piece_root : NodeId{0};
-    return publish_text(store, doc, version, decoded, n, old, prev->form == DocForm::Tree);
+    NodeId old_piece = prev->form == DocForm::Tree ? prev->piece_root : NodeId{0};
+    NodeId old_line = prev->form == DocForm::Tree ? prev->line_root : NodeId{0};
+    return publish_text(store, doc, version, decoded, n, old_piece, old_line, prev->form == DocForm::Tree);
 }
 
 bool store_change_range(ArcState* state, TextDocId id, Version version, Range range, const U8* text, U64 bytes) {
@@ -947,8 +1154,9 @@ bool store_change_range(ArcState* state, TextDocId id, Version version, Range ra
         n = w;
     }
     add_report(store, EditReport{range, (U64)(end_u - start_u), utf16_units(decoded, ins), 0});
-    NodeId old = ver->form == DocForm::Tree ? ver->piece_root : NodeId{0};
-    return publish_pieces(store, doc, version, next, n, old, ver->form == DocForm::Tree);
+    NodeId old_piece = ver->form == DocForm::Tree ? ver->piece_root : NodeId{0};
+    NodeId old_line = ver->form == DocForm::Tree ? ver->line_root : NodeId{0};
+    return publish_pieces(store, doc, version, next, n, old_piece, old_line, ver->form == DocForm::Tree);
 }
 
 bool store_close(ArcState* state, TextDocId id) {
@@ -1030,7 +1238,7 @@ Position store_position_at(ArcState* state, TextDocId id, I64 offset) {
     U64 units = 0;
     if (n == 0) lines[0] = LineLeaf{0, 0, 0, 0, {0, 0, 0, 0, 0}};
     else {
-        Piece p = make_piece(store, ver->page, 0, (U32)n);
+        Piece p = make_piece(store, page_record(store, ver->page), 0, (U32)n);
         scan_piece_lines(store, &p, 1, lines, &lc, &units);
     }
     U64 start = 0;
@@ -1078,7 +1286,7 @@ Range store_line_range(ArcState* state, TextDocId id, I64 line) {
     U64 units = 0;
     if (n == 0) lines[0] = LineLeaf{0, 0, 0, 0, {0, 0, 0, 0, 0}};
     else {
-        Piece p = make_piece(store, ver->page, 0, (U32)n);
+        Piece p = make_piece(store, page_record(store, ver->page), 0, (U32)n);
         scan_piece_lines(store, &p, 1, lines, &lc, &units);
     }
     if ((U64)line >= lc) line = (I64)lc - 1;
@@ -1104,7 +1312,7 @@ U64 store_eol(ArcState* state, TextDocId id, I64 line, U8* out, U64 cap) {
         U64 units = 0;
         if (n == 0) lines[0] = LineLeaf{0, 0, 0, 0, {0, 0, 0, 0, 0}};
         else {
-            Piece p = make_piece(store, ver->page, 0, (U32)n);
+            Piece p = make_piece(store, page_record(store, ver->page), 0, (U32)n);
             scan_piece_lines(store, &p, 1, lines, &lc, &units);
         }
         leaf = lines[line];
@@ -1136,7 +1344,7 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
     for (U32 i = 0; i + 1 < doc->ver_count; i++) {
         if (doc->vers[i].live && doc->vers[i].version.v <= limit) {
             doc->vers[i].live = 0;
-            if (doc->vers[i].form == DocForm::Page) release_record(store, doc->vers[i].page);
+            if (doc->vers[i].form == DocForm::Page) release_page(store, doc->vers[i].page);
             if (doc->vers[i].form == DocForm::Tree) {
                 Piece* pieces = (Piece*)arena_alloc(store->arena, sizeof(Piece) * ver_piece_count_cap(&doc->vers[i]), 8);
                 U32 count = 0;
@@ -1235,6 +1443,31 @@ bool store_version_text_eq(ArcState* state, TextDocId id, Version version, const
     U8* cur = (U8*)arena_alloc(store->arena, bytes + 1, 1);
     materialize_ver(store, ver, cur, bytes + 1);
     return memcmp(cur, text, bytes) == 0;
+}
+
+PageId store_page_id(ArcState* state, TextDocId id, Version version) {
+    DocVer* ver = find_ver(find_doc(S(state), id), version);
+    if (!ver || ver->form != DocForm::Page) return PageId{0xFFFFFFFFu};
+    return ver->page;
+}
+
+Version store_page_version(ArcState* state, TextDocId id, Version version) {
+    Store* store = S(state);
+    DocVer* ver = find_ver(find_doc(store, id), version);
+    if (!ver || ver->form != DocForm::Page) return Version{0};
+    return store->pages[ver->page.v].version;
+}
+
+TextRootId store_piece_root(ArcState* state, TextDocId id, Version version) {
+    DocVer* ver = find_ver(find_doc(S(state), id), version);
+    if (!ver || ver->form != DocForm::Tree) return TextRootId{0xFFFFFFFFu};
+    return TextRootId{ver->piece_root.v};
+}
+
+TextRootId store_line_root(ArcState* state, TextDocId id, Version version) {
+    DocVer* ver = find_ver(find_doc(S(state), id), version);
+    if (!ver || ver->form != DocForm::Tree) return TextRootId{0xFFFFFFFFu};
+    return TextRootId{ver->line_root.v};
 }
 
 }

@@ -244,6 +244,43 @@ TEST(TextDoc, PersistenceKeepsPreviousVersion) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, EachPageIsVersioned) {
+    ArcState* state = fresh();
+    open_text(state, "abc");
+    PageId first = store_page_id(state, TextDocId{1}, Version{0});
+    EXPECT_EQ(store_page_version(state, TextDocId{1}, Version{0}).v, 0);
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"xyz", 3);
+    PageId second = store_page_id(state, TextDocId{1}, Version{1});
+    EXPECT_NE(first.v, second.v);
+    EXPECT_EQ(store_page_version(state, TextDocId{1}, Version{0}).v, 0);
+    EXPECT_EQ(store_page_version(state, TextDocId{1}, Version{1}).v, 1);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, (const U8*)"abc", 3));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, TreeRootsArePartiallyPersistent) {
+    ArcState* state = fresh();
+    char text[5000];
+    memset(text, 'a', 4999);
+    text[4999] = 0;
+    open_text(state, text);
+    TextRootId piece0 = store_piece_root(state, TextDocId{1}, Version{0});
+    TextRootId line0 = store_line_root(state, TextDocId{1}, Version{0});
+    text[0] = 'b';
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)text, 4999);
+    TextRootId piece1 = store_piece_root(state, TextDocId{1}, Version{1});
+    TextRootId line1 = store_line_root(state, TextDocId{1}, Version{1});
+    EXPECT_NE(piece0.v, piece1.v);
+    EXPECT_NE(line0.v, line1.v);
+    EXPECT_EQ(store_piece_root(state, TextDocId{1}, Version{0}).v, piece0.v);
+    EXPECT_EQ(store_line_root(state, TextDocId{1}, Version{0}).v, line0.v);
+    char old[5000];
+    memset(old, 'a', 4999);
+    old[4999] = 0;
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, (const U8*)old, 4999));
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, CollectKeepsCurrentVersion) {
     ArcState* state = fresh();
     open_text(state, "abc");
