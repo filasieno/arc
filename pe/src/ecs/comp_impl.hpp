@@ -1,40 +1,57 @@
 #pragma once
 
 #include "ecs/comp.hpp"
+#include "pe/mem.hpp"
 
 namespace pe {
 
 template<typename T>
+T* comp_data(Comp<T>* comp, EcsArena* arena) noexcept {
+    if (comp == nullptr || arena == nullptr || comp->cap == 0) return nullptr;
+    return static_cast<T*>(ecs_arena_at(arena, comp->data));
+}
+
+template<typename T>
+const T* comp_data(const Comp<T>* comp, const EcsArena* arena) noexcept {
+    if (comp == nullptr || arena == nullptr || comp->cap == 0) return nullptr;
+    return static_cast<const T*>(ecs_arena_at(arena, comp->data));
+}
+
+template<typename T>
 Status comp_init(Comp<T>* comp) noexcept {
     if (comp == nullptr) return Status::BadArg;
-    comp->data = nullptr;
+    comp->data = id_none();
     comp->cap = 0;
     return Status::Ok;
 }
 
 template<typename T>
-Status comp_grow(Comp<T>* comp, Arena* arena, U32 new_cap) noexcept {
+Status comp_grow(Comp<T>* comp, EcsArena* arena, U32 new_cap) noexcept {
     if (comp == nullptr || arena == nullptr) return Status::BadArg;
     if (new_cap <= comp->cap) return Status::Ok;
-    T* next = static_cast<T*>(arena_alloc(arena, sizeof(T) * new_cap, alignof(T) < 4 ? 4 : alignof(T)));
+    U32 off = ecs_arena_alloc(arena, sizeof(T) * new_cap, alignof(T) < 4 ? 4 : alignof(T));
+    if (off == id_none()) return Status::Full;
+    T* next = static_cast<T*>(ecs_arena_at(arena, off));
     if (next == nullptr) return Status::Full;
-    mem_set(next, 0, sizeof(T) * new_cap);
-    if (comp->data != nullptr && comp->cap != 0) mem_copy(next, comp->data, sizeof(T) * comp->cap);
-    comp->data = next;
+    const T* prev = comp_data(comp, arena);
+    if (prev != nullptr && comp->cap != 0) mem_copy(next, prev, sizeof(T) * comp->cap);
+    comp->data = off;
     comp->cap = new_cap;
     return Status::Ok;
 }
 
 template<typename T>
-T comp_get(const Comp<T>* comp, U32 index) noexcept {
-    if (comp == nullptr || comp->data == nullptr || index >= comp->cap) return T{};
-    return comp->data[index];
+T comp_get(const Comp<T>* comp, const EcsArena* arena, U32 index) noexcept {
+    const T* data = comp_data(comp, arena);
+    if (data == nullptr || index >= comp->cap) return T{};
+    return data[index];
 }
 
 template<typename T>
-Void comp_set(Comp<T>* comp, U32 index, T value) noexcept {
-    if (comp == nullptr || comp->data == nullptr || index >= comp->cap) return;
-    comp->data[index] = value;
+Void comp_set(Comp<T>* comp, EcsArena* arena, U32 index, T value) noexcept {
+    T* data = comp_data(comp, arena);
+    if (data == nullptr || index >= comp->cap) return;
+    data[index] = value;
 }
 
 } // namespace pe

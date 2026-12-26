@@ -1,7 +1,7 @@
 #pragma once
 
+#include "ecs/arena.hpp"
 #include "ecs/id.hpp"
-#include "pe/mem.hpp"
 
 namespace pe {
 
@@ -11,8 +11,8 @@ struct EntitySlot {
 
 template<TypeID T>
 struct Entity {
-    Arena* arena;
-    EntitySlot* slot;
+    EcsArena* arena;
+    U32 slot;
     U32 count;
     U32 cap;
     U32 live;
@@ -32,7 +32,13 @@ U32 slot_payload(U32 bits) noexcept;
 U32 entity_next_cap(U32 cap) noexcept;
 
 template<TypeID T>
-Status entity_init(Entity<T>* entity, Arena* arena) noexcept;
+EntitySlot* entity_slots(Entity<T>* entity) noexcept;
+
+template<TypeID T>
+const EntitySlot* entity_slots(const Entity<T>* entity) noexcept;
+
+template<TypeID T>
+Status entity_init(Entity<T>* entity, EcsArena* arena) noexcept;
 
 template<TypeID T>
 Status entity_grow(Entity<T>* entity, U32 new_cap) noexcept;

@@ -1,17 +1,23 @@
 #include "ecs/var_impl.hpp"
+#include "pe/mem.hpp"
 
 namespace pe {
 
-enum class VarSmokeEnum : U8 { A = 0 };
+U64* var_records(VarEntity* entity) noexcept {
+    if (entity == nullptr || entity->ids.arena == nullptr || entity->cap == 0) return nullptr;
+    return static_cast<U64*>(ecs_arena_at(entity->ids.arena, entity->record));
+}
 
-U32 bitsize(VarSmokeEnum) noexcept { return 1u; }
+const U64* var_records(const VarEntity* entity) noexcept {
+    if (entity == nullptr || entity->ids.arena == nullptr || entity->cap == 0) return nullptr;
+    return static_cast<const U64*>(ecs_arena_at(entity->ids.arena, entity->record));
+}
 
-
-Status var_init(VarEntity* entity, Arena* arena) noexcept {
+Status var_init(VarEntity* entity, EcsArena* arena) noexcept {
     if (entity == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(entity, 0, sizeof(VarEntity));
     if (entity_init(&entity->ids, arena) != Status::Ok) return Status::BadArg;
-    entity->record = nullptr;
+    entity->record = id_none();
     entity->cap = 0;
     return Status::Ok;
 }
@@ -20,11 +26,13 @@ Status var_grow(VarEntity* entity, U32 new_cap) noexcept {
     if (entity == nullptr || entity->ids.arena == nullptr) return Status::BadArg;
     if (new_cap <= entity->cap) return Status::Ok;
     if (entity_grow(&entity->ids, new_cap) != Status::Ok) return Status::Full;
-    U64* next = static_cast<U64*>(arena_alloc(entity->ids.arena, sizeof(U64) * new_cap, 8));
+    U32 off = ecs_arena_alloc(entity->ids.arena, sizeof(U64) * new_cap, 8);
+    if (off == id_none()) return Status::Full;
+    U64* next = static_cast<U64*>(ecs_arena_at(entity->ids.arena, off));
     if (next == nullptr) return Status::Full;
-    mem_set(next, 0, sizeof(U64) * new_cap);
-    if (entity->record != nullptr && entity->cap != 0) mem_copy(next, entity->record, sizeof(U64) * entity->cap);
-    entity->record = next;
+    const U64* prev = var_records(entity);
+    if (prev != nullptr && entity->cap != 0) mem_copy(next, prev, sizeof(U64) * entity->cap);
+    entity->record = off;
     entity->cap = new_cap;
     return Status::Ok;
 }
@@ -36,13 +44,16 @@ Id var_alloc(VarEntity* entity) noexcept {
     }
     Id id = entity_alloc(&entity->ids);
     if (is_invalid(id)) return Id{};
-    entity->record[id_index(id)] = 0;
+    U64* records = var_records(entity);
+    if (records == nullptr) return Id{};
+    records[id_index(id)] = 0;
     return id;
 }
 
 Status var_free(VarEntity* entity, Id id) noexcept {
     if (!var_live(entity, id)) return Status::BadArg;
-    entity->record[id_index(id)] = 0;
+    U64* records = var_records(entity);
+    if (records != nullptr) records[id_index(id)] = 0;
     return entity_free(&entity->ids, id);
 }
 
@@ -51,17 +62,16 @@ Bool var_live(const VarEntity* entity, Id id) noexcept {
 }
 
 U64 var_record(const VarEntity* entity, Id id) noexcept {
-    if (!var_live(entity, id) || entity->record == nullptr) return 0;
-    return entity->record[id_index(id)];
+    const U64* records = var_records(entity);
+    if (!var_live(entity, id) || records == nullptr) return 0;
+    return records[id_index(id)];
 }
 
 Status var_set_record(VarEntity* entity, Id id, U64 record) noexcept {
-    if (!var_live(entity, id) || entity->record == nullptr) return Status::BadArg;
-    entity->record[id_index(id)] = record;
+    U64* records = var_records(entity);
+    if (!var_live(entity, id) || records == nullptr) return Status::BadArg;
+    records[id_index(id)] = record;
     return Status::Ok;
 }
-
-template VarSmokeEnum var_get_enum<VarSmokeEnum>(const VarEntity* entity, Id id, U32 shift) noexcept;
-template Status var_set_enum<VarSmokeEnum>(VarEntity* entity, Id id, U32 shift, VarSmokeEnum value) noexcept;
 
 } // namespace pe

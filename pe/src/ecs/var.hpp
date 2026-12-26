@@ -2,17 +2,18 @@
 
 #include "ecs/entity.hpp"
 #include "ecs/id.hpp"
-#include "pe/mem.hpp"
 
 namespace pe {
 
 struct VarEntity {
     Entity<Id> ids;
-    U64* record;
+    U32 record;
     U32 cap;
 };
 
-Status var_init(VarEntity* entity, Arena* arena) noexcept;
+U64* var_records(VarEntity* entity) noexcept;
+const U64* var_records(const VarEntity* entity) noexcept;
+Status var_init(VarEntity* entity, EcsArena* arena) noexcept;
 Status var_grow(VarEntity* entity, U32 new_cap) noexcept;
 Id var_alloc(VarEntity* entity) noexcept;
 Status var_free(VarEntity* entity, Id id) noexcept;

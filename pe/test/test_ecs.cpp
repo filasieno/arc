@@ -1,0 +1,723 @@
+#include "ecs/ecs.hpp"
+
+#include <gtest/gtest.h>
+
+enum class TestBits : pe::U8 { Zero = 0, One = 1, Two = 2, Three = 3 };
+
+pe::U32 bitsize(TestBits) noexcept { return 2u; }
+
+namespace {
+
+struct EcsFix {
+    pe::EcsArena arena{};
+    EcsFix() { EXPECT_EQ(pe::ecs_arena_create(&arena, 1), pe::Status::Ok); }
+    ~EcsFix() { pe::ecs_arena_destroy(&arena); }
+};
+
+pe::Id make_id(pe::Entity<pe::Id>* ids) {
+    pe::Id id = pe::entity_alloc(ids);
+    EXPECT_FALSE(pe::is_invalid(id));
+    return id;
+}
+
+} // namespace
+
+TEST(EcsArena, CreateRoundsUpToFourK) {
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 1), pe::Status::Ok);
+    EXPECT_GE(arena.cap, pe::ecs_arena_min());
+    EXPECT_EQ(arena.used, 0u);
+    pe::ecs_arena_destroy(&arena);
+}
+
+TEST(EcsArena, CreateRejectsNull) {
+    EXPECT_EQ(pe::ecs_arena_create(nullptr, 4096), pe::Status::BadArg);
+}
+
+TEST(EcsArena, AllocGrowsAndKeepsOldBytes) {
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
+    pe::U32 a = pe::ecs_arena_alloc(&arena, 16, 8);
+    ASSERT_NE(a, pe::id_none());
+    pe::U8* p = static_cast<pe::U8*>(pe::ecs_arena_at(&arena, a));
+    p[0] = 9;
+    pe::Size before = arena.cap;
+    pe::U32 b = pe::ecs_arena_alloc(&arena, before, 8);
+    ASSERT_NE(b, pe::id_none());
+    EXPECT_GT(arena.cap, before);
+    p = static_cast<pe::U8*>(pe::ecs_arena_at(&arena, a));
+    EXPECT_EQ(p[0], 9);
+    pe::ecs_arena_destroy(&arena);
+}
+
+TEST(EcsArena, ResizeMovesMappingAndPreservesBytes) {
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
+    pe::U32 off = pe::ecs_arena_alloc(&arena, 8, 8);
+    pe::U8* p = static_cast<pe::U8*>(pe::ecs_arena_at(&arena, off));
+    p[0] = 42;
+    ASSERT_EQ(pe::ecs_arena_resize(&arena, 16384), pe::Status::Ok);
+    p = static_cast<pe::U8*>(pe::ecs_arena_at(&arena, off));
+    EXPECT_EQ(p[0], 42);
+    EXPECT_GE(arena.cap, 16384u);
+    pe::ecs_arena_destroy(&arena);
+}
+
+TEST(EcsArena, ResizeRejectsShrinkBelowUsed) {
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 8192), pe::Status::Ok);
+    ASSERT_NE(pe::ecs_arena_alloc(&arena, 5000, 1), pe::id_none());
+    EXPECT_EQ(pe::ecs_arena_resize(&arena, 4096), pe::Status::BadArg);
+    pe::ecs_arena_destroy(&arena);
+}
+
+TEST(EcsArena, AtRejectsBadOffset) {
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
+    EXPECT_EQ(pe::ecs_arena_at(&arena, pe::id_none()), nullptr);
+    EXPECT_EQ(pe::ecs_arena_at(&arena, 0), nullptr);
+    pe::ecs_arena_destroy(&arena);
+}
+
+TEST(EcsId, DefaultIsInvalid) {
+    pe::Id id{};
+    EXPECT_TRUE(pe::is_invalid(id));
+    EXPECT_EQ(pe::hash(id), pe::id_none());
+}
+
+TEST(EcsId, ExplicitRawConstructDoesNotConvert) {
+    pe::Id id{0x02000003u};
+    EXPECT_FALSE(pe::is_invalid(id));
+    EXPECT_EQ(pe::id_index(id), 3u);
+    EXPECT_EQ(pe::get_generation(id), 1u);
+}
+
+TEST(EcsId, PackAndOrderByIndexThenGeneration) {
+    pe::Id a = pe::id_pack(1, 1);
+    pe::Id b = pe::id_pack(1, 2);
+    pe::Id c = pe::id_pack(2, 1);
+    EXPECT_TRUE(a < b);
+    EXPECT_TRUE(b < c);
+    EXPECT_EQ(pe::compare(a, a), 0);
+    EXPECT_LT(pe::compare(pe::Id{}, a), 0);
+    EXPECT_NE(pe::hash(a), pe::hash(b));
+}
+
+TEST(EcsEntity, InitRejectsNulls) {
+    pe::Entity<pe::Id> ids{};
+    EXPECT_EQ(pe::entity_init<pe::Id>(&ids, nullptr), pe::Status::BadArg);
+    EcsFix fix;
+    EXPECT_EQ(pe::entity_init<pe::Id>(nullptr, &fix.arena), pe::Status::BadArg);
+}
+
+TEST(EcsEntity, AllocGrowsPastInitialCap) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    for (pe::U32 i = 0; i < 20; ++i) {
+        pe::Id id = make_id(&ids);
+        EXPECT_EQ(pe::id_index(id), i);
+        EXPECT_TRUE(pe::entity_live(&ids, id));
+    }
+    EXPECT_GE(ids.cap, 16u);
+}
+
+TEST(EcsEntity, FreeRejectsInvalidAndStale) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    pe::Id id = make_id(&ids);
+    EXPECT_EQ(pe::entity_free(&ids, pe::Id{}), pe::Status::BadArg);
+    ASSERT_EQ(pe::entity_free(&ids, id), pe::Status::Ok);
+    EXPECT_EQ(pe::entity_free(&ids, id), pe::Status::BadArg);
+    EXPECT_FALSE(pe::entity_live(&ids, id));
+}
+
+TEST(EcsEntity, ReuseBumpsGenerationAndDebugRejectsStale) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    pe::Id first = make_id(&ids);
+    ASSERT_EQ(pe::entity_free(&ids, first), pe::Status::Ok);
+    pe::Id second = make_id(&ids);
+    EXPECT_EQ(pe::id_index(second), pe::id_index(first));
+    EXPECT_NE(pe::get_generation(second), pe::get_generation(first));
+    EXPECT_FALSE(pe::entity_live(&ids, first));
+    EXPECT_TRUE(pe::entity_live(&ids, second));
+}
+
+TEST(EcsEntity, HandleFromIndexAndFreeSlot) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    pe::Id id = make_id(&ids);
+    EXPECT_EQ(pe::entity_handle(&ids, 0), id);
+    ASSERT_EQ(pe::entity_free(&ids, id), pe::Status::Ok);
+    EXPECT_TRUE(pe::is_invalid(pe::entity_handle(&ids, 0)));
+    EXPECT_TRUE(pe::is_invalid(pe::entity_handle(&ids, 9)));
+}
+
+TEST(EcsEntity, LiveRejectsOutOfRange) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    EXPECT_FALSE(pe::entity_live(&ids, pe::id_pack(0, 1)));
+}
+
+TEST(EcsComp, GrowGetSetAndArenaMove) {
+    EcsFix fix;
+    pe::Comp<pe::U32> comp{};
+    ASSERT_EQ(pe::comp_init(&comp), pe::Status::Ok);
+    EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 0), 0u);
+    ASSERT_EQ(pe::comp_grow(&comp, &fix.arena, 4), pe::Status::Ok);
+    pe::comp_set(&comp, &fix.arena, 2, 11u);
+    EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 2), 11u);
+    ASSERT_EQ(pe::ecs_arena_resize(&fix.arena, fix.arena.cap * 2u), pe::Status::Ok);
+    EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 2), 11u);
+    ASSERT_EQ(pe::comp_grow(&comp, &fix.arena, 64), pe::Status::Ok);
+    EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 2), 11u);
+}
+
+TEST(EcsComp, RejectsNullGrow) {
+    EXPECT_EQ(pe::comp_grow<pe::U32>(nullptr, nullptr, 4), pe::Status::BadArg);
+}
+
+TEST(EcsSparse, SetGetDeleteAndCollision) {
+    EcsFix fix;
+    pe::SparseComp<pe::U32> sparse{};
+    ASSERT_EQ(pe::sparse_init(&sparse), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, 1, 10u), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, 9, 20u), pe::Status::Ok);
+    EXPECT_TRUE(pe::sparse_has(&sparse, &fix.arena, 1));
+    EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 9, 0u), 20u);
+    ASSERT_EQ(pe::sparse_del(&sparse, &fix.arena, 1), pe::Status::Ok);
+    EXPECT_FALSE(pe::sparse_has(&sparse, &fix.arena, 1));
+    EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 9, 0u), 20u);
+    EXPECT_EQ(pe::sparse_del(&sparse, &fix.arena, 1), pe::Status::NotFound);
+}
+
+TEST(EcsSparse, RejectsNoneKey) {
+    EcsFix fix;
+    pe::SparseComp<pe::U32> sparse{};
+    ASSERT_EQ(pe::sparse_init(&sparse), pe::Status::Ok);
+    EXPECT_EQ(pe::sparse_set(&sparse, &fix.arena, pe::id_none(), 1u), pe::Status::BadArg);
+    EXPECT_FALSE(pe::sparse_has(&sparse, &fix.arena, pe::id_none()));
+}
+
+TEST(EcsSparse, GrowRehashes) {
+    EcsFix fix;
+    pe::SparseComp<pe::U32> sparse{};
+    ASSERT_EQ(pe::sparse_init(&sparse), pe::Status::Ok);
+    for (pe::U32 i = 1; i < 20; ++i) ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, i, i * 3u), pe::Status::Ok);
+    for (pe::U32 i = 1; i < 20; ++i) EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, i, 0u), i * 3u);
+}
+
+TEST(EcsVar, PacksEnumBits) {
+    EcsFix fix;
+    pe::VarEntity vars{};
+    ASSERT_EQ(pe::var_init(&vars, &fix.arena), pe::Status::Ok);
+    pe::Id id = pe::var_alloc(&vars);
+    ASSERT_FALSE(pe::is_invalid(id));
+    ASSERT_EQ(pe::var_set_enum(&vars, id, 0, TestBits::Three), pe::Status::Ok);
+    EXPECT_EQ(pe::var_get_enum<TestBits>(&vars, id, 0), TestBits::Three);
+    ASSERT_EQ(pe::var_set_enum(&vars, id, 2, TestBits::One), pe::Status::Ok);
+    EXPECT_EQ(pe::var_get_enum<TestBits>(&vars, id, 0), TestBits::Three);
+    EXPECT_EQ(pe::var_get_enum<TestBits>(&vars, id, 2), TestBits::One);
+}
+
+TEST(EcsVar, RejectsInvalidIdAndBadShift) {
+    EcsFix fix;
+    pe::VarEntity vars{};
+    ASSERT_EQ(pe::var_init(&vars, &fix.arena), pe::Status::Ok);
+    EXPECT_EQ(pe::var_set_enum(&vars, pe::Id{}, 0, TestBits::One), pe::Status::BadArg);
+    pe::Id id = pe::var_alloc(&vars);
+    EXPECT_EQ(pe::var_set_enum(&vars, id, 63, TestBits::One), pe::Status::BadArg);
+    EXPECT_EQ(pe::var_record(&vars, pe::Id{}), 0u);
+}
+
+TEST(EcsVar, RejectsOverflowingEnumShift) {
+    EcsFix fix;
+    pe::VarEntity vars{};
+    ASSERT_EQ(pe::var_init(&vars, &fix.arena), pe::Status::Ok);
+    pe::Id id = pe::var_alloc(&vars);
+    EXPECT_EQ(pe::var_set_enum(&vars, id, 0xffffffffu, TestBits::One), pe::Status::BadArg);
+}
+
+TEST(EcsVar, FreeClearsRecord) {
+    EcsFix fix;
+    pe::VarEntity vars{};
+    ASSERT_EQ(pe::var_init(&vars, &fix.arena), pe::Status::Ok);
+    pe::Id id = pe::var_alloc(&vars);
+    ASSERT_EQ(pe::var_set_record(&vars, id, 99), pe::Status::Ok);
+    ASSERT_EQ(pe::var_free(&vars, id), pe::Status::Ok);
+    EXPECT_FALSE(pe::var_live(&vars, id));
+}
+
+TEST(EcsMulti, RejectsInvalidParentOrChild) {
+    EcsFix fix;
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id child = pe::id_pack(1, 1);
+    EXPECT_EQ(pe::multi_push(&multi, pe::Id{}, child), pe::Status::BadArg);
+    EXPECT_EQ(pe::multi_push(&multi, child, pe::Id{}), pe::Status::BadArg);
+}
+
+static void fill_children(pe::Entity<pe::Id>* ids, pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent, pe::U32 n) {
+    for (pe::U32 i = 0; i < n; ++i) {
+        pe::Id child = pe::entity_alloc(ids);
+        ASSERT_EQ(pe::multi_push(multi, parent, child), pe::Status::Ok);
+    }
+}
+
+static void expect_multi_stats(const pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent) {
+    ASSERT_TRUE(pe::multi_stats_ok(multi));
+    pe::U32 count = pe::multi_count(multi, parent);
+    pe::U32 slab_live = 0;
+    for (pe::U32 kind = 1; kind <= 6; ++kind) slab_live += pe::multi_slab_stats(multi, kind).live;
+    if (count == 0) {
+        EXPECT_EQ(slab_live, 0u);
+        EXPECT_EQ(multi->leaf_stats.live, 0u);
+        EXPECT_EQ(multi->inner_stats.live, 0u);
+        return;
+    }
+    if (count <= 32u) {
+        pe::U32 kind = count <= 1u ? 1u : count <= 2u ? 2u : count <= 4u ? 3u : count <= 8u ? 4u : count <= 16u ? 5u : 6u;
+        EXPECT_EQ(pe::multi_slab_stats(multi, kind).live, 1u);
+        EXPECT_EQ(slab_live, 1u);
+        EXPECT_EQ(multi->leaf_stats.live, 0u);
+        EXPECT_EQ(multi->inner_stats.live, 0u);
+        return;
+    }
+    EXPECT_EQ(slab_live, 0u);
+    EXPECT_GE(multi->leaf_stats.live, (count + 15u) / 16u);
+    EXPECT_GE(multi->inner_stats.live, 1u);
+}
+
+TEST(EcsMulti, SlabGrowsThroughPowerOfTwoClasses) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    for (pe::U32 n = 1; n <= 32; ++n) {
+        pe::Id child = make_id(&ids);
+        ASSERT_EQ(pe::multi_push(&multi, parent, child), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
+    }
+    EXPECT_EQ(pe::multi_count(&multi, parent), 32u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    EXPECT_GE(pe::multi_slab_stats(&multi, 1).releases, 1u);
+}
+
+TEST(EcsMulti, PromoteToTreeAtThirtyThree) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 32);
+    expect_multi_stats(&multi, parent);
+    pe::Id child = make_id(&ids);
+    ASSERT_EQ(pe::multi_push(&multi, parent, child), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 33u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+    EXPECT_EQ(pe::multi_slab_stats(&multi, 6).live, 0u);
+    EXPECT_GE(pe::multi_slab_stats(&multi, 6).releases, 1u);
+}
+
+TEST(EcsMulti, InsertFrontMiddleBackOnSlab) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id a = make_id(&ids);
+    pe::Id b = make_id(&ids);
+    pe::Id c = make_id(&ids);
+    pe::Id d = make_id(&ids);
+    ASSERT_EQ(pe::multi_push(&multi, parent, b), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 0, a), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 2, d), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 2, c), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 0), a);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 1), b);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 2), c);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 3), d);
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, RemoveFrontMiddleBackOnSlab) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 5);
+    pe::Id keep0 = pe::multi_at(&multi, parent, 1);
+    pe::Id keep1 = pe::multi_at(&multi, parent, 3);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, 0), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, 3), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, 1), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 2u);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 0), keep0);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 1), keep1);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, TreeInsertFrontMiddleBackSplitsLeaves) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 40);
+    pe::Id front = make_id(&ids);
+    pe::Id mid = make_id(&ids);
+    pe::Id back = make_id(&ids);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 0, front), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 20, mid), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, pe::multi_count(&multi, parent), back), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 0), front);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 20), mid);
+    EXPECT_EQ(pe::multi_at(&multi, parent, pe::multi_count(&multi, parent) - 1u), back);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, TreeRemoveFrontMiddleBackMergesLeaves) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 48);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, 0), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, 10), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, pe::multi_count(&multi, parent) - 1u), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 45u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, DemoteTreeWhenCountFallsToThirtyTwo) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 40);
+    while (pe::multi_count(&multi, parent) > 32u) ASSERT_EQ(pe::multi_remove(&multi, parent, 0), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 32u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+    EXPECT_EQ(multi.leaf_stats.live, 0u);
+    EXPECT_EQ(multi.inner_stats.live, 0u);
+    EXPECT_GE(multi.leaf_stats.releases, 1u);
+}
+
+TEST(EcsMulti, ShrinkSlabClassOnRemove) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 9);
+    ASSERT_EQ(pe::multi_remove(&multi, parent, 8), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 8u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+    EXPECT_EQ(pe::multi_slab_stats(&multi, 5).live, 0u);
+    EXPECT_GE(pe::multi_slab_stats(&multi, 5).releases, 1u);
+}
+
+TEST(EcsMulti, ClearAndSet) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id a = make_id(&ids);
+    pe::Id b = make_id(&ids);
+    ASSERT_EQ(pe::multi_push(&multi, parent, a), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_set(&multi, parent, 0, b), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 0), b);
+    ASSERT_EQ(pe::multi_clear(&multi, parent), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 0u);
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsEntity, FreeListDrainThenFreshAlloc) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    pe::Id a = make_id(&ids);
+    pe::Id b = make_id(&ids);
+    ASSERT_EQ(pe::entity_free(&ids, a), pe::Status::Ok);
+    ASSERT_EQ(pe::entity_free(&ids, b), pe::Status::Ok);
+    pe::Id c = make_id(&ids);
+    pe::Id d = make_id(&ids);
+    EXPECT_TRUE(pe::entity_live(&ids, c));
+    EXPECT_TRUE(pe::entity_live(&ids, d));
+    pe::Id e = make_id(&ids);
+    EXPECT_TRUE(pe::entity_live(&ids, e));
+    EXPECT_EQ(ids.live, 3u);
+}
+
+TEST(EcsEntity, GenerationWrapsAndSlotStaysReusable) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    pe::Id id = make_id(&ids);
+    pe::U32 index = pe::id_index(id);
+    for (pe::U32 i = 0; i < 127; ++i) {
+        ASSERT_EQ(pe::entity_free(&ids, id), pe::Status::Ok);
+        id = make_id(&ids);
+        EXPECT_EQ(pe::id_index(id), index);
+        EXPECT_TRUE(pe::entity_live(&ids, id));
+    }
+    EXPECT_EQ(pe::get_generation(id), 1u);
+}
+
+TEST(EcsEntity, GenerationWrapsAfterMask) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    pe::Id id = make_id(&ids);
+    pe::U32 index = pe::id_index(id);
+    for (pe::U32 i = 0; i < 130; ++i) {
+        ASSERT_EQ(pe::entity_free(&ids, id), pe::Status::Ok);
+        id = make_id(&ids);
+        EXPECT_EQ(pe::id_index(id), index);
+        EXPECT_TRUE(pe::entity_live(&ids, id));
+    }
+}
+
+TEST(EcsSparse, BackwardShiftKeepsWrappedProbe) {
+    EcsFix fix;
+    pe::SparseComp<pe::U32> sparse{};
+    ASSERT_EQ(pe::sparse_init(&sparse), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_grow(&sparse, &fix.arena, 8), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, 7, 70u), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, 15, 150u), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, 23, 230u), pe::Status::Ok);
+    ASSERT_EQ(pe::sparse_del(&sparse, &fix.arena, 7), pe::Status::Ok);
+    EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 15, 0u), 150u);
+    EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 23, 0u), 230u);
+}
+
+TEST(EcsMulti, RejectsStaleParentHandle) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id child = make_id(&ids);
+    ASSERT_EQ(pe::multi_push(&multi, parent, child), pe::Status::Ok);
+    ASSERT_EQ(pe::entity_free(&ids, parent), pe::Status::Ok);
+    pe::Id reused = make_id(&ids);
+    EXPECT_EQ(pe::id_index(reused), pe::id_index(parent));
+    EXPECT_NE(pe::get_generation(reused), pe::get_generation(parent));
+    EXPECT_EQ(pe::multi_count(&multi, reused), 0u);
+    EXPECT_EQ(pe::multi_push(&multi, reused, child), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, reused), 1u);
+    expect_multi_stats(&multi, reused);
+}
+
+TEST(EcsMulti, DeepTreeSplitAndOrderedWalk) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id kids[300];
+    for (pe::U32 i = 0; i < 300; ++i) {
+        kids[i] = make_id(&ids);
+        ASSERT_EQ(pe::multi_push(&multi, parent, kids[i]), pe::Status::Ok);
+    }
+    EXPECT_EQ(pe::multi_count(&multi, parent), 300u);
+    for (pe::U32 i = 0; i < 300; ++i) EXPECT_EQ(pe::multi_at(&multi, parent, i), kids[i]);
+    pe::Id extra = make_id(&ids);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 0, extra), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 0), extra);
+    ASSERT_EQ(pe::multi_insert(&multi, parent, 150, extra), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 150), extra);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, DeepTreeRemoveFrontMiddleBack) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 300);
+    for (pe::U32 i = 0; i < 40; ++i) ASSERT_EQ(pe::multi_remove(&multi, parent, 0), pe::Status::Ok);
+    for (pe::U32 i = 0; i < 40; ++i) ASSERT_EQ(pe::multi_remove(&multi, parent, pe::multi_count(&multi, parent) / 2u), pe::Status::Ok);
+    for (pe::U32 i = 0; i < 40; ++i) ASSERT_EQ(pe::multi_remove(&multi, parent, pe::multi_count(&multi, parent) - 1u), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_count(&multi, parent), 180u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+    for (pe::U32 i = 0; i < 180; ++i) EXPECT_FALSE(pe::is_invalid(pe::multi_at(&multi, parent, i)));
+}
+
+TEST(EcsArena, RejectsNullAndZeroAlloc) {
+    EXPECT_EQ(pe::ecs_arena_alloc(nullptr, 8, 8), pe::id_none());
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
+    EXPECT_EQ(pe::ecs_arena_alloc(&arena, 0, 8), pe::id_none());
+    EXPECT_EQ(pe::ecs_arena_resize(&arena, arena.cap), pe::Status::Ok);
+    pe::ecs_arena_destroy(&arena);
+    pe::ecs_arena_destroy(nullptr);
+}
+
+TEST(EcsComp, OutOfRangeAndNoGrow) {
+    EcsFix fix;
+    pe::Comp<pe::U32> comp{};
+    ASSERT_EQ(pe::comp_init(&comp), pe::Status::Ok);
+    ASSERT_EQ(pe::comp_grow(&comp, &fix.arena, 4), pe::Status::Ok);
+    ASSERT_EQ(pe::comp_grow(&comp, &fix.arena, 2), pe::Status::Ok);
+    pe::comp_set(&comp, &fix.arena, 9, 1u);
+    EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 9), 0u);
+}
+
+TEST(EcsMulti, RepeatedTreeShrinkDoesNotLeakNodes) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 400);
+    while (pe::multi_count(&multi, parent) > 40u) ASSERT_EQ(pe::multi_remove(&multi, parent, pe::multi_count(&multi, parent) / 2u), pe::Status::Ok);
+    pe::U32 leaves = multi.leaf_used;
+    pe::U32 inners = multi.inner_used;
+    for (pe::U32 cycle = 0; cycle < 8; ++cycle) {
+        while (pe::multi_count(&multi, parent) < 400u) {
+            pe::Id child = make_id(&ids);
+            ASSERT_EQ(pe::multi_push(&multi, parent, child), pe::Status::Ok);
+        }
+        while (pe::multi_count(&multi, parent) > 40u) ASSERT_EQ(pe::multi_remove(&multi, parent, pe::multi_count(&multi, parent) / 2u), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
+    }
+    EXPECT_LE(multi.leaf_used, leaves + 8u);
+    EXPECT_LE(multi.inner_used, inners + 8u);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+}
+
+static void stress_fill(pe::Entity<pe::Id>* ids, pe::Id* order, pe::U32 n) {
+    for (pe::U32 i = 0; i < n; ++i) order[i] = make_id(ids);
+}
+
+static void stress_check_order(pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent, const pe::Id* order, pe::U32 n) {
+    ASSERT_EQ(pe::multi_count(multi, parent), n);
+    for (pe::U32 i = 0; i < n; ++i) ASSERT_EQ(pe::multi_at(multi, parent, i), order[i]);
+    expect_multi_stats(multi, parent);
+}
+
+TEST(EcsMulti, StressBackInsertRemoveTenThousand) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id order[10000];
+    stress_fill(&ids, order, 10000);
+    for (pe::U32 i = 0; i < 10000; ++i) {
+        ASSERT_EQ(pe::multi_push(&multi, parent, order[i]), pe::Status::Ok);
+        if (i == 0 || i == 31 || i == 32 || i == 999 || i == 9999) stress_check_order(&multi, parent, order, i + 1u);
+    }
+    for (pe::U32 n = 10000; n > 0; --n) {
+        ASSERT_EQ(pe::multi_remove(&multi, parent, n - 1u), pe::Status::Ok);
+        if (n == 10000 || n == 1000 || n == 33 || n == 32 || n == 1) stress_check_order(&multi, parent, order, n - 1u);
+    }
+    EXPECT_EQ(pe::multi_count(&multi, parent), 0u);
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, StressFrontInsertRemoveTenThousand) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id order[10000];
+    stress_fill(&ids, order, 10000);
+    for (pe::U32 i = 0; i < 10000; ++i) {
+        ASSERT_EQ(pe::multi_insert(&multi, parent, 0, order[9999u - i]), pe::Status::Ok);
+        if (i == 0 || i == 31 || i == 32 || i == 999 || i == 9999) {
+            pe::Id expect[10000];
+            for (pe::U32 k = 0; k <= i; ++k) expect[k] = order[9999u - i + k];
+            stress_check_order(&multi, parent, expect, i + 1u);
+        }
+    }
+    for (pe::U32 n = 10000; n > 0; --n) {
+        ASSERT_EQ(pe::multi_remove(&multi, parent, 0), pe::Status::Ok);
+        if (n == 10000 || n == 1000 || n == 33 || n == 32 || n == 1) {
+            stress_check_order(&multi, parent, order + (10000u - (n - 1u)), n - 1u);
+        }
+    }
+    EXPECT_EQ(pe::multi_count(&multi, parent), 0u);
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, StressMiddleInsertRemoveTenThousand) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id order[10000];
+    pe::Id live[10000];
+    stress_fill(&ids, order, 10000);
+    pe::U32 n = 0;
+    for (pe::U32 i = 0; i < 10000; ++i) {
+        pe::U32 at = n / 2u;
+        ASSERT_EQ(pe::multi_insert(&multi, parent, at, order[i]), pe::Status::Ok);
+        for (pe::U32 k = n; k > at; --k) live[k] = live[k - 1u];
+        live[at] = order[i];
+        n += 1;
+        if (i == 0 || i == 31 || i == 32 || i == 999 || i == 9999) stress_check_order(&multi, parent, live, n);
+    }
+    while (n > 0) {
+        pe::U32 at = n / 2u;
+        ASSERT_EQ(pe::multi_remove(&multi, parent, at), pe::Status::Ok);
+        for (pe::U32 k = at; k + 1u < n; ++k) live[k] = live[k + 1u];
+        n -= 1;
+        if (n == 9999 || n == 999 || n == 32 || n == 31 || n == 0) stress_check_order(&multi, parent, live, n);
+    }
+    expect_multi_stats(&multi, parent);
+}
+
+TEST(EcsMulti, ArenaResizeKeepsChildren) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    fill_children(&ids, &multi, parent, 12);
+    pe::Id first = pe::multi_at(&multi, parent, 0);
+    ASSERT_EQ(pe::ecs_arena_resize(&fix.arena, fix.arena.cap * 2u), pe::Status::Ok);
+    EXPECT_EQ(pe::multi_at(&multi, parent, 0), first);
+    EXPECT_TRUE(pe::multi_check(&multi, parent));
+    expect_multi_stats(&multi, parent);
+}

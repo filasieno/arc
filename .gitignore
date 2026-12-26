@@ -4,6 +4,11 @@ result
 result-*
 result-dev
 pe/src/*.o
+pe/src/ecs/*.o
+pe/build/*.gcda
+pe/build/*.gcno
+*.gcda
+*.gcno
 textdoc/build
 textdoc/oracle/node_modules
 textdoc/src/*.o

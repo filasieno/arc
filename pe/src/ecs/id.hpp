@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ecs/arena.hpp"
 #include "pe/types.hpp"
 
 #include <concepts>
@@ -8,13 +9,27 @@
 namespace pe {
 
 struct Id {
+private:
     U32 bits;
+    friend U32 id_bits(Id id) noexcept;
+    friend U32 id_index(Id id) noexcept;
+    friend U32 get_generation(Id id) noexcept;
+    friend Bool is_invalid(Id id) noexcept;
+    friend Bool operator==(Id a, Id b) noexcept;
+    friend Bool operator!=(Id a, Id b) noexcept;
+    friend Id id_pack(U32 index, U32 gen) noexcept;
+    friend Id id_pack_bits(U32 index, U32 gen) noexcept;
+public:
+    constexpr Id() : bits(id_none()) {}
+    explicit constexpr Id(U32 raw) : bits(raw) {}
 };
 
 template<typename T>
 concept TypeID = std::is_trivially_copyable_v<T>
     && sizeof(T) == sizeof(U32)
     && std::is_default_constructible_v<T>
+    && std::is_constructible_v<T, U32>
+    && !std::is_convertible_v<U32, T>
     && requires(T a, T b) {
         { T{} } -> std::same_as<T>;
         { a == b } -> std::same_as<Bool>;
@@ -53,13 +68,13 @@ template<typename T>
 T id_pack(U32 index, U32 gen) noexcept = delete;
 
 inline Id id_pack_bits(U32 index, U32 gen) noexcept {
-    Id id{};
-    id.bits = ((gen & id_gen_mask()) << id_gen_shift()) | (index & id_index_mask());
+    ecs_assert(index < id_index_none());
+    ecs_assert(gen <= id_gen_mask());
+    Id id{((gen & id_gen_mask()) << id_gen_shift()) | (index & id_index_mask())};
     return id;
 }
 
 inline U32 id_bits(Id id) noexcept { return id.bits; }
-
 inline Bool operator==(Id a, Id b) noexcept { return a.bits == b.bits; }
 inline Bool operator!=(Id a, Id b) noexcept { return a.bits != b.bits; }
 inline Bool is_invalid(Id id) noexcept { return id.bits == id_none(); }

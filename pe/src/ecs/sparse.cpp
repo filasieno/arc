@@ -4,17 +4,17 @@
 namespace pe {
 
 template Status sparse_init<U32>(SparseComp<U32>* comp) noexcept;
-template Status sparse_grow<U32>(SparseComp<U32>* comp, Arena* arena, U32 new_cap) noexcept;
-template Bool sparse_has<U32>(const SparseComp<U32>* comp, U32 key) noexcept;
-template U32 sparse_get<U32>(const SparseComp<U32>* comp, U32 key, U32 fallback) noexcept;
-template Status sparse_set<U32>(SparseComp<U32>* comp, Arena* arena, U32 key, U32 value) noexcept;
-template Status sparse_del<U32>(SparseComp<U32>* comp, U32 key) noexcept;
+template Status sparse_grow<U32>(SparseComp<U32>* comp, EcsArena* arena, U32 new_cap) noexcept;
+template Bool sparse_has<U32>(const SparseComp<U32>* comp, const EcsArena* arena, U32 key) noexcept;
+template U32 sparse_get<U32>(const SparseComp<U32>* comp, const EcsArena* arena, U32 key, U32 fallback) noexcept;
+template Status sparse_set<U32>(SparseComp<U32>* comp, EcsArena* arena, U32 key, U32 value) noexcept;
+template Status sparse_del<U32>(SparseComp<U32>* comp, EcsArena* arena, U32 key) noexcept;
 
 template Status sparse_init<MultiHead>(SparseComp<MultiHead>* comp) noexcept;
-template Status sparse_grow<MultiHead>(SparseComp<MultiHead>* comp, Arena* arena, U32 new_cap) noexcept;
-template Bool sparse_has<MultiHead>(const SparseComp<MultiHead>* comp, U32 key) noexcept;
-template MultiHead sparse_get<MultiHead>(const SparseComp<MultiHead>* comp, U32 key, MultiHead fallback) noexcept;
-template Status sparse_set<MultiHead>(SparseComp<MultiHead>* comp, Arena* arena, U32 key, MultiHead value) noexcept;
-template Status sparse_del<MultiHead>(SparseComp<MultiHead>* comp, U32 key) noexcept;
+template Status sparse_grow<MultiHead>(SparseComp<MultiHead>* comp, EcsArena* arena, U32 new_cap) noexcept;
+template Bool sparse_has<MultiHead>(const SparseComp<MultiHead>* comp, const EcsArena* arena, U32 key) noexcept;
+template MultiHead sparse_get<MultiHead>(const SparseComp<MultiHead>* comp, const EcsArena* arena, U32 key, MultiHead fallback) noexcept;
+template Status sparse_set<MultiHead>(SparseComp<MultiHead>* comp, EcsArena* arena, U32 key, MultiHead value) noexcept;
+template Status sparse_del<MultiHead>(SparseComp<MultiHead>* comp, EcsArena* arena, U32 key) noexcept;
 
 } // namespace pe

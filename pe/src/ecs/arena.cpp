@@ -1,0 +1,143 @@
+#include "ecs/arena.hpp"
+#include "pe/mem.hpp"
+
+#include <sys/mman.h>
+#include <unistd.h>
+
+#if defined(__linux__)
+#include <linux/memfd.h>
+#include <sys/syscall.h>
+#endif
+
+namespace pe {
+
+Void ecs_assert(Bool ok) noexcept {
+#if defined(PE_DEBUG)
+    if (!ok) __builtin_trap();
+#else
+    (void)ok;
+#endif
+}
+
+Size ecs_arena_align(Size value, Size align) noexcept {
+    if (align < 1) align = 1;
+    Size mask = align - 1u;
+    return (value + mask) & ~mask;
+}
+
+static Size ecs_arena_round(Size bytes) noexcept {
+    Size min = ecs_arena_min();
+    if (bytes < min) bytes = min;
+    return ecs_arena_align(bytes, min);
+}
+
+static I32 ecs_arena_memfd() noexcept {
+#if defined(__linux__)
+    I32 fd = static_cast<I32>(syscall(SYS_memfd_create, "pe-ecs", 0));
+    return fd;
+#else
+    return -1;
+#endif
+}
+
+static Void* ecs_arena_map(I32 fd, Size bytes) noexcept {
+    if (fd >= 0) {
+        if (ftruncate(fd, static_cast<off_t>(bytes)) != 0) return MAP_FAILED;
+        return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    }
+    return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+}
+
+Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept {
+    if (arena == nullptr) return Status::BadArg;
+    bytes = ecs_arena_round(bytes);
+    I32 fd = ecs_arena_memfd();
+    Void* ptr = ecs_arena_map(fd, bytes);
+    if (ptr == MAP_FAILED) {
+        if (fd >= 0) close(fd);
+        fd = -1;
+        ptr = ecs_arena_map(fd, bytes);
+    }
+    if (ptr == MAP_FAILED) return Status::Full;
+    arena->ptr = static_cast<U8*>(ptr);
+    arena->cap = bytes;
+    arena->used = 0;
+    arena->fd = fd;
+    mem_set(arena->ptr, 0, bytes);
+    return Status::Ok;
+}
+
+Void ecs_arena_destroy(EcsArena* arena) noexcept {
+    if (arena == nullptr) return;
+    if (arena->ptr != nullptr && arena->cap != 0) munmap(arena->ptr, arena->cap);
+    if (arena->fd >= 0) close(arena->fd);
+    arena->ptr = nullptr;
+    arena->cap = 0;
+    arena->used = 0;
+    arena->fd = -1;
+}
+
+Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
+    if (arena == nullptr || arena->ptr == nullptr) return Status::BadArg;
+    bytes = ecs_arena_round(bytes);
+    if (bytes == arena->cap) return Status::Ok;
+    if (bytes < arena->used) return Status::BadArg;
+    Void* next = MAP_FAILED;
+    if (arena->fd >= 0) {
+        if (ftruncate(arena->fd, static_cast<off_t>(bytes)) != 0) return Status::Full;
+        next = mremap(arena->ptr, arena->cap, bytes, MREMAP_MAYMOVE);
+        if (next == MAP_FAILED) {
+            next = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, arena->fd, 0);
+            if (next != MAP_FAILED) {
+                munmap(arena->ptr, arena->cap);
+            } else if (bytes < arena->cap) {
+                (void)ftruncate(arena->fd, static_cast<off_t>(arena->cap));
+            }
+        }
+    } else {
+        next = mremap(arena->ptr, arena->cap, bytes, MREMAP_MAYMOVE);
+        if (next == MAP_FAILED) {
+            next = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (next != MAP_FAILED) {
+                Size keep = arena->used < bytes ? arena->used : bytes;
+                mem_copy(next, arena->ptr, keep);
+                munmap(arena->ptr, arena->cap);
+            }
+        }
+    }
+    if (next == MAP_FAILED) return Status::Full;
+    arena->ptr = static_cast<U8*>(next);
+    if (bytes > arena->cap) mem_set(arena->ptr + arena->cap, 0, bytes - arena->cap);
+    arena->cap = bytes;
+    return Status::Ok;
+}
+
+U32 ecs_arena_alloc(EcsArena* arena, Size bytes, Size align) noexcept {
+    if (arena == nullptr || arena->ptr == nullptr || bytes == 0) return id_none();
+    Size start = ecs_arena_align(arena->used, align < 1 ? 1 : align);
+    Size need = start + bytes;
+    if (need > arena->cap) {
+        Size grow = arena->cap * 2u;
+        if (grow < need) grow = need;
+        if (ecs_arena_resize(arena, grow) != Status::Ok) return id_none();
+        start = ecs_arena_align(arena->used, align < 1 ? 1 : align);
+        need = start + bytes;
+        if (need > arena->cap) return id_none();
+    }
+    if (start > 0xffffffffu) return id_none();
+    arena->used = need;
+    mem_set(arena->ptr + start, 0, bytes);
+    return static_cast<U32>(start);
+}
+
+Void* ecs_arena_at(EcsArena* arena, U32 off) noexcept {
+    if (arena == nullptr || arena->ptr == nullptr || off == id_none() || off >= arena->used) return nullptr;
+    return arena->ptr + off;
+}
+
+const Void* ecs_arena_at(const EcsArena* arena, U32 off) noexcept {
+    if (arena == nullptr || arena->ptr == nullptr || off == id_none() || off >= arena->used) return nullptr;
+    return arena->ptr + off;
+}
+
+} // namespace pe
