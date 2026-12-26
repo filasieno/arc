@@ -345,9 +345,6 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
     if (ast_names(ast) == nullptr) return Status::BadArg;
     ScopeGraph* graph = ast_names(ast);
     if (scope_init(graph, ast_arena(ast)) != Status::Ok) return Status::Full;
-    graph->routine_scope = static_cast<ScopeId*>(arena_alloc(ast_arena(ast), sizeof(ScopeId) * (ast_routine_count(ast) + 1u), 4));
-    graph->sprite_scope = static_cast<ScopeId*>(arena_alloc(ast_arena(ast), sizeof(ScopeId) * (ast_sprite_count(ast) + 1u), 4));
-    if (graph->routine_scope == nullptr || graph->sprite_scope == nullptr) return Status::Full;
     graph->root = add_scope(graph, ScopeId{}, ScopeKind::Root, UnitId{});
     if (scope_none(graph->root)) return Status::Full;
 
@@ -365,7 +362,6 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
         }
         if (def_none(add_decl(graph, graph->root, ast_buf_name(ast, b), NameNs::Buffer, DeclKind::Buffer, static_cast<U8>(AstType::Buffer), def_target_buf(b)))) return Status::Full;
     }
-    U32 routine_i = 0;
     for (AstRoutineId r = ast_routine_first(ast); !ast_routine_none(r); r = ast_next_routine(ast, r)) {
         if (!def_none(scope_decl_in(graph, graph->root, ast_routine_name(ast, r), static_cast<U8>(NameNs::Routine))) || !def_none(scope_decl_in(graph, graph->root, ast_routine_name(ast, r), static_cast<U8>(NameNs::Sprite)))) {
             scope_error(error, "duplicate name");
@@ -374,12 +370,10 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
         if (def_none(add_decl(graph, graph->root, ast_routine_name(ast, r), NameNs::Routine, DeclKind::Routine, ast_routine_result(ast, r), def_target_routine(r)))) return Status::Full;
         ScopeId scope = add_scope(graph, graph->root, ScopeKind::Routine, unit_from_routine(r));
         if (scope_none(scope)) return Status::Full;
-        graph->routine_scope[routine_i++] = scope;
         for (AstParamId at = ast_routine_param_first(ast, r); !ast_param_none(at); at = ast_routine_param_next(ast, r, at)) {
             if (def_none(add_decl(graph, scope, ast_param_name(ast, at), NameNs::Value, DeclKind::Param, ast_param_type(ast, at), def_target_param(at)))) return Status::Full;
         }
     }
-    U32 sprite_i = 0;
     for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
         if (!def_none(scope_decl_in(graph, graph->root, ast_sprite_name(ast, s), static_cast<U8>(NameNs::Sprite))) || !def_none(scope_decl_in(graph, graph->root, ast_sprite_name(ast, s), static_cast<U8>(NameNs::Routine)))) {
             scope_error(error, "duplicate name");
@@ -388,7 +382,6 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
         if (def_none(add_decl(graph, graph->root, ast_sprite_name(ast, s), NameNs::Sprite, DeclKind::Sprite, static_cast<U8>(AstType::Frame), def_target_sprite(s)))) return Status::Full;
         ScopeId scope = add_scope(graph, graph->root, ScopeKind::Sprite, unit_from_sprite(s));
         if (scope_none(scope)) return Status::Full;
-        graph->sprite_scope[sprite_i++] = scope;
         for (AstParamId at = ast_sprite_param_first(ast, s); !ast_param_none(at); at = ast_sprite_param_next(ast, s, at)) {
             if (def_none(add_decl(graph, scope, ast_param_name(ast, at), NameNs::Value, DeclKind::Param, ast_param_type(ast, at), def_target_param(at)))) return Status::Full;
         }
@@ -401,21 +394,19 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
         }
     }
 
-    routine_i = 0;
     for (AstRoutineId r = ast_routine_first(ast); !ast_routine_none(r); r = ast_next_routine(ast, r)) {
-        Status status = declare_unit_locals(ast, ast_routine_entry(ast, r), graph->routine_scope[routine_i], error);
+        ScopeId scope = scope_for_routine(graph, r);
+        Status status = declare_unit_locals(ast, ast_routine_entry(ast, r), scope, error);
         if (status != Status::Ok) return status;
-        status = collect_unit_refs(ast, ast_routine_entry(ast, r), graph->routine_scope[routine_i]);
+        status = collect_unit_refs(ast, ast_routine_entry(ast, r), scope);
         if (status != Status::Ok) return status;
-        routine_i += 1;
     }
-    sprite_i = 0;
     for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
-        Status status = declare_unit_locals(ast, ast_sprite_entry(ast, s), graph->sprite_scope[sprite_i], error);
+        ScopeId scope = scope_for_sprite(graph, s);
+        Status status = declare_unit_locals(ast, ast_sprite_entry(ast, s), scope, error);
         if (status != Status::Ok) return status;
-        status = collect_unit_refs(ast, ast_sprite_entry(ast, s), graph->sprite_scope[sprite_i]);
+        status = collect_unit_refs(ast, ast_sprite_entry(ast, s), scope);
         if (status != Status::Ok) return status;
-        sprite_i += 1;
     }
 
     for (UseId use = use_first(graph); !use_none(use); use = use_next(graph, use)) {

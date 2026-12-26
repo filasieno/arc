@@ -166,9 +166,7 @@ struct PeKont {
     SymId dst_name;
     IrStmtId next_pc;
     IrStmtId frame_pc;
-    U32 saved_stmt;
-    U32 saved_arg;
-    U32 saved_atom;
+    ProgramMark saved_mark;
     U32 saved_share;
     IrStmtId saved_cur;
     U8 saved_jumped;
@@ -368,11 +366,6 @@ static PieceAddr pe_buf_desc_at(const Pe* pe, IrBufId buf) noexcept {
 static Void pe_set_buf_desc(Pe* pe, IrBufId buf, PieceAddr desc) noexcept {
     if (pe != nullptr && pe_map_ready(&pe->buf_desc)) ir_buf_map_set(&pe->buf_desc, buf, &desc);
 }
-static IrArgId pe_arg_at(const Program* program, IrStmtId stmt, U32 index) noexcept {
-    IrArgId at = ir_stmt_arg_first(program, stmt);
-    for (U32 i = 0; i < index && !ir_arg_none(at); ++i) at = ir_stmt_arg_next(program, stmt, at);
-    return at;
-}
 
 static SymId dst_intern(Program* dst, const Char* text, U32 len) noexcept {
     if (dst == nullptr || program_syms(dst) == nullptr || text == nullptr) return SymId{};
@@ -448,7 +441,7 @@ static PieceAddr pe_store_end(const Pe* pe) noexcept { return piece_store_end(pe
 static PieceAddr pe_addr_from_i64(I64 value) noexcept { return piece_addr_from_payload(value); }
 
 static AbsVal local_get(Pe* pe, SymId name) noexcept {
-    StoreAddr found = env_find(pe->env, pe->env_root, env_key_sym(name));
+    StoreAddr found = env_find(pe->env, pe->env_root, name);
     if (store_addr_none(found)) {
         pe->status = Status::Runtime;
         return abs_int(0);
@@ -461,7 +454,7 @@ static AbsVal local_get(Pe* pe, SymId name) noexcept {
     }
     AbsVal v = cell_abs(cell);
     if (!abs_static(v)) v.atom = pe_atom_at(pe, addr);
-    StoreAddr inst = env_find(pe->env, pe->frame_local_root, env_key_sym(name));
+    StoreAddr inst = env_find(pe->env, pe->frame_local_root, name);
     if (!store_addr_none(inst)) return abs_frame(piece_addr_payload(piece_addr_store(inst)), v.atom);
     return v;
 }
@@ -473,7 +466,7 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     if (val.op == static_cast<U8>(AbsOp::Frame)) {
         if (ir_atom_none(stored.atom)) stored.atom = program_add_local(pe->dst, dst_intern_src(pe, name));
         stored.op = static_cast<U8>(AbsOp::Dynamic);
-        if (env_insert(pe->env, pe->frame_local_root, env_key_sym(name), store_addr_piece(piece_addr_from_payload(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
+        if (env_insert(pe->env, pe->frame_local_root, name, store_addr_piece(piece_addr_from_payload(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
             pe->status = Status::Full;
             return;
         }
@@ -486,7 +479,7 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     }
     pe->piece_root = piece_next;
     pe_note_atom(pe, at, stored.atom);
-    if (env_insert(pe->env, pe->env_root, env_key_sym(name), store_addr_piece(at), &next) != Status::Ok) {
+    if (env_insert(pe->env, pe->env_root, name, store_addr_piece(at), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
@@ -498,7 +491,7 @@ static Status pe_bind_sprite_slots(Pe* pe, IrSpriteId sprite) noexcept {
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         if (ir_slot_sprite(pe->src, slot) != sprite) continue;
         EnvRoot next = env_root_none();
-        if (env_insert(pe->env, pe->env_root, env_key_slot(slot), store_addr_piece(piece_addr_add(pe->frame_base, ir_slot_offset(pe->src, slot))), &next) != Status::Ok) return Status::Full;
+        if (env_insert_slot(pe->env, pe->env_root, slot, store_addr_piece(piece_addr_add(pe->frame_base, ir_slot_offset(pe->src, slot))), &next) != Status::Ok) return Status::Full;
         pe->env_root = next;
     }
     return Status::Ok;
@@ -1094,9 +1087,6 @@ static Void emit_store_static_slots(Pe* pe) noexcept {
 
 static Void copy_slots_to_residual(Pe* pe) noexcept {
     program_mark_slots_indexed(pe->dst);
-    for (U32 s = 0; s < ir_sprite_count(pe->src); ++s) {
-        // slots are global; residual uses the same slot indices.
-    }
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         SymId sprite_name = dst_intern_src(pe, ir_sprite_name(pe->src, ir_slot_sprite(pe->src, slot)));
         SymId var_name = dst_intern_src(pe, ir_slot_name(pe->src, slot));
@@ -1185,7 +1175,7 @@ static IrSpriteId pe_reserve_sprite(Pe* pe, IrSpriteId sprite, const AbsVal* ext
     }
     SymId original = dst_intern_src(pe, ir_sprite_name(pe->src, sprite));
     SymId name = original;
-    if (ir_sprite_count(pe->dst) == 0) name = dst_intern(pe->dst, "main", 4);
+    if (ir_sprite_none(ir_sprite_first(pe->dst))) name = dst_intern(pe->dst, "main", 4);
     else if (!ir_sprite_none(program_find_sprite(pe->dst, original)) || !ir_routine_none(program_find_routine(pe->dst, original))) {
         U32 suffix = index;
         do {
@@ -1534,10 +1524,7 @@ static Void pe_begin_routine(Pe* pe, IrRoutineId routine, const AbsVal* args, U3
     finish.saved_locals = pe->local_count;
     finish.saved_head = pe->emit_head;
     finish.saved_tail = pe->emit_tail;
-    finish.saved_stmt = ir_stmt_count(pe->dst);
-    finish.saved_arg = 0;
-    for (IrArgId arg = ir_arg_first(pe->dst); !ir_arg_none(arg); arg = ir_next_arg(pe->dst, arg)) finish.saved_arg += 1;
-    finish.saved_atom = ir_atom_count(pe->dst);
+    finish.saved_mark = program_mark(pe->dst);
     finish.saved_share = pe->share_n;
     finish.saved_pred = pe->pred_label;
     finish.saved_cur = pe->cur_label;
@@ -1612,8 +1599,7 @@ static Void pe_routine_step(Pe* pe) noexcept {
     if (op == static_cast<U8>(StmtOp::Phi)) {
         AbsVal chosen = abs_int(0);
         Bool found = false;
-        for (U32 a = 0; a < ir_stmt_arg_count(pe->src, pc); ++a) {
-            IrArgId at = pe_arg_at(pe->src, pc, a);
+        for (IrArgId at = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->src, pc, at)) {
             if (ir_arg_pred(pe->src, at) == pe->pred_label) {
                 chosen = eval_src_atom(pe, ir_arg_atom(pe->src, at));
                 found = true;
@@ -2022,9 +2008,10 @@ static Void specialize_linear_stmt(Pe* pe, IrStmtId pc) noexcept {
             pe->status = Status::Full;
             return;
         }
-        for (U32 i = 0; i < argc; ++i) {
-            args[i] = eval_src_atom(pe, ir_arg_atom(pe->src, pe_arg_at(pe->src, pc, i)));
-            if (div_static_stmt(pe, pc) && !pe_safety_static(pe, pc, args[i])) return;
+        U32 i = 0;
+        for (IrArgId at = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->src, pc, at)) {
+            args[i++] = eval_src_atom(pe, ir_arg_atom(pe->src, at));
+            if (div_static_stmt(pe, pc) && !pe_safety_static(pe, pc, args[i - 1u])) return;
         }
         if (!div_static_stmt(pe, pc) || stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagResidualCall)) {
             AbsVal result = emit_residual_call(pe, routine, args, argc);
@@ -2081,8 +2068,8 @@ static Void patch_residual_phi(Pe* pe, IrStmtId src_label) noexcept {
     SymId pred_name = ir_stmt_none(pe->pred_label) ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, ir_stmt_dst(pe->src, pe->pred_label));
     IrStmtId pc = ir_stmt_next(pe->dst, pe_mapped_stmt(&pe->residual_label, src_label));
     while (!ir_stmt_none(pc) && ir_stmt_live(pe->dst, pc) && ir_stmt_op(pe->dst, pc) == static_cast<U8>(StmtOp::Phi)) {
-        for (U32 a = 0; a < ir_stmt_arg_count(pe->dst, pc); ++a) {
-            IrArgId at = pe_arg_at(pe->dst, pc, a);
+        IrArgId src_at{};
+        for (IrArgId at = ir_stmt_arg_first(pe->dst, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->dst, pc, at)) {
             if (ir_arg_pred_name(pe->dst, at) != pred_name) continue;
             IrStmtId walk = ir_stmt_next(pe->src, src_label);
             while (!ir_stmt_none(walk) && ir_stmt_live(pe->src, walk) && ir_stmt_op(pe->src, walk) != static_cast<U8>(StmtOp::Phi)) walk = ir_stmt_next(pe->src, walk);
@@ -2090,8 +2077,10 @@ static Void patch_residual_phi(Pe* pe, IrStmtId src_label) noexcept {
                 if (dst_intern_src(pe, ir_stmt_dst(pe->src, walk)) == ir_stmt_dst(pe->dst, pc)) break;
                 walk = ir_stmt_next(pe->src, walk);
             }
-            if (!ir_stmt_live(pe->src, walk) || ir_stmt_op(pe->src, walk) != static_cast<U8>(StmtOp::Phi) || a >= ir_stmt_arg_count(pe->src, walk)) continue;
-            IrAtomId src_atom = ir_arg_atom(pe->src, pe_arg_at(pe->src, walk, a));
+            src_at = ir_stmt_arg_first(pe->src, walk);
+            for (IrArgId skip = ir_stmt_arg_first(pe->dst, pc); skip != at && !ir_arg_none(src_at); skip = ir_stmt_arg_next(pe->dst, pc, skip)) src_at = ir_stmt_arg_next(pe->src, walk, src_at);
+            if (!ir_stmt_live(pe->src, walk) || ir_stmt_op(pe->src, walk) != static_cast<U8>(StmtOp::Phi) || ir_arg_none(src_at)) continue;
+            IrAtomId src_atom = ir_arg_atom(pe->src, src_at);
             IrAtomId out_atom{};
             if (ir_atom_live(pe->src, src_atom) && (ir_atom_op(pe->src, src_atom) == static_cast<U8>(AtomOp::Int) || ir_atom_op(pe->src, src_atom) == static_cast<U8>(AtomOp::Bool) || ir_atom_op(pe->src, src_atom) == static_cast<U8>(AtomOp::Float))) {
                 out_atom = program_add_atom(pe->dst, static_cast<AtomOp>(ir_atom_op(pe->src, src_atom)), ir_atom_payload(pe->src, src_atom));
@@ -2161,8 +2150,7 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
         if (op == static_cast<U8>(StmtOp::Phi)) {
             AbsVal chosen = abs_int(0);
             Bool found = false;
-            for (U32 a = 0; a < ir_stmt_arg_count(pe->src, pc); ++a) {
-                IrArgId at = pe_arg_at(pe->src, pc, a);
+            for (IrArgId at = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->src, pc, at)) {
                 if (ir_arg_pred(pe->src, at) == pe->pred_label) {
                     chosen = eval_src_atom(pe, ir_arg_atom(pe->src, at));
                     found = true;
@@ -2184,8 +2172,7 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
                 SymId dst_name = dst_intern_src(pe, ir_stmt_dst(pe->src, pc));
                 ir_set_stmt_dst(pe->dst, st, dst_name);
                 ir_set_stmt_type(pe->dst, st, ir_stmt_type(pe->src, pc));
-                for (U32 a = 0; a < ir_stmt_arg_count(pe->src, pc); ++a) {
-                    IrArgId at = pe_arg_at(pe->src, pc, a);
+                for (IrArgId at = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->src, pc, at)) {
                     IrAtomId src_atom = ir_arg_atom(pe->src, at);
                     IrAtomId out_atom{};
                     if (ir_atom_live(pe->src, src_atom) && (ir_atom_op(pe->src, src_atom) == static_cast<U8>(AtomOp::Int) || ir_atom_op(pe->src, src_atom) == static_cast<U8>(AtomOp::Bool) || ir_atom_op(pe->src, src_atom) == static_cast<U8>(AtomOp::Float))) {
@@ -2302,8 +2289,8 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             U32 argc = ir_stmt_arg_count(pe->src, pc);
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::TailFrame);
             ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, target)));
-            for (U32 i = 0; i < argc; ++i) {
-                AbsVal arg = eval_src_atom(pe, ir_arg_atom(pe->src, pe_arg_at(pe->src, pc, i)));
+            for (IrArgId at = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->src, pc, at)) {
+                AbsVal arg = eval_src_atom(pe, ir_arg_atom(pe->src, at));
                 program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, arg)));
             }
             ir_set_stmt_arg_count(pe->dst, st, argc);
@@ -2319,11 +2306,13 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
                 pe->status = Status::Full;
                 return;
             }
-            for (U32 i = 0; i < argc; ++i) {
-                extras[i] = eval_src_atom(pe, ir_arg_atom(pe->src, pe_arg_at(pe->src, pc, i)));
-                IrParamId at = ir_sprite_param_first(pe->src, sprite);
-                for (U32 skip = 0; skip < i && !ir_param_none(at); ++skip) at = ir_sprite_param_next(pe->src, sprite, at);
-                if (!div_static_param(pe, at)) extras[i] = force_dyn(pe, extras[i]);
+            U32 extra_i = 0;
+            IrParamId param = ir_sprite_param_first(pe->src, sprite);
+            for (IrArgId at = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(at); at = ir_stmt_arg_next(pe->src, pc, at)) {
+                extras[extra_i] = eval_src_atom(pe, ir_arg_atom(pe->src, at));
+                if (!div_static_param(pe, param)) extras[extra_i] = force_dyn(pe, extras[extra_i]);
+                param = ir_sprite_param_next(pe->src, sprite, param);
+                extra_i += 1;
             }
             Bool static_tail = div_static_stmt(pe, pc);
             if (stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagResidualCall) || stmt_has_flag(ir_stmt_flags(pe->src, pc), FlagGeneralize)) static_tail = false;
@@ -2418,7 +2407,7 @@ static Void kont_sprite_finish(Pe* pe, const PeKont* k) noexcept {
 
 static Void kont_routine_finish(Pe* pe, const PeKont* k) noexcept {
     if (pe->residualize) {
-        program_truncate(pe->dst, k->saved_stmt, k->saved_arg, k->saved_atom);
+        program_rollback(pe->dst, k->saved_mark);
         pe->share_n = k->saved_share;
         pe->emit_head = k->saved_head;
         pe->emit_tail = k->saved_tail;

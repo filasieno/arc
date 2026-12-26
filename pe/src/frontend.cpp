@@ -49,11 +49,7 @@ static Void set_error(Parser* p, const Char* msg) noexcept {
 }
 
 static Tok keyword(Ast* ast, const Char* s, U32 n) noexcept {
-    if (ast == nullptr) return Tok::Ident;
-    for (U32 i = 0; i < ast_keyword_count(ast); ++i) {
-        if (mem_eq(s, n, ast_keyword_at(ast, i).text, cstr_len(ast_keyword_at(ast, i).text))) return ast_keyword_at(ast, i).tok;
-    }
-    return Tok::Ident;
+    return ast_keyword_tok(ast, s, n);
 }
 
 static Void lex(Parser* p) noexcept {
@@ -185,8 +181,9 @@ static Bool name_is_local_or_param(Parser* p, SymId name) noexcept {
 
 static SymId sprite_frame_name(Parser* p) noexcept {
     if (p->unit_kind != static_cast<U8>(AstUnitKind::Sprite) || !ast_sprite_live(p->ast, p->unit_sprite)) return SymId{};
-    if (ast_sprite_param_count(p->ast, p->unit_sprite) == 0) return SymId{};
-    return ast_param_name(p->ast, ast_sprite_param_begin(p->ast, p->unit_sprite));
+    AstParamId frame = ast_sprite_param_first(p->ast, p->unit_sprite);
+    if (ast_param_none(frame)) return SymId{};
+    return ast_param_name(p->ast, frame);
 }
 
 static AstExprId make_slot_expr(Parser* p, SymId instance, SymId sprite, SymId var) noexcept {
@@ -216,15 +213,7 @@ static Bool scalar_tok(Tok tok) noexcept;
 static U8 scalar_type_of(Tok tok) noexcept;
 
 static Bool find_op(Ast* ast, Tok tok, AstOpPrec* out) noexcept {
-    if (ast == nullptr || out == nullptr) return false;
-    for (U32 i = 0; i < ast_prec_count(ast); ++i) {
-        AstOpPrec row = ast_prec_at(ast, i);
-        if (row.tok == tok) {
-            *out = row;
-            return true;
-        }
-    }
-    return false;
+    return ast_find_prec(ast, tok, out);
 }
 
 static AstExprId parse_primary(Parser* p) noexcept {
@@ -1293,7 +1282,7 @@ Status frontend_link(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
     Ast* ast = arc_ast(st);
     for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
-        if (ast_sprite_param_count(ast, s) == 0) {
+        if (ast_param_none(ast_sprite_param_first(ast, s))) {
             if (error != nullptr && error->message[0] == 0) {
                 const Char* msg = "sprite must name a sprite class";
                 U32 n = 0;
@@ -1313,7 +1302,7 @@ Status frontend_link(ArcState* st, ParseError* error) noexcept {
             return Status::Parse;
         }
         ast_set_sprite_class(ast, s, cls);
-        ast_set_param_class(ast, ast_sprite_param_begin(ast, s), cls);
+        ast_set_param_class(ast, ast_sprite_param_first(ast, s), cls);
         for (AstParamId at = ast_sprite_param_next(ast, s, ast_sprite_param_first(ast, s)); !ast_param_none(at); at = ast_sprite_param_next(ast, s, at)) {
             if (ast_param_type(ast, at) != static_cast<U8>(AstType::Frame)) continue;
             AstClassId pcls = ast_find_class(ast, ast_param_class_name(ast, at));

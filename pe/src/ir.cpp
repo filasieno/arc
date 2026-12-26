@@ -37,15 +37,15 @@ Void program_assign(Program* dst, const Program* src) noexcept {
 }
 
 IrRoutineId program_find_routine(const Program* program, SymId name) noexcept {
-    for (U32 i = 0; i < program->routine_count; ++i) {
-        if (program->routine_name[i] == name) return ir_routine_from_idx(i);
+    for (IrRoutineId i = ir_routine_first(program); !ir_routine_none(i); i = ir_next_routine(program, i)) {
+        if (ir_routine_name(program, i) == name) return i;
     }
     return IrRoutineId{};
 }
 
 IrSpriteId program_find_sprite(const Program* program, SymId name) noexcept {
-    for (U32 i = 0; i < program->sprite_count; ++i) {
-        if (program->sprite_name[i] == name) return ir_sprite_from_idx(i);
+    for (IrSpriteId i = ir_sprite_first(program); !ir_sprite_none(i); i = ir_next_sprite(program, i)) {
+        if (ir_sprite_name(program, i) == name) return i;
     }
     return IrSpriteId{};
 }
@@ -75,27 +75,27 @@ IrParamId program_sprite_value_param(const Program* program, IrSpriteId sprite, 
 }
 
 IrClassId program_find_class(const Program* program, SymId name) noexcept {
-    for (U32 i = 0; i < program->class_count; ++i) {
-        if (program->class_name[i] == name) return ir_class_from_idx(i);
+    for (IrClassId i = ir_class_first(program); !ir_class_none(i); i = ir_next_class(program, i)) {
+        if (ir_class_name(program, i) == name) return i;
     }
     return IrClassId{};
 }
 
 IrBufId program_find_buf(const Program* program, SymId name) noexcept {
-    for (U32 i = 0; i < program->buf_count; ++i) {
-        if (program->buf_name[i] == name) return ir_buf_from_idx(i);
+    for (IrBufId i = ir_buf_first(program); !ir_buf_none(i); i = ir_next_buf(program, i)) {
+        if (ir_buf_name(program, i) == name) return i;
     }
     return IrBufId{};
 }
 
 IrSlotId program_find_slot(const Program* program, SymId sprite_name, SymId var_name) noexcept {
-    for (U32 i = 0; i < program->slot_count; ++i) {
-        if (program->slot_name[i] != var_name) continue;
-        U32 owner = program->slot_sprite[i];
-        if (program->slots_indexed) {
-            if (owner < program->sprite_count && program->sprite_name[owner] == sprite_name) return ir_slot_from_idx(i);
-        } else if (sym_eq(program->slot_owner_name[i], sprite_name)) {
-            return ir_slot_from_idx(i);
+    for (IrSlotId i = ir_slot_first(program); !ir_slot_none(i); i = ir_next_slot(program, i)) {
+        if (ir_slot_name(program, i) != var_name) continue;
+        if (program_slots_indexed(program)) {
+            IrSpriteId owner = ir_slot_sprite(program, i);
+            if (ir_sprite_live(program, owner) && ir_sprite_name(program, owner) == sprite_name) return i;
+        } else if (sym_eq(ir_slot_owner_name(program, i), sprite_name)) {
+            return i;
         }
     }
     return IrSlotId{};
@@ -363,15 +363,15 @@ IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) n
 
 Status program_layout_classes(ArcState* st, Program* program) noexcept {
     if (st == nullptr || program == nullptr) return Status::BadArg;
-    for (U32 c = 0; c < program->class_count; ++c) program->class_slot_count[c] = 0;
-    for (U32 i = 0; i < program->slot_count; ++i) {
-        U32 sprite = program->slot_sprite[i];
-        if (sprite >= program->sprite_count) return Status::BadArg;
-        U32 cls = program->sprite_class[sprite];
-        if (cls >= program->class_count) return Status::BadArg;
-        program->slot_class[i] = cls;
-        program->slot_offset[i] = 1u + program->class_slot_count[cls];
-        program->class_slot_count[cls] += 1;
+    for (IrClassId c = ir_class_first(program); !ir_class_none(c); c = ir_next_class(program, c)) ir_set_class_slot_count(program, c, 0);
+    for (IrSlotId i = ir_slot_first(program); !ir_slot_none(i); i = ir_next_slot(program, i)) {
+        IrSpriteId sprite = ir_slot_sprite(program, i);
+        if (!ir_sprite_live(program, sprite)) return Status::BadArg;
+        IrClassId cls = ir_sprite_class(program, sprite);
+        if (!ir_class_live(program, cls)) return Status::BadArg;
+        ir_set_slot_class(program, i, cls);
+        ir_set_slot_offset(program, i, 1u + ir_class_slot_count(program, cls));
+        ir_set_class_slot_count(program, cls, ir_class_slot_count(program, cls) + 1u);
     }
     return Status::Ok;
 }
@@ -380,75 +380,73 @@ static Bool stmt_is_term(U8 op) noexcept { return op == static_cast<U8>(StmtOp::
 
 Status program_validate(ArcState* st, const Program* program) noexcept {
     if (st == nullptr || program == nullptr) return Status::BadArg;
-    SymId main_name = program->syms == nullptr ? SymId{} : sym_find(program->syms, "main", 4);
+    SymId main_name = program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4);
     if (sym_none(main_name)) return Status::BadArg;
     IrSpriteId main = program_find_sprite(program, main_name);
     if (ir_sprite_none(main)) return Status::BadArg;
-    if (program->main_sprite != ir_sprite_idx(main)) return Status::BadArg;
+    if (ir_main_sprite(program) != main) return Status::BadArg;
 
-    for (U32 r = 0; r < program->routine_count; ++r) {
-        if (program->routine_entry[r] == id_none() || program->routine_entry[r] >= program->stmt_count) return Status::BadArg;
-        for (U32 o = 0; o < r; ++o) {
-            if (program->routine_name[o] == program->routine_name[r]) return Status::BadArg;
+    for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
+        if (!ir_stmt_live(program, ir_routine_entry(program, r))) return Status::BadArg;
+        for (IrRoutineId o = ir_routine_first(program); o != r; o = ir_next_routine(program, o)) {
+            if (ir_routine_name(program, o) == ir_routine_name(program, r)) return Status::BadArg;
         }
     }
-    for (U32 s = 0; s < program->sprite_count; ++s) {
-        if (program->sprite_entry[s] == id_none() || program->sprite_entry[s] >= program->stmt_count) return Status::BadArg;
-        if (program->sprite_param_count[s] == 0) return Status::BadArg;
-        if (program->sprite_class[s] >= program->class_count) return Status::BadArg;
-        for (U32 o = 0; o < s; ++o) {
-            if (program->sprite_name[o] == program->sprite_name[s]) return Status::BadArg;
+    for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+        if (!ir_stmt_live(program, ir_sprite_entry(program, s))) return Status::BadArg;
+        if (ir_param_none(ir_sprite_param_first(program, s))) return Status::BadArg;
+        if (!ir_class_live(program, ir_sprite_class(program, s))) return Status::BadArg;
+        for (IrSpriteId o = ir_sprite_first(program); o != s; o = ir_next_sprite(program, o)) {
+            if (ir_sprite_name(program, o) == ir_sprite_name(program, s)) return Status::BadArg;
         }
-        if (!ir_routine_none(program_find_routine(program, program->sprite_name[s]))) return Status::BadArg;
+        if (!ir_routine_none(program_find_routine(program, ir_sprite_name(program, s)))) return Status::BadArg;
     }
-    for (U32 b = 0; b < program->buf_count; ++b) {
-        if (program->syms == nullptr || sym_none(program->buf_name[b]) || sym_none(sym_find(program->syms, sym_text(program->syms, program->buf_name[b]), sym_len(program->syms, program->buf_name[b])))) return Status::BadArg;
-        for (U32 o = 0; o < b; ++o) {
-            if (program->buf_name[o] == program->buf_name[b]) return Status::BadArg;
+    for (IrBufId b = ir_buf_first(program); !ir_buf_none(b); b = ir_next_buf(program, b)) {
+        if (program_syms(program) == nullptr || sym_none(ir_buf_name(program, b)) || sym_none(sym_find(program_syms(program), sym_text(program_syms(program), ir_buf_name(program, b)), sym_len(program_syms(program), ir_buf_name(program, b))))) return Status::BadArg;
+        for (IrBufId o = ir_buf_first(program); o != b; o = ir_next_buf(program, o)) {
+            if (ir_buf_name(program, o) == ir_buf_name(program, b)) return Status::BadArg;
         }
-        if (!ir_class_none(program_find_class(program, program->buf_name[b]))) return Status::BadArg;
-        if (!ir_routine_none(program_find_routine(program, program->buf_name[b]))) return Status::BadArg;
-        if (!ir_sprite_none(program_find_sprite(program, program->buf_name[b]))) return Status::BadArg;
+        if (!ir_class_none(program_find_class(program, ir_buf_name(program, b)))) return Status::BadArg;
+        if (!ir_routine_none(program_find_routine(program, ir_buf_name(program, b)))) return Status::BadArg;
+        if (!ir_sprite_none(program_find_sprite(program, ir_buf_name(program, b)))) return Status::BadArg;
     }
 
-    U32* routine_jobs = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->stmt_count + 1u), 4));
-    U32* sprite_jobs = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->stmt_count + 1u), 4));
-    if (routine_jobs == nullptr || sprite_jobs == nullptr) return Status::Full;
-    U32 routine_n = 0;
-    U32 sprite_n = 0;
+    IrStmtList routine_jobs{};
+    IrStmtList sprite_jobs{};
+    if (ir_stmt_list_init(&routine_jobs, program) != Status::Ok || ir_stmt_list_init(&sprite_jobs, program) != Status::Ok) return Status::Full;
 
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
-    U32* stack = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (program->stmt_count + 1u), 4));
-    if (seen == nullptr || stack == nullptr) return Status::Full;
+    IdBitSet seen{};
+    IrStmtList stack{};
+    if (ir_stmt_bits_init(&seen, program) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok) return Status::Full;
 
-    for (U32 r = 0; r < program->routine_count; ++r) {
-        mem_set(seen, 0, program->stmt_count);
-        U32 sp = 0;
-        stack[sp++] = program->routine_entry[r];
+    for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
+        id_bitset_clear(&seen);
+        ir_stmt_list_clear(&stack);
+        if (ir_stmt_list_push(&stack, ir_routine_entry(program, r)) != Status::Ok) return Status::Full;
         Bool saw_return = false;
-        while (sp != 0) {
-            U32 pc = stack[--sp];
-            if (pc == id_none() || pc >= program->stmt_count) return Status::BadArg;
-            if (seen[pc]) continue;
-            seen[pc] = 1;
-            routine_jobs[routine_n++] = pc;
-            U8 op = program->stmt_op[pc];
+        while (!ir_stmt_list_empty(&stack)) {
+            IrStmtId pc = ir_stmt_list_pop(&stack);
+            if (!ir_stmt_live(program, pc)) return Status::BadArg;
+            if (ir_stmt_bits_marked(&seen, pc)) continue;
+            ir_stmt_bits_mark(&seen, pc);
+            if (ir_stmt_list_push(&routine_jobs, pc) != Status::Ok) return Status::Full;
+            U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Return)) saw_return = true;
             if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Frame) || op == static_cast<U8>(StmtOp::Alloc)) return Status::BadArg;
             if (op == static_cast<U8>(StmtOp::Call)) {
-                if (program->stmt_c[pc] >= program->routine_count) return Status::BadArg;
-                U32 callee = program->stmt_c[pc];
-                if (program->stmt_arg_count[pc] != program->routine_param_count[callee]) return Status::BadArg;
+                IrRoutineId callee = ir_stmt_c_routine(program, pc);
+                if (!ir_routine_live(program, callee)) return Status::BadArg;
+                if (ir_stmt_arg_count(program, pc) != ir_routine_param_count(program, callee)) return Status::BadArg;
             }
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                if (program->stmt_b[pc] == id_none() || program->stmt_c[pc] == id_none()) return Status::BadArg;
-                stack[sp++] = program->stmt_b[pc];
-                stack[sp++] = program->stmt_c[pc];
+                if (ir_stmt_none(ir_stmt_b_stmt(program, pc)) || ir_stmt_none(ir_stmt_c_stmt(program, pc))) return Status::BadArg;
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Jmp)) {
-                if (program->stmt_b[pc] == id_none() || program->stmt_b[pc] >= program->stmt_count) return Status::BadArg;
-                stack[sp++] = program->stmt_b[pc];
-            } else if (program->stmt_next[pc] != id_none()) {
-                stack[sp++] = program->stmt_next[pc];
+                if (!ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) return Status::BadArg;
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+            } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             } else if (!stmt_is_term(op) && op != static_cast<U8>(StmtOp::Return)) {
                 return Status::BadArg;
             }
@@ -456,46 +454,46 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
         if (!saw_return) return Status::BadArg;
     }
 
-    for (U32 s = 0; s < program->sprite_count; ++s) {
-        mem_set(seen, 0, program->stmt_count);
-        U32 sp = 0;
-        stack[sp++] = program->sprite_entry[s];
+    for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
+        id_bitset_clear(&seen);
+        ir_stmt_list_clear(&stack);
+        if (ir_stmt_list_push(&stack, ir_sprite_entry(program, s)) != Status::Ok) return Status::Full;
         Bool saw_exit = false;
-        while (sp != 0) {
-            U32 pc = stack[--sp];
-            if (pc == id_none() || pc >= program->stmt_count) return Status::BadArg;
-            if (seen[pc]) continue;
-            seen[pc] = 1;
-            sprite_jobs[sprite_n++] = pc;
-            U8 op = program->stmt_op[pc];
+        while (!ir_stmt_list_empty(&stack)) {
+            IrStmtId pc = ir_stmt_list_pop(&stack);
+            if (!ir_stmt_live(program, pc)) return Status::BadArg;
+            if (ir_stmt_bits_marked(&seen, pc)) continue;
+            ir_stmt_bits_mark(&seen, pc);
+            if (ir_stmt_list_push(&sprite_jobs, pc) != Status::Ok) return Status::Full;
+            U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Return)) return Status::BadArg;
             if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Halt)) saw_exit = true;
             if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::Frame)) {
-                if (program->stmt_c[pc] >= program->sprite_count) return Status::BadArg;
-                U32 callee = program->stmt_c[pc];
-                if (op == static_cast<U8>(StmtOp::Frame) && program->stmt_arg_count[pc] != 0) return Status::BadArg;
-                if (op == static_cast<U8>(StmtOp::Tail) && program->stmt_arg_count[pc] != program->sprite_param_count[callee]) return Status::BadArg;
+                IrSpriteId callee = ir_stmt_c_sprite(program, pc);
+                if (!ir_sprite_live(program, callee)) return Status::BadArg;
+                if (op == static_cast<U8>(StmtOp::Frame) && ir_stmt_arg_count(program, pc) != 0) return Status::BadArg;
+                if (op == static_cast<U8>(StmtOp::Tail) && ir_stmt_arg_count(program, pc) != ir_sprite_param_count(program, callee)) return Status::BadArg;
             }
-            if (op == static_cast<U8>(StmtOp::TailFrame) && program->stmt_a[pc] >= program->atom_count) return Status::BadArg;
-            if (op == static_cast<U8>(StmtOp::Alloc) && (sym_none(program->stmt_dst[pc]) || program->stmt_c[pc] >= program->class_count)) return Status::BadArg;
-            if ((op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc)) && program->stmt_c[pc] >= program->buf_count) return Status::BadArg;
+            if (op == static_cast<U8>(StmtOp::TailFrame) && !ir_atom_live(program, ir_stmt_a_atom(program, pc))) return Status::BadArg;
+            if (op == static_cast<U8>(StmtOp::Alloc) && (sym_none(ir_stmt_dst(program, pc)) || !ir_class_live(program, ir_stmt_c_class(program, pc)))) return Status::BadArg;
+            if ((op == static_cast<U8>(StmtOp::BufAlloc) || op == static_cast<U8>(StmtOp::BufFree) || op == static_cast<U8>(StmtOp::BufRealloc)) && !ir_buf_live(program, ir_stmt_c_buf(program, pc))) return Status::BadArg;
             if (op == static_cast<U8>(StmtOp::Call)) {
-                if (program->stmt_c[pc] >= program->routine_count) return Status::BadArg;
-                U32 callee = program->stmt_c[pc];
-                if (program->stmt_arg_count[pc] != program->routine_param_count[callee]) return Status::BadArg;
+                IrRoutineId callee = ir_stmt_c_routine(program, pc);
+                if (!ir_routine_live(program, callee)) return Status::BadArg;
+                if (ir_stmt_arg_count(program, pc) != ir_routine_param_count(program, callee)) return Status::BadArg;
             }
             if (op == static_cast<U8>(StmtOp::Store)) {
-                if (program->stmt_slot[pc] >= program->slot_count) return Status::BadArg;
+                if (!ir_slot_live(program, ir_stmt_slot(program, pc))) return Status::BadArg;
             }
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
-                if (program->stmt_b[pc] == id_none() || program->stmt_c[pc] == id_none()) return Status::BadArg;
-                stack[sp++] = program->stmt_b[pc];
-                stack[sp++] = program->stmt_c[pc];
+                if (ir_stmt_none(ir_stmt_b_stmt(program, pc)) || ir_stmt_none(ir_stmt_c_stmt(program, pc))) return Status::BadArg;
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Jmp)) {
-                if (program->stmt_b[pc] == id_none() || program->stmt_b[pc] >= program->stmt_count) return Status::BadArg;
-                stack[sp++] = program->stmt_b[pc];
-            } else if (program->stmt_next[pc] != id_none()) {
-                stack[sp++] = program->stmt_next[pc];
+                if (!ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) return Status::BadArg;
+                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+            } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
+                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             } else if (op != static_cast<U8>(StmtOp::Tail) && op != static_cast<U8>(StmtOp::TailFrame) && op != static_cast<U8>(StmtOp::Halt) && op != static_cast<U8>(StmtOp::If) && op != static_cast<U8>(StmtOp::Jmp) && op != static_cast<U8>(StmtOp::Br)) {
                 return Status::BadArg;
             }
@@ -505,8 +503,6 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
 
     (void)routine_jobs;
     (void)sprite_jobs;
-    (void)routine_n;
-    (void)sprite_n;
     return Status::Ok;
 }
 

@@ -1,9 +1,7 @@
 #include "pe/api.hpp"
 #include "pe/env.hpp"
-#include "env_store.hpp"
 #include "pe/cesk.hpp"
 #include "cesk_store.hpp"
-#include "piece_store.hpp"
 #include "pe/sym.hpp"
 #include "pe/num.hpp"
 #include "pe/piece.hpp"
@@ -77,8 +75,8 @@ struct SpriteFrame {
 
 struct MachineExt {
     Cesk cesk;
-    Env env;
-    PieceTable store;
+    Env* env;
+    PieceTable* store;
     SpriteFrame* frames;
     U32 frame_count;
     U32 frame_cap;
@@ -105,11 +103,8 @@ struct MachineExt {
     U32 compact_cell_cap;
     U32* compact_map;
     U32 compact_map_cap;
-    EnvKey* env_keys;
-    U32* env_addrs;
+    EnvBind* env_binds;
     U32 env_live_cap;
-    EnvRoot* env_stack;
-    U32 env_stack_cap;
     U32 kont_peak;
     IdMap buf_desc;
     U32 buf_desc_n;
@@ -139,19 +134,25 @@ static Status grow_kont(Cesk* m, U32 need) noexcept {
     return Status::Ok;
 }
 
-static StoreAddr env_lookup_key(const Cesk* m, EnvKey key) noexcept { return env_find(&ext_of(const_cast<Cesk*>(m))->env, m->env_root, key); }
-static StoreAddr env_lookup(const Cesk* m, SymId name) noexcept { return env_lookup_key(m, env_key_sym(name)); }
+static StoreAddr env_lookup(const Cesk* m, SymId name) noexcept { return env_find(ext_of(const_cast<Cesk*>(m))->env, m->env_root, name); }
 
-static Status env_bind_key(Cesk* m, EnvKey key, StoreAddr addr) noexcept {
+static Status env_bind(Cesk* m, SymId name, StoreAddr addr) noexcept {
     EnvRoot next = env_root_none();
-    Status st = env_insert(&ext_of(m)->env, m->env_root, key, addr, &next);
+    Status st = env_insert(ext_of(m)->env, m->env_root, name, addr, &next);
     if (st != Status::Ok) return st;
     m->env_root = next;
     m->env_count += 1;
     return Status::Ok;
 }
 
-static Status env_bind(Cesk* m, SymId name, StoreAddr addr) noexcept { return env_bind_key(m, env_key_sym(name), addr); }
+static Status env_bind_slot(Cesk* m, IrSlotId slot, StoreAddr addr) noexcept {
+    EnvRoot next = env_root_none();
+    Status st = env_insert_slot(ext_of(m)->env, m->env_root, slot, addr, &next);
+    if (st != Status::Ok) return st;
+    m->env_root = next;
+    m->env_count += 1;
+    return Status::Ok;
+}
 
 static U32 cesk_store_index(StoreAddr addr) noexcept { return static_cast<U32>(piece_addr_payload(piece_addr_store(addr))); }
 
@@ -161,17 +162,17 @@ static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     Cell cell{v.data, v.kind};
     PieceRoot next{};
     PieceAddr at{};
-    Status st = piece_push(&ext_of(m)->store, m->store_root, cell, &next, &at);
+    Status st = piece_push(ext_of(m)->store, m->store_root, cell, &next, &at);
     if (st != Status::Ok) return st;
     m->store_root = next;
-    m->store_count = piece_length(&ext_of(m)->store, m->store_root);
+    m->store_count = piece_length(ext_of(m)->store, m->store_root);
     if (addr != nullptr) *addr = static_cast<U32>(piece_addr_payload(at));
     return Status::Ok;
 }
 
 static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
     Cell cell{};
-    Status st = piece_get(&ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell);
+    Status st = piece_get(ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell);
     if (st != Status::Ok) return st;
     out->data = cell.data;
     out->kind = cell.kind;
@@ -181,7 +182,7 @@ static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
 static Status store_write(Cesk* m, U32 addr, Value v) noexcept {
     Cell cell{v.data, v.kind};
     PieceRoot next{};
-    Status st = piece_set(&ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), cell, &next);
+    Status st = piece_set(ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), cell, &next);
     if (st != Status::Ok) return st;
     m->store_root = next;
     return Status::Ok;
@@ -265,66 +266,47 @@ static Status grow_compact(Cesk* m, U32 cells, U32 maps, U32 env) noexcept {
     if (env > ext->env_live_cap) {
         U32 cap = ext->env_live_cap == 0 ? 8u : ext->env_live_cap;
         while (cap < env) cap *= 2u;
-        EnvKey* keys = static_cast<EnvKey*>(arena_alloc(m->arena, sizeof(EnvKey) * cap, alignof(EnvKey)));
-        U32* addrs = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * cap, 4));
-        EnvRoot* stack = static_cast<EnvRoot*>(arena_alloc(m->arena, sizeof(EnvRoot) * cap, 4));
-        if (keys == nullptr || addrs == nullptr || stack == nullptr) return Status::Full;
-        ext->env_keys = keys;
-        ext->env_addrs = addrs;
-        ext->env_stack = stack;
+        EnvBind* binds = static_cast<EnvBind*>(arena_alloc(m->arena, sizeof(EnvBind) * cap, alignof(EnvBind)));
+        if (binds == nullptr) return Status::Full;
+        ext->env_binds = binds;
         ext->env_live_cap = cap;
-        ext->env_stack_cap = cap;
     }
     return Status::Ok;
 }
 
 static Status collect_env_root(Cesk* m, EnvRoot root, U32* count) noexcept {
     MachineExt* ext = ext_of(m);
-    U32 n = *count;
-    U32 sp = 0;
-    EnvRoot at = root;
-    while (!env_none(at) || sp != 0) {
-        while (!env_none(at)) {
-            if (!env_root_live(&ext->env, at)) return Status::Runtime;
-            if (sp >= ext->env_stack_cap) return Status::Full;
-            ext->env_stack[sp++] = at;
-            at = env_left(&ext->env, at);
-        }
-        at = ext->env_stack[--sp];
-        if (n >= ext->env_live_cap) return Status::Full;
-        ext->env_keys[n] = env_node_key(&ext->env, at);
-        ext->env_addrs[n] = cesk_store_index(env_node_addr(&ext->env, at));
-        ++n;
-        at = env_right(&ext->env, at);
-    }
-    *count = n;
+    U32 n = 0;
+    U32 room = ext->env_live_cap > *count ? ext->env_live_cap - *count : 0;
+    Status st = env_collect(ext->env, root, ext->env_binds + *count, room, &n);
+    if (st != Status::Ok) return st;
+    *count += n;
     return Status::Ok;
 }
 
-static Status snapshot_env_root(Cesk* m, EnvRoot old_root, U32 old_count, EnvKey** keys_out, U32** addrs_out, U32* count_out) noexcept {
+static Status snapshot_env_root(Cesk* m, EnvRoot old_root, U32 old_count, EnvBind** binds_out, U32* count_out) noexcept {
     MachineExt* ext = ext_of(m);
     U32 collected = 0;
     if (collect_env_root(m, old_root, &collected) != Status::Ok) return Status::Full;
-    EnvKey* keys = static_cast<EnvKey*>(arena_alloc(m->arena, sizeof(EnvKey) * (collected + 1u), alignof(EnvKey)));
-    U32* addrs = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (collected + 1u), 4));
-    if (keys == nullptr || addrs == nullptr) return Status::Full;
+    EnvBind* binds = static_cast<EnvBind*>(arena_alloc(m->arena, sizeof(EnvBind) * (collected + 1u), alignof(EnvBind)));
+    if (binds == nullptr) return Status::Full;
     for (U32 i = 0; i < collected; ++i) {
-        keys[i] = ext->env_keys[i];
-        U32 old = ext->env_addrs[i];
-        addrs[i] = old < old_count && ext->compact_map[old] != cesk_store_none ? ext->compact_map[old] : old;
+        binds[i] = ext->env_binds[i];
+        U32 old = cesk_store_index(ext->env_binds[i].addr);
+        U32 neu = old < old_count && ext->compact_map[old] != cesk_store_none ? ext->compact_map[old] : old;
+        binds[i].addr = cesk_store_addr(neu);
     }
-    *keys_out = keys;
-    *addrs_out = addrs;
+    *binds_out = binds;
     *count_out = collected;
     return Status::Ok;
 }
 
-static Status rebuild_env_from_snapshot(Cesk* m, const EnvKey* keys, const U32* addrs, U32 count, EnvRoot* new_root) noexcept {
+static Status rebuild_env_from_snapshot(Cesk* m, const EnvBind* binds, U32 count, EnvRoot* new_root) noexcept {
     MachineExt* ext = ext_of(m);
     EnvRoot root = env_root_none();
     for (U32 i = 0; i < count; ++i) {
         EnvRoot next = env_root_none();
-        if (env_insert(&ext->env, root, keys[i], cesk_store_addr(addrs[i]), &next) != Status::Ok) return Status::Full;
+        if (env_insert_bind(ext->env, root, binds[i], &next) != Status::Ok) return Status::Full;
         root = next;
     }
     *new_root = root;
@@ -357,7 +339,7 @@ static Void set_buf_desc(Cesk* m, IrBufId buf, U32 desc) noexcept {
 
 static Status compact_store(Cesk* m) noexcept {
     MachineExt* ext = ext_of(m);
-    U32 env_n = (env_count(&ext->env) + 1u) * (m->kont_count + 1u) + 8u;
+    U32 env_n = (env_count(ext->env) + 1u) * (m->kont_count + 1u) + 8u;
     if (grow_compact(m, m->store_count + env_n + 1u, m->store_count + 1u, env_n + 1u) != Status::Ok) return Status::Full;
     U32 collected = 0;
     if (collect_env_root(m, m->env_root, &collected) != Status::Ok) return Status::Full;
@@ -383,7 +365,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 neu = next;
         for (U32 i = 0; i < span && base + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(&ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = cell;
             ext->compact_map[base + i] = next;
             ++next;
@@ -440,7 +422,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 neu = next;
         for (U32 i = 0; i < len && base + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(&ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
             ext->compact_map[base + i] = next;
             ++next;
@@ -450,35 +432,33 @@ static Status compact_store(Cesk* m) noexcept {
         ++b;
     }
     for (U32 i = 0; i < collected; ++i) {
-        U32 addr = ext->env_addrs[i];
+        U32 addr = cesk_store_index(ext->env_binds[i].addr);
         if (addr >= m->store_count || ext->compact_map[addr] != cesk_store_none) continue;
         Cell cell{};
-        if (piece_get(&ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell) != Status::Ok) return Status::Runtime;
+        if (piece_get(ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell) != Status::Ok) return Status::Runtime;
         ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
         ext->compact_map[addr] = next;
         ++next;
     }
     U32 old_count = m->store_count;
     PieceRoot root{};
-    if (piece_rebuild(&ext->store, ext->compact_cells, next, &root) != Status::Ok) return Status::Full;
+    if (piece_rebuild(ext->store, ext->compact_cells, next, &root) != Status::Ok) return Status::Full;
     m->store_root = root;
     m->store_count = next;
-    EnvKey* current_keys = nullptr;
-    U32* current_addrs = nullptr;
+    EnvBind* current_binds = nullptr;
     U32 current_n = 0;
-    if (snapshot_env_root(m, m->env_root, old_count, &current_keys, &current_addrs, &current_n) != Status::Ok) return Status::Full;
-    EnvKey** kont_keys = static_cast<EnvKey**>(arena_alloc(m->arena, sizeof(EnvKey*) * (m->kont_count + 1u), alignof(EnvKey*)));
-    U32** kont_addrs = static_cast<U32**>(arena_alloc(m->arena, sizeof(U32*) * (m->kont_count + 1u), alignof(U32*)));
+    if (snapshot_env_root(m, m->env_root, old_count, &current_binds, &current_n) != Status::Ok) return Status::Full;
+    EnvBind** kont_binds = static_cast<EnvBind**>(arena_alloc(m->arena, sizeof(EnvBind*) * (m->kont_count + 1u), alignof(EnvBind*)));
     U32* kont_ns = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (m->kont_count + 1u), 4));
-    if (kont_keys == nullptr || kont_addrs == nullptr || kont_ns == nullptr) return Status::Full;
+    if (kont_binds == nullptr || kont_ns == nullptr) return Status::Full;
     for (U32 k = 0; k < m->kont_count; ++k) {
-        if (snapshot_env_root(m, m->kont[k].env_begin, old_count, &kont_keys[k], &kont_addrs[k], &kont_ns[k]) != Status::Ok) return Status::Full;
+        if (snapshot_env_root(m, m->kont[k].env_begin, old_count, &kont_binds[k], &kont_ns[k]) != Status::Ok) return Status::Full;
     }
-    ext->env.count = 0;
-    if (rebuild_env_from_snapshot(m, current_keys, current_addrs, current_n, &m->env_root) != Status::Ok) return Status::Full;
+    if (env_init(ext->env, m->arena) != Status::Ok) return Status::Full;
+    if (rebuild_env_from_snapshot(m, current_binds, current_n, &m->env_root) != Status::Ok) return Status::Full;
     m->env_count = current_n;
     for (U32 k = 0; k < m->kont_count; ++k) {
-        if (rebuild_env_from_snapshot(m, kont_keys[k], kont_addrs[k], kont_ns[k], &m->kont[k].env_begin) != Status::Ok) return Status::Full;
+        if (rebuild_env_from_snapshot(m, kont_binds[k], kont_ns[k], &m->kont[k].env_begin) != Status::Ok) return Status::Full;
         m->kont[k].env_count = kont_ns[k];
     }
     return Status::Ok;
@@ -621,7 +601,7 @@ static Bool enter_frame_instance(Cesk* m, Value frame) noexcept {
 static Status bind_sprite_slots(Cesk* m) noexcept {
     if (m->unit_kind != static_cast<U8>(UnitKind::Sprite)) return Status::Ok;
     for (IrSlotId slot = ir_sprite_slot_first(m->program, m->sprite); !ir_slot_none(slot); slot = ir_sprite_slot_next(m->program, m->sprite, slot)) {
-        if (env_bind_key(m, env_key_slot(slot), cesk_store_addr(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
+        if (env_bind_slot(m, slot, cesk_store_addr(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
@@ -1522,8 +1502,11 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     m->arena = arena;
     m->status = Status::Ok;
     m->slot_count = ir_slot_count(program);
-    if (env_init(&ext->env, arena) != Status::Ok) return Status::Full;
-    if (piece_init(&ext->store, arena) != Status::Ok) return Status::Full;
+    ext->env = env_alloc(arena);
+    ext->store = piece_alloc(arena);
+    if (ext->env == nullptr || ext->store == nullptr) return Status::Full;
+    if (env_init(ext->env, arena) != Status::Ok) return Status::Full;
+    if (piece_init(ext->store, arena) != Status::Ok) return Status::Full;
     m->env_root = env_root_none();
     m->store_root = PieceRoot{};
     IrSpriteId sprite_id = ir_main_sprite(program);

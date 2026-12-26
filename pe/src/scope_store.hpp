@@ -36,8 +36,6 @@ struct ScopeGraph {
     U8* ref_ns;
     DefId* ref_decl;
 
-    ScopeId* routine_scope;
-    ScopeId* sprite_scope;
     ScopeId root;
 };
 

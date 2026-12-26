@@ -193,27 +193,27 @@ AstArgId ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept {
     return ast_arg_from_idx(id);
 }
 
-static Bool expr_is_literal(const Ast* ast, U32 expr) noexcept {
-    if (expr >= ast->expr_count) return false;
-    U8 op = ast->expr_op[expr];
+static Bool expr_is_literal(const Ast* ast, AstExprId expr) noexcept {
+    if (!ast_expr_live(ast, expr)) return false;
+    U8 op = ast_expr_op(ast, expr);
     return op == static_cast<U8>(ExprOp::Int) || op == static_cast<U8>(ExprOp::Float);
 }
 
-static Bool fit_literal(Ast* ast, U32 expr, U8 want) noexcept {
+static Bool fit_literal(Ast* ast, AstExprId expr, U8 want) noexcept {
     if (!expr_is_literal(ast, expr)) return false;
-    if (ast->expr_type[expr] == want && ast_literal_fits(ast->expr_payload[expr], ast->expr_type[expr], want)) return true;
-    if (!ast_literal_fits(ast->expr_payload[expr], ast->expr_type[expr], want)) return false;
+    if (ast_expr_type(ast, expr) == want && ast_literal_fits(ast_expr_payload(ast, expr), ast_expr_type(ast, expr), want)) return true;
+    if (!ast_literal_fits(ast_expr_payload(ast, expr), ast_expr_type(ast, expr), want)) return false;
     if (ast_type_is_float(want)) {
-        AstValue in{ast->expr_payload[expr], ast->expr_kind[expr]};
+        AstValue in{ast_expr_payload(ast, expr), ast_expr_kind(ast, expr)};
         AstValue out{};
         if (!ast_num_cast(in, want, &out)) return false;
-        ast->expr_op[expr] = static_cast<U8>(ExprOp::Float);
-        ast->expr_payload[expr] = out.data;
-        ast->expr_kind[expr] = out.kind;
+        ast->expr_op[ast_expr_idx(expr)] = static_cast<U8>(ExprOp::Float);
+        ast_set_expr_payload(ast, expr, out.data);
+        ast->expr_kind[ast_expr_idx(expr)] = out.kind;
     } else {
-        ast->expr_kind[expr] = ast_type_kind(want);
+        ast->expr_kind[ast_expr_idx(expr)] = ast_type_kind(want);
     }
-    ast->expr_type[expr] = want;
+    ast_set_expr_type(ast, expr, want);
     return true;
 }
 
@@ -221,43 +221,43 @@ static Bool expr_is_num_tree(U8 op) noexcept {
     return op == static_cast<U8>(ExprOp::Add) || op == static_cast<U8>(ExprOp::Sub) || op == static_cast<U8>(ExprOp::Mul) || op == static_cast<U8>(ExprOp::Div) || op == static_cast<U8>(ExprOp::Mod) || op == static_cast<U8>(ExprOp::Shl) || op == static_cast<U8>(ExprOp::Shr) || op == static_cast<U8>(ExprOp::BitAnd) || op == static_cast<U8>(ExprOp::BitXor) || op == static_cast<U8>(ExprOp::BitOr);
 }
 
-static Bool fit_expr(Ast* ast, U32 expr, U8 want, U32 depth) noexcept {
-    if (expr >= ast->expr_count || depth > ast->expr_count) return false;
+static Bool fit_expr(Ast* ast, AstExprId expr, U8 want, U32 depth) noexcept {
+    if (!ast_expr_live(ast, expr) || depth > 4096u) return false;
     if (expr_is_literal(ast, expr)) return fit_literal(ast, expr, want);
-    U8 op = ast->expr_op[expr];
+    U8 op = ast_expr_op(ast, expr);
     Bool integer_tree = op == static_cast<U8>(ExprOp::Mod) || op == static_cast<U8>(ExprOp::Shl) || op == static_cast<U8>(ExprOp::Shr) || op == static_cast<U8>(ExprOp::BitAnd) || op == static_cast<U8>(ExprOp::BitXor) || op == static_cast<U8>(ExprOp::BitOr);
     if (expr_is_num_tree(op) && ast_type_is_num(want) && (!integer_tree || ast_type_is_int(want))) {
-        if (!fit_expr(ast, ast->expr_a[expr], want, depth + 1u)) return false;
-        if (!fit_expr(ast, ast->expr_b[expr], want, depth + 1u)) return false;
-        ast->expr_type[expr] = want;
+        if (!fit_expr(ast, ast_expr_a(ast, expr), want, depth + 1u)) return false;
+        if (!fit_expr(ast, ast_expr_b(ast, expr), want, depth + 1u)) return false;
+        ast_set_expr_type(ast, expr, want);
         return true;
     }
     if ((op == static_cast<U8>(ExprOp::Neg) || op == static_cast<U8>(ExprOp::Pos) || op == static_cast<U8>(ExprOp::BitNot)) && ast_type_is_num(want) && (op != static_cast<U8>(ExprOp::BitNot) || ast_type_is_int(want))) {
-        U32 inner = ast->expr_a[expr];
-        Bool signed_min = op == static_cast<U8>(ExprOp::Neg) && (want == static_cast<U8>(AstType::Int) || want == static_cast<U8>(AstType::I64)) && inner < ast->expr_count && ast->expr_op[inner] == static_cast<U8>(ExprOp::Int) && ast->expr_payload[inner] < 0 && static_cast<U64>(ast->expr_payload[inner]) == 0x8000000000000000ull;
+        AstExprId inner = ast_expr_a(ast, expr);
+        Bool signed_min = op == static_cast<U8>(ExprOp::Neg) && (want == static_cast<U8>(AstType::Int) || want == static_cast<U8>(AstType::I64)) && ast_expr_live(ast, inner) && ast_expr_op(ast, inner) == static_cast<U8>(ExprOp::Int) && ast_expr_payload(ast, inner) < 0 && static_cast<U64>(ast_expr_payload(ast, inner)) == 0x8000000000000000ull;
         if (!signed_min && !fit_expr(ast, inner, want, depth + 1u)) return false;
         if (signed_min) {
-            ast->expr_type[inner] = want;
-            ast->expr_kind[inner] = ast_type_kind(want);
+            ast_set_expr_type(ast, inner, want);
+            ast->expr_kind[ast_expr_idx(inner)] = ast_type_kind(want);
         }
-        ast->expr_type[expr] = want;
+        ast_set_expr_type(ast, expr, want);
         return true;
     }
     if (op == static_cast<U8>(ExprOp::Select)) {
-        U32 other = static_cast<U32>(ast->expr_payload[expr]);
-        if (!fit_expr(ast, ast->expr_b[expr], want, depth + 1u)) return false;
+        AstExprId other = ast_expr_select_alt(ast, expr);
+        if (!fit_expr(ast, ast_expr_b(ast, expr), want, depth + 1u)) return false;
         if (!fit_expr(ast, other, want, depth + 1u)) return false;
-        ast->expr_type[expr] = want;
+        ast_set_expr_type(ast, expr, want);
         return true;
     }
-    if (op == static_cast<U8>(ExprOp::Comma)) return fit_expr(ast, ast->expr_b[expr], want, depth + 1u);
-    return ast->expr_type[expr] == want || (want == static_cast<U8>(AstType::Addr) && ast->expr_type[expr] == static_cast<U8>(AstType::Frame));
+    if (op == static_cast<U8>(ExprOp::Comma)) return fit_expr(ast, ast_expr_b(ast, expr), want, depth + 1u);
+    return ast_expr_type(ast, expr) == want || (want == static_cast<U8>(AstType::Addr) && ast_expr_type(ast, expr) == static_cast<U8>(AstType::Frame));
 }
 
 struct NameTab {
     SymId* name;
     U8* type;
-    U32* cls;
+    AstClassId* cls;
     U32 count;
 };
 
@@ -271,7 +271,7 @@ static Bool name_get(const NameTab* tab, SymId name, U8* type) noexcept {
     return false;
 }
 
-static Bool name_get_class(const NameTab* tab, SymId name, U32* cls) noexcept {
+static Bool name_get_class(const NameTab* tab, SymId name, AstClassId* cls) noexcept {
     for (U32 i = 0; i < tab->count; ++i) {
         if (sym_eq(tab->name[i], name)) {
             *cls = tab->cls[i];
@@ -281,106 +281,103 @@ static Bool name_get_class(const NameTab* tab, SymId name, U32* cls) noexcept {
     return false;
 }
 
-static Bool slot_instance_ok(Ast* ast, U32 slot, U32 instance, const NameTab* tab, ParseError* error) noexcept {
-    if (slot >= ast->slot_count) {
+static Bool slot_instance_ok(Ast* ast, AstSlotId slot, AstExprId instance, const NameTab* tab, ParseError* error) noexcept {
+    if (!ast_slot_live(ast, slot)) {
         ast_error(error, "unknown sprite variable");
         return false;
     }
-    if (instance >= ast->expr_count || ast->expr_op[instance] != static_cast<U8>(ExprOp::Local)) {
+    if (!ast_expr_live(ast, instance) || ast_expr_op(ast, instance) != static_cast<U8>(ExprOp::Local)) {
         ast_error(error, "sprite variable must name a frame instance");
         return false;
     }
     U8 type = 0;
-    U32 cls = id_none();
-    SymId name = ast->expr_name[instance];
+    AstClassId cls{};
+    SymId name = ast_expr_name(ast, instance);
     if (!name_get(tab, name, &type) || type != static_cast<U8>(AstType::Frame) || !name_get_class(tab, name, &cls)) {
         ast_error(error, "sprite variable must name a frame instance");
         return false;
     }
-    if (cls != ast->slot_class[slot]) {
+    if (cls != ast_slot_class(ast, slot)) {
         ast_error(error, "frame instance class does not match the sprite variable");
         return false;
     }
     return true;
 }
 
-static Status type_expr(Ast* ast, U32 expr, const NameTab* tab, ParseError* error) noexcept {
-    U32* stack = static_cast<U32*>(arena_alloc(ast->arena, sizeof(U32) * (ast->expr_count + 1u), 4));
-    U8* seen = static_cast<U8*>(arena_alloc(ast->arena, ast->expr_count + 1u, 1));
-    if (stack == nullptr || seen == nullptr) return Status::Full;
-    mem_set(seen, 0, ast->expr_count);
-    U32 sp = 0;
-    if (expr != id_none()) stack[sp++] = expr;
-    while (sp != 0) {
-        U32 at = stack[sp - 1u];
-        if (at >= ast->expr_count) {
+static Status type_expr(Ast* ast, AstExprId expr, const NameTab* tab, ParseError* error) noexcept {
+    AstExprList stack{};
+    IdBitSet seen{};
+    if (ast_expr_list_init(&stack, ast) != Status::Ok || ast_expr_bits_init(&seen, ast) != Status::Ok) return Status::Full;
+    if (!ast_expr_none(expr) && ast_expr_list_push(&stack, expr) != Status::Ok) return Status::Full;
+    while (!ast_expr_list_empty(&stack)) {
+        AstExprId at = ast_expr_list_peek(&stack);
+        if (!ast_expr_live(ast, at)) {
             ast_error(error, "unknown value");
             return Status::Parse;
         }
-        U8 op = ast->expr_op[at];
-        if ((expr_is_bin(op) || expr_is_unary(op) || expr_is_cast(op) || expr_is_sizeof(op) || expr_is_comma(op) || op == static_cast<U8>(ExprOp::Select) || op == static_cast<U8>(ExprOp::Slot)) && seen[at] == 0) {
-            seen[at] = 1;
-            if (ast->expr_a[at] < ast->expr_count) stack[sp++] = ast->expr_a[at];
-            if (ast->expr_b[at] < ast->expr_count) stack[sp++] = ast->expr_b[at];
-            if (op == static_cast<U8>(ExprOp::Select) && static_cast<U32>(ast->expr_payload[at]) < ast->expr_count) stack[sp++] = static_cast<U32>(ast->expr_payload[at]);
+        U8 op = ast_expr_op(ast, at);
+        if ((expr_is_bin(op) || expr_is_unary(op) || expr_is_cast(op) || expr_is_sizeof(op) || expr_is_comma(op) || op == static_cast<U8>(ExprOp::Select) || op == static_cast<U8>(ExprOp::Slot)) && !ast_expr_bits_marked(&seen, at)) {
+            ast_expr_bits_mark(&seen, at);
+            if (ast_expr_live(ast, ast_expr_a(ast, at)) && ast_expr_list_push(&stack, ast_expr_a(ast, at)) != Status::Ok) return Status::Full;
+            if (ast_expr_live(ast, ast_expr_b(ast, at)) && ast_expr_list_push(&stack, ast_expr_b(ast, at)) != Status::Ok) return Status::Full;
+            if (op == static_cast<U8>(ExprOp::Select) && ast_expr_live(ast, ast_expr_select_alt(ast, at)) && ast_expr_list_push(&stack, ast_expr_select_alt(ast, at)) != Status::Ok) return Status::Full;
             continue;
         }
-        --sp;
+        ast_expr_list_pop(&stack);
         if (op == static_cast<U8>(ExprOp::Buf)) {
-            U32 buf = static_cast<U32>(ast->expr_payload[at]);
-            if (buf >= ast->buf_count) {
+            if (!ast_buf_live(ast, ast_expr_buf(ast, at))) {
                 ast_error(error, "unknown buffer");
                 return Status::Parse;
             }
-            ast->expr_type[at] = static_cast<U8>(AstType::Buffer);
+            ast_set_expr_type(ast, at, static_cast<U8>(AstType::Buffer));
         } else if (op == static_cast<U8>(ExprOp::Local)) {
             U8 type = 0;
-            if (!name_get(tab, ast->expr_name[at], &type)) {
+            if (!name_get(tab, ast_expr_name(ast, at), &type)) {
                 ast_error(error, "unresolved name");
                 return Status::Parse;
             }
-            ast->expr_type[at] = type;
+            ast_set_expr_type(ast, at, type);
         } else if (op == static_cast<U8>(ExprOp::Slot)) {
-            U32 slot = static_cast<U32>(ast->expr_payload[at]);
-            if (!slot_instance_ok(ast, slot, ast->expr_a[at], tab, error)) return Status::Parse;
-            ast->expr_type[at] = ast->slot_type[slot];
+            AstSlotId slot = ast_expr_slot(ast, at);
+            if (!slot_instance_ok(ast, slot, ast_expr_a(ast, at), tab, error)) return Status::Parse;
+            ast_set_expr_type(ast, at, ast_slot_type(ast, slot));
         } else if (expr_is_unary(op)) {
-            U8 a = ast->expr_type[ast->expr_a[at]];
+            U8 a = ast_expr_type(ast, ast_expr_a(ast, at));
             if (op == static_cast<U8>(ExprOp::Not)) {
                 if (a != static_cast<U8>(AstType::Bool)) { ast_error(error, "logical operand must be bool"); return Status::Parse; }
-                ast->expr_type[at] = static_cast<U8>(AstType::Bool);
+                ast_set_expr_type(ast, at, static_cast<U8>(AstType::Bool));
             } else if (op == static_cast<U8>(ExprOp::BitNot)) {
                 if (!ast_type_is_int(a)) { ast_error(error, "bitwise operand must be integer"); return Status::Parse; }
-                ast->expr_type[at] = a;
+                ast_set_expr_type(ast, at, a);
             } else {
                 if (!ast_type_is_num(a)) { ast_error(error, "arithmetic operand must be numeric"); return Status::Parse; }
-                ast->expr_type[at] = a;
+                ast_set_expr_type(ast, at, a);
             }
         } else if (op == static_cast<U8>(ExprOp::Select)) {
-            U32 other = static_cast<U32>(ast->expr_payload[at]);
-            if (ast->expr_a[at] >= ast->expr_count || ast->expr_type[ast->expr_a[at]] != static_cast<U8>(AstType::Bool)) {
+            AstExprId other = ast_expr_select_alt(ast, at);
+            if (!ast_expr_live(ast, ast_expr_a(ast, at)) || ast_expr_type(ast, ast_expr_a(ast, at)) != static_cast<U8>(AstType::Bool)) {
                 ast_error(error, "conditional expression types do not match");
                 return Status::Parse;
             }
-            U8 yes = ast->expr_type[ast->expr_b[at]];
-            U8 no = other < ast->expr_count ? ast->expr_type[other] : yes;
+            U8 yes = ast_expr_type(ast, ast_expr_b(ast, at));
+            U8 no = ast_expr_live(ast, other) ? ast_expr_type(ast, other) : yes;
             U8 want = yes;
             if (yes != no) {
                 if (fit_expr(ast, other, yes, 0)) want = yes;
-                else if (fit_expr(ast, ast->expr_b[at], no, 0)) want = no;
+                else if (fit_expr(ast, ast_expr_b(ast, at), no, 0)) want = no;
                 else {
                     ast_error(error, "conditional expression types do not match");
                     return Status::Parse;
                 }
             }
-            ast->expr_type[at] = want;
+            ast_set_expr_type(ast, at, want);
         } else if (expr_is_cast(op)) {
-            if (ast->expr_a[at] >= ast->expr_count) {
+            if (!ast_expr_live(ast, ast_expr_a(ast, at))) {
                 ast_error(error, "cast operand is missing");
                 return Status::Parse;
             }
-            U8 from = ast->expr_type[ast->expr_a[at]];
-            U8 want = static_cast<U8>(ast->expr_payload[at]);
+            U8 from = ast_expr_type(ast, ast_expr_a(ast, at));
+            U8 want = static_cast<U8>(ast_expr_payload(ast, at));
             Bool ident_addr = from == want && (from == static_cast<U8>(AstType::Addr) || from == static_cast<U8>(AstType::Frame));
             Bool from_ok = ast_type_is_num(from) || from == static_cast<U8>(AstType::Bool) || ident_addr;
             Bool want_ok = ast_type_is_num(want) || want == static_cast<U8>(AstType::Bool) || ident_addr;
@@ -388,34 +385,34 @@ static Status type_expr(Ast* ast, U32 expr, const NameTab* tab, ParseError* erro
                 ast_error(error, "cast types are incompatible");
                 return Status::Parse;
             }
-            if (expr_is_literal(ast, ast->expr_a[at]) || ast->expr_op[ast->expr_a[at]] == static_cast<U8>(ExprOp::Bool)) {
-                AstValue in{ast->expr_payload[ast->expr_a[at]], ast->expr_kind[ast->expr_a[at]]};
+            if (expr_is_literal(ast, ast_expr_a(ast, at)) || ast_expr_op(ast, ast_expr_a(ast, at)) == static_cast<U8>(ExprOp::Bool)) {
+                AstValue in{ast_expr_payload(ast, ast_expr_a(ast, at)), ast_expr_kind(ast, ast_expr_a(ast, at))};
                 AstValue out{};
                 if (ast_num_convert(in, want, &out)) {
-                    ast->expr_op[at] = want == static_cast<U8>(AstType::Bool) ? static_cast<U8>(ExprOp::Bool) : (ast_type_is_float(want) ? static_cast<U8>(ExprOp::Float) : static_cast<U8>(ExprOp::Int));
-                    ast->expr_payload[at] = out.data;
-                    ast->expr_kind[at] = out.kind;
-                    ast->expr_a[at] = id_none();
+                    ast->expr_op[ast_expr_idx(at)] = want == static_cast<U8>(AstType::Bool) ? static_cast<U8>(ExprOp::Bool) : (ast_type_is_float(want) ? static_cast<U8>(ExprOp::Float) : static_cast<U8>(ExprOp::Int));
+                    ast_set_expr_payload(ast, at, out.data);
+                    ast->expr_kind[ast_expr_idx(at)] = out.kind;
+                    ast_set_expr_a(ast, at, AstExprId{});
                 }
             }
-            ast->expr_type[at] = want;
+            ast_set_expr_type(ast, at, want);
         } else if (expr_is_sizeof(op)) {
-            if (ast->expr_a[at] < ast->expr_count) ast->expr_payload[at] = static_cast<I64>(ast_type_size(ast->expr_type[ast->expr_a[at]]));
-            ast->expr_type[at] = static_cast<U8>(AstType::Int);
+            if (ast_expr_live(ast, ast_expr_a(ast, at))) ast_set_expr_payload(ast, at, static_cast<I64>(ast_type_size(ast_expr_type(ast, ast_expr_a(ast, at)))));
+            ast_set_expr_type(ast, at, static_cast<U8>(AstType::Int));
         } else if (expr_is_comma(op)) {
-            if (ast->expr_b[at] >= ast->expr_count) {
+            if (!ast_expr_live(ast, ast_expr_b(ast, at))) {
                 ast_error(error, "comma operand is missing");
                 return Status::Parse;
             }
-            ast->expr_type[at] = ast->expr_type[ast->expr_b[at]];
+            ast_set_expr_type(ast, at, ast_expr_type(ast, ast_expr_b(ast, at)));
         } else if (expr_is_bin(op)) {
-            U32 left = ast->expr_a[at];
-            U32 right = ast->expr_b[at];
-            U8 a = ast->expr_type[left];
-            U8 b = ast->expr_type[right];
+            AstExprId left = ast_expr_a(ast, at);
+            AstExprId right = ast_expr_b(ast, at);
+            U8 a = ast_expr_type(ast, left);
+            U8 b = ast_expr_type(ast, right);
             if (op == static_cast<U8>(ExprOp::LogAnd) || op == static_cast<U8>(ExprOp::LogOr)) {
                 if (a != static_cast<U8>(AstType::Bool) || b != static_cast<U8>(AstType::Bool)) { ast_error(error, "logical operands must be bool"); return Status::Parse; }
-                ast->expr_type[at] = static_cast<U8>(AstType::Bool);
+                ast_set_expr_type(ast, at, static_cast<U8>(AstType::Bool));
                 continue;
             }
             Bool integer_only = op == static_cast<U8>(ExprOp::Mod) || op == static_cast<U8>(ExprOp::Shl) || op == static_cast<U8>(ExprOp::Shr) || op == static_cast<U8>(ExprOp::BitAnd) || op == static_cast<U8>(ExprOp::BitXor) || op == static_cast<U8>(ExprOp::BitOr);
@@ -434,297 +431,492 @@ static Status type_expr(Ast* ast, U32 expr, const NameTab* tab, ParseError* erro
                 ast_error(error, (op == static_cast<U8>(ExprOp::Eq) || op == static_cast<U8>(ExprOp::Ne)) ? "equality operands must have the same primitive type" : "arithmetic operands must have the same numeric type");
                 return Status::Parse;
             }
-            ast->expr_type[at] = (compare || op == static_cast<U8>(ExprOp::Eq) || op == static_cast<U8>(ExprOp::Ne)) ? static_cast<U8>(AstType::Bool) : want;
+            ast_set_expr_type(ast, at, (compare || op == static_cast<U8>(ExprOp::Eq) || op == static_cast<U8>(ExprOp::Ne)) ? static_cast<U8>(AstType::Bool) : want);
         }
     }
     return Status::Ok;
 }
 
-static U32 unit_stmt_end(const Ast* ast, U32 entry) noexcept {
-    U32 end = ast->stmt_count;
-    
-    for (U32 r = 0; r < ast->routine_count; ++r) {
-        U32 other = ast->routine_entry[r];
-        if (other != id_none() && other > entry && other < end) end = other;
-    }
-    for (U32 s = 0; s < ast->sprite_count; ++s) {
-        U32 other = ast->sprite_entry[s];
-        if (other != id_none() && other > entry && other < end) end = other;
-    }
-    return end;
-}
-
-static Bool find_label(const Ast* ast, U32 entry, SymId name) noexcept {
-    if (entry == id_none()) return false;
-    U32 end = unit_stmt_end(ast, entry);
-    for (U32 i = entry; i < end; ++i) {
-        if (ast->stmt_op[i] == static_cast<U8>(AstStmtOp::Label) && sym_eq(ast->stmt_dst[i], name)) return true;
+static Bool find_label(const Ast* ast, AstStmtId entry, SymId name) noexcept {
+    if (ast_stmt_none(entry)) return false;
+    for (AstStmtId i = ast_unit_stmt_first(ast, entry); !ast_stmt_none(i); i = ast_unit_stmt_next(ast, i)) {
+        if (ast_stmt_op(ast, i) == static_cast<U8>(AstStmtOp::Label) && sym_eq(ast_stmt_dst(ast, i), name)) return true;
     }
     return false;
 }
 
-static U32 find_label_stmt(const Ast* ast, U32 entry, SymId name) noexcept {
-    if (entry == id_none()) return id_none();
-    U32 end = unit_stmt_end(ast, entry);
-    for (U32 i = entry; i < end; ++i) {
-        if (ast->stmt_op[i] == static_cast<U8>(AstStmtOp::Label) && sym_eq(ast->stmt_dst[i], name)) return i;
+static AstStmtId find_label_stmt(const Ast* ast, AstStmtId entry, SymId name) noexcept {
+    if (ast_stmt_none(entry)) return AstStmtId{};
+    for (AstStmtId i = ast_unit_stmt_first(ast, entry); !ast_stmt_none(i); i = ast_unit_stmt_next(ast, i)) {
+        if (ast_stmt_op(ast, i) == static_cast<U8>(AstStmtOp::Label) && sym_eq(ast_stmt_dst(ast, i), name)) return i;
     }
-    return id_none();
+    return AstStmtId{};
 }
 
-static Bool push_stmt(U32* stack, U32* sp, U32 cap, U8* seen, U32 stmt, U32 stmt_count) noexcept {
-    if (stmt >= stmt_count || seen[stmt]) return true;
-    if (*sp >= cap) return false;
-    seen[stmt] = 1;
-    stack[(*sp)++] = stmt;
-    return true;
+static Status push_stmt(Ast* ast, AstStmtList* stack, IdBitSet* seen, AstStmtId stmt) noexcept {
+    if (!ast_stmt_live(ast, stmt) || ast_stmt_bits_marked(seen, stmt)) return Status::Ok;
+    ast_stmt_bits_mark(seen, stmt);
+    return ast_stmt_list_push(stack, stmt);
+}
+
+static U32 name_tab_cap(const Ast* ast) noexcept {
+    U32 n = 1;
+    for (AstStmtId s = ast_stmt_first(ast); !ast_stmt_none(s); s = ast_next_stmt(ast, s)) ++n;
+    for (AstParamId p = ast_param_first(ast); !ast_param_none(p); p = ast_next_param(ast, p)) ++n;
+    return n;
 }
 
 Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
     Ast* ast = arc_ast(st);
-    if (ast->syms == nullptr) return Status::BadArg;
-    
-    for (U32 unit = 0; unit < ast->routine_count + ast->sprite_count; ++unit) {
-        Bool sprite = unit >= ast->routine_count;
-        U32 id = sprite ? unit - ast->routine_count : unit;
-        U32 entry = sprite ? ast->sprite_entry[id] : ast->routine_entry[id];
-        U8 result = sprite ? static_cast<U8>(AstType::Int) : ast->routine_result[id];
+    if (ast_syms(ast) == nullptr) return Status::BadArg;
+
+    for (AstRoutineId r = ast_routine_first(ast); !ast_routine_none(r); r = ast_next_routine(ast, r)) {
+        AstStmtId entry = ast_routine_entry(ast, r);
+        U8 result = ast_routine_result(ast, r);
         NameTab tab{};
-        tab.name = static_cast<SymId*>(arena_alloc(ast->arena, sizeof(SymId) * (ast->stmt_count + ast->param_count + 1u), 4));
-        tab.type = static_cast<U8*>(arena_alloc(ast->arena, ast->stmt_count + ast->param_count + 1u, 1));
-        tab.cls = static_cast<U32*>(arena_alloc(ast->arena, sizeof(U32) * (ast->stmt_count + ast->param_count + 1u), 4));
+        U32 cap = name_tab_cap(ast);
+        tab.name = static_cast<SymId*>(arena_alloc(ast_arena(ast), sizeof(SymId) * cap, 4));
+        tab.type = static_cast<U8*>(arena_alloc(ast_arena(ast), cap, 1));
+        tab.cls = static_cast<AstClassId*>(arena_alloc(ast_arena(ast), sizeof(AstClassId) * cap, 4));
         if (tab.name == nullptr || tab.type == nullptr || tab.cls == nullptr) return Status::Full;
-        U32 param_begin = sprite ? ast->sprite_param_begin[id] : ast->routine_param_begin[id];
-        U32 param_count = sprite ? ast->sprite_param_count[id] : ast->routine_param_count[id];
-        for (U32 p = 0; p < param_count; ++p) {
-            tab.name[tab.count] = ast->param_name[param_begin + p];
-            tab.type[tab.count] = ast->param_type[param_begin + p];
-            tab.cls[tab.count] = ast->param_type[param_begin + p] == static_cast<U8>(AstType::Frame) ? ast->param_class[param_begin + p] : id_none();
+        for (AstParamId p = ast_routine_param_first(ast, r); !ast_param_none(p); p = ast_routine_param_next(ast, r, p)) {
+            tab.name[tab.count] = ast_param_name(ast, p);
+            tab.type[tab.count] = ast_param_type(ast, p);
+            tab.cls[tab.count] = ast_param_type(ast, p) == static_cast<U8>(AstType::Frame) ? ast_param_class(ast, p) : AstClassId{};
             tab.count += 1;
         }
-        U32 walk_cap = ast->stmt_count + 1u;
-        U8* unit_seen = static_cast<U8*>(arena_alloc(ast->arena, walk_cap, 1));
-        U32* unit_stack = static_cast<U32*>(arena_alloc(ast->arena, sizeof(U32) * walk_cap, 4));
-        if (unit_seen == nullptr || unit_stack == nullptr) return Status::Full;
-        mem_set(unit_seen, 0, ast->stmt_count);
-        U32 unit_sp = 0;
-        if (entry != id_none()) {
-            unit_seen[entry] = 1;
-            unit_stack[unit_sp++] = entry;
-        }
-        while (unit_sp != 0) {
-            U32 s = unit_stack[--unit_sp];
-            if (s >= ast->stmt_count) continue;
-            U8 sop = ast->stmt_op[s];
-            if (!sym_none(ast->stmt_dst[s]) && sop != static_cast<U8>(AstStmtOp::Label) && sop != static_cast<U8>(AstStmtOp::Store)) {
-                tab.name[tab.count] = ast->stmt_dst[s];
-                tab.type[tab.count] = ast->stmt_type[s];
-                tab.cls[tab.count] = id_none();
-                if (ast->stmt_type[s] == static_cast<U8>(AstType::Frame) && !sym_none(ast->stmt_sym[s])) {
-                    AstClassId cls = ast_find_class(ast, ast->stmt_sym[s]);
-                    if (!ast_class_none(cls)) tab.cls[tab.count] = ast_class_idx(cls);
+        IdBitSet unit_seen{};
+        AstStmtList unit_stack{};
+        if (ast_stmt_bits_init(&unit_seen, ast) != Status::Ok || ast_stmt_list_init(&unit_stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, &unit_stack, &unit_seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(&unit_stack)) {
+            AstStmtId s = ast_stmt_list_pop(&unit_stack);
+            if (!ast_stmt_live(ast, s)) continue;
+            U8 sop = ast_stmt_op(ast, s);
+            if (!sym_none(ast_stmt_dst(ast, s)) && sop != static_cast<U8>(AstStmtOp::Label) && sop != static_cast<U8>(AstStmtOp::Store)) {
+                tab.name[tab.count] = ast_stmt_dst(ast, s);
+                tab.type[tab.count] = ast_stmt_type(ast, s);
+                tab.cls[tab.count] = AstClassId{};
+                if (ast_stmt_type(ast, s) == static_cast<U8>(AstType::Frame) && !sym_none(ast_stmt_sym(ast, s))) {
+                    AstClassId cls = ast_find_class(ast, ast_stmt_sym(ast, s));
+                    if (!ast_class_none(cls)) tab.cls[tab.count] = cls;
                 }
                 tab.count += 1;
             }
             if (sop == static_cast<U8>(AstStmtOp::If)) {
-                if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, ast->stmt_b[s], ast->stmt_count)) return Status::Full;
-                if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, ast->stmt_c[s], ast->stmt_count)) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_b_stmt(ast, s)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_c_stmt(ast, s)) != Status::Ok) return Status::Full;
             } else if (sop == static_cast<U8>(AstStmtOp::Jmp)) {
-                if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, find_label_stmt(ast, entry, ast->stmt_sym[s]), ast->stmt_count)) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, s))) != Status::Ok) return Status::Full;
             } else if (sop == static_cast<U8>(AstStmtOp::Br)) {
-                if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, find_label_stmt(ast, entry, ast->stmt_sym[s]), ast->stmt_count)) return Status::Full;
-                if (!push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, find_label_stmt(ast, entry, ast->stmt_dst[s]), ast->stmt_count)) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, s))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, s))) != Status::Ok) return Status::Full;
             }
-            if (ast->stmt_next[s] != id_none() && !push_stmt(unit_stack, &unit_sp, walk_cap, unit_seen, ast->stmt_next[s], ast->stmt_count)) return Status::Full;
+            if (!ast_stmt_none(ast_stmt_next(ast, s)) && push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_next(ast, s)) != Status::Ok) return Status::Full;
         }
-        U32* stack = static_cast<U32*>(arena_alloc(ast->arena, sizeof(U32) * walk_cap, 4));
-        U8* seen = static_cast<U8*>(arena_alloc(ast->arena, walk_cap, 1));
-        if (stack == nullptr || seen == nullptr) return Status::Full;
-        mem_set(seen, 0, ast->stmt_count);
-        U32 sp = 0;
-        if (entry != id_none()) {
-            seen[entry] = 1;
-            stack[sp++] = entry;
-        }
-        while (sp != 0) {
-            U32 pc = stack[--sp];
-            if (pc >= ast->stmt_count) continue;
-            U8 op = ast->stmt_op[pc];
+        IdBitSet seen{};
+        AstStmtList stack{};
+        if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, &stack, &seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(&stack)) {
+            AstStmtId pc = ast_stmt_list_pop(&stack);
+            if (!ast_stmt_live(ast, pc)) continue;
+            U8 op = ast_stmt_op(ast, pc);
             if (op == static_cast<U8>(AstStmtOp::Let) || op == static_cast<U8>(AstStmtOp::Store) || op == static_cast<U8>(AstStmtOp::Halt) || op == static_cast<U8>(AstStmtOp::Return) || op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br) || op == static_cast<U8>(AstStmtOp::TailFrame) || op == static_cast<U8>(AstStmtOp::BufAlloc) || op == static_cast<U8>(AstStmtOp::BufRealloc)) {
-                Status typed = type_expr(ast, ast->stmt_a[pc], &tab, error);
+                Status typed = type_expr(ast, ast_stmt_a_expr(ast, pc), &tab, error);
                 if (typed != Status::Ok) return typed;
             }
             if (op == static_cast<U8>(AstStmtOp::Load) || op == static_cast<U8>(AstStmtOp::AddrStore) || op == static_cast<U8>(AstStmtOp::Store)) {
-                Status typed = type_expr(ast, ast->stmt_a[pc], &tab, error);
+                Status typed = type_expr(ast, ast_stmt_a_expr(ast, pc), &tab, error);
                 if (typed != Status::Ok) return typed;
-                typed = type_expr(ast, ast->stmt_b[pc], &tab, error);
+                typed = type_expr(ast, ast_stmt_b_expr(ast, pc), &tab, error);
                 if (typed != Status::Ok) return typed;
             }
             if (op == static_cast<U8>(AstStmtOp::AddrStore)) {
-                Status typed = type_expr(ast, ast->stmt_c[pc], &tab, error);
+                Status typed = type_expr(ast, ast_stmt_c_expr(ast, pc), &tab, error);
                 if (typed != Status::Ok) return typed;
-                if (ast->stmt_c[pc] < ast->expr_count && ast->expr_op[ast->stmt_c[pc]] == static_cast<U8>(ExprOp::Buf)) {
+                if (ast_expr_live(ast, ast_stmt_c_expr(ast, pc)) && ast_expr_op(ast, ast_stmt_c_expr(ast, pc)) == static_cast<U8>(ExprOp::Buf)) {
                     ast_error(error, "buffer handle cannot be stored");
                     return Status::Parse;
                 }
             }
-            for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                Status typed = type_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], &tab, error);
+            for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                Status typed = type_expr(ast, ast_arg_expr(ast, a), &tab, error);
                 if (typed != Status::Ok) return typed;
             }
             if (op == static_cast<U8>(AstStmtOp::Let)) {
-                if (ast->stmt_a[pc] < ast->expr_count && ast->expr_op[ast->stmt_a[pc]] == static_cast<U8>(ExprOp::Buf)) {
+                if (ast_expr_live(ast, ast_stmt_a_expr(ast, pc)) && ast_expr_op(ast, ast_stmt_a_expr(ast, pc)) == static_cast<U8>(ExprOp::Buf)) {
                     ast_error(error, "buffer handle cannot be captured");
                     return Status::Parse;
                 }
-                if (!fit_expr(ast, ast->stmt_a[pc], ast->stmt_type[pc], 0)) {
+                if (!fit_expr(ast, ast_stmt_a_expr(ast, pc), ast_stmt_type(ast, pc), 0)) {
                     ast_error(error, "local initializer does not match its type");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Store)) {
-                U32 slot = ast->stmt_slot[pc];
-                if (slot >= ast->slot_count || !fit_expr(ast, ast->stmt_a[pc], ast->slot_type[slot], 0)) {
+                AstSlotId slot = ast_stmt_slot(ast, pc);
+                if (!ast_slot_live(ast, slot) || !fit_expr(ast, ast_stmt_a_expr(ast, pc), ast_slot_type(ast, slot), 0)) {
                     ast_error(error, "store type does not match the variable");
                     return Status::Parse;
                 }
-                if (!slot_instance_ok(ast, slot, ast->stmt_b[pc], &tab, error)) return Status::Parse;
+                if (!slot_instance_ok(ast, slot, ast_stmt_b_expr(ast, pc), &tab, error)) return Status::Parse;
             } else if (op == static_cast<U8>(AstStmtOp::Return) || op == static_cast<U8>(AstStmtOp::Halt)) {
-                if (ast->stmt_a[pc] < ast->expr_count && ast->expr_op[ast->stmt_a[pc]] == static_cast<U8>(ExprOp::Buf)) {
+                if (ast_expr_live(ast, ast_stmt_a_expr(ast, pc)) && ast_expr_op(ast, ast_stmt_a_expr(ast, pc)) == static_cast<U8>(ExprOp::Buf)) {
                     ast_error(error, "buffer handle cannot be captured");
                     return Status::Parse;
                 }
-                if (op == static_cast<U8>(AstStmtOp::Return) && !fit_expr(ast, ast->stmt_a[pc], result, 0)) {
+                if (op == static_cast<U8>(AstStmtOp::Return) && !fit_expr(ast, ast_stmt_a_expr(ast, pc), result, 0)) {
                     ast_error(error, "return type does not match the routine");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Call)) {
-                if (!ast_sprite_none(ast_find_sprite(ast, ast->stmt_sym[pc]))) {
+                if (!ast_sprite_none(ast_find_sprite(ast, ast_stmt_sym(ast, pc)))) {
                     ast_error(error, "sprite calls must use tail");
                     return Status::Parse;
                 }
-                AstRoutineId routine = ast_find_routine(ast, ast->stmt_sym[pc]);
-                if (ast_routine_none(routine) || ast->stmt_arg_count[pc] != ast->routine_param_count[ast_routine_idx(routine)]) {
+                AstRoutineId routine = ast_find_routine(ast, ast_stmt_sym(ast, pc));
+                if (ast_routine_none(routine) || ast_stmt_arg_count(ast, pc) != ast_routine_param_count(ast, routine)) {
                     ast_error(error, "routine call does not match its arguments");
                     return Status::Parse;
                 }
-                for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                    U8 want = ast->param_type[ast->routine_param_begin[ast_routine_idx(routine)] + a];
-                    if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], want, 0)) {
+                AstParamId param = ast_routine_param_first(ast, routine);
+                for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                    U8 want = ast_param_type(ast, param);
+                    if (!fit_expr(ast, ast_arg_expr(ast, a), want, 0)) {
                         ast_error(error, "argument type does not match");
                         return Status::Parse;
                     }
+                    param = ast_routine_param_next(ast, routine, param);
                 }
-                if (ast->stmt_type[pc] != ast->routine_result[ast_routine_idx(routine)]) {
+                if (ast_stmt_type(ast, pc) != ast_routine_result(ast, routine)) {
                     ast_error(error, "routine result does not match the local type");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Phi)) {
-                for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                    if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], ast->stmt_type[pc], 0)) {
+                for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                    if (!fit_expr(ast, ast_arg_expr(ast, a), ast_stmt_type(ast, pc), 0)) {
                         ast_error(error, "phi argument type does not match");
                         return Status::Parse;
                     }
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Tail)) {
-                AstSpriteId callee = ast_find_sprite(ast, ast->stmt_sym[pc]);
+                AstSpriteId callee = ast_find_sprite(ast, ast_stmt_sym(ast, pc));
                 if (ast_sprite_none(callee)) {
                     U8 target = 0;
-                    if (!name_get(&tab, ast->stmt_sym[pc], &target) || target != static_cast<U8>(AstType::Frame)) {
+                    if (!name_get(&tab, ast_stmt_sym(ast, pc), &target) || target != static_cast<U8>(AstType::Frame)) {
                         ast_error(error, "sprite call does not match its arguments");
                         return Status::Parse;
                     }
-                } else if (ast->stmt_arg_count[pc] != ast->sprite_param_count[ast_sprite_idx(callee)]) {
+                } else if (ast_stmt_arg_count(ast, pc) != ast_sprite_param_count(ast, callee)) {
                     ast_error(error, "sprite call does not match its arguments");
                     return Status::Parse;
                 } else {
-                    for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                        U8 want = ast->param_type[ast->sprite_param_begin[ast_sprite_idx(callee)] + a];
-                        if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], want, 0)) {
+                    AstParamId param = ast_sprite_param_first(ast, callee);
+                    for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                        U8 want = ast_param_type(ast, param);
+                        if (!fit_expr(ast, ast_arg_expr(ast, a), want, 0)) {
                             ast_error(error, "argument type does not match");
                             return Status::Parse;
                         }
+                        param = ast_sprite_param_next(ast, callee, param);
                     }
                 }
             } else if (op == static_cast<U8>(AstStmtOp::Load) || op == static_cast<U8>(AstStmtOp::AddrStore)) {
-                U8 addr = ast->expr_type[ast->stmt_a[pc]];
+                U8 addr = ast_expr_type(ast, ast_stmt_a_expr(ast, pc));
                 if (addr != static_cast<U8>(AstType::Addr) && addr != static_cast<U8>(AstType::Frame) && addr != static_cast<U8>(AstType::Buffer)) {
                     ast_error(error, "memory address must be addr, frame, or buffer");
                     return Status::Parse;
                 }
-                if (!fit_expr(ast, ast->stmt_b[pc], static_cast<U8>(AstType::Int), 0)) {
+                if (!fit_expr(ast, ast_stmt_b_expr(ast, pc), static_cast<U8>(AstType::Int), 0)) {
                     ast_error(error, "memory offset must be int");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::BufAlloc) || op == static_cast<U8>(AstStmtOp::BufRealloc)) {
-                if (ast->stmt_c[pc] >= ast->buf_count) {
+                if (!ast_buf_live(ast, ast_stmt_c_buf(ast, pc))) {
                     ast_error(error, "unknown buffer");
                     return Status::Parse;
                 }
-                if (!fit_expr(ast, ast->stmt_a[pc], static_cast<U8>(AstType::Int), 0)) {
+                if (!fit_expr(ast, ast_stmt_a_expr(ast, pc), static_cast<U8>(AstType::Int), 0)) {
                     ast_error(error, "buffer size must be int");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::BufFree)) {
-                if (ast->stmt_c[pc] >= ast->buf_count) {
+                if (!ast_buf_live(ast, ast_stmt_c_buf(ast, pc))) {
                     ast_error(error, "unknown buffer");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::TailFrame)) {
-                if (ast->stmt_a[pc] >= ast->expr_count || ast->expr_type[ast->stmt_a[pc]] != static_cast<U8>(AstType::Frame)) {
+                if (!ast_expr_live(ast, ast_stmt_a_expr(ast, pc)) || ast_expr_type(ast, ast_stmt_a_expr(ast, pc)) != static_cast<U8>(AstType::Frame)) {
                     ast_error(error, "tail target must be a frame instance");
                     return Status::Parse;
                 }
-                if (ast->stmt_arg_count[pc] == 0 || ast->expr_type[ast->arg_expr[ast->stmt_arg_begin[pc]]] != static_cast<U8>(AstType::Frame)) {
+                AstArgId first_arg = ast_stmt_arg_first(ast, pc);
+                if (ast_arg_none(first_arg) || ast_expr_type(ast, ast_arg_expr(ast, first_arg)) != static_cast<U8>(AstType::Frame)) {
                     ast_error(error, "sprite call must pass a frame instance");
                     return Status::Parse;
                 }
             } else if (op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br)) {
-                if (ast->expr_type[ast->stmt_a[pc]] != static_cast<U8>(AstType::Bool)) {
+                if (ast_expr_type(ast, ast_stmt_a_expr(ast, pc)) != static_cast<U8>(AstType::Bool)) {
                     ast_error(error, "condition must be bool");
                     return Status::Parse;
                 }
             }
-            if (op == static_cast<U8>(AstStmtOp::Jmp) && !find_label(ast, entry, ast->stmt_sym[pc])) {
+            if (op == static_cast<U8>(AstStmtOp::Jmp) && !find_label(ast, entry, ast_stmt_sym(ast, pc))) {
                 ast_error(error, "unknown jump label");
                 return Status::Parse;
             }
             if (op == static_cast<U8>(AstStmtOp::Br)) {
-                if (!find_label(ast, entry, ast->stmt_sym[pc]) || !find_label(ast, entry, ast->stmt_dst[pc])) {
+                if (!find_label(ast, entry, ast_stmt_sym(ast, pc)) || !find_label(ast, entry, ast_stmt_dst(ast, pc))) {
                     ast_error(error, "unknown branch label");
                     return Status::Parse;
                 }
             }
             if (op == static_cast<U8>(AstStmtOp::If)) {
-                if (!push_stmt(stack, &sp, walk_cap, seen, ast->stmt_b[pc], ast->stmt_count)) return Status::Full;
-                if (!push_stmt(stack, &sp, walk_cap, seen, ast->stmt_c[pc], ast->stmt_count)) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, ast_stmt_b_stmt(ast, pc)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, ast_stmt_c_stmt(ast, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(AstStmtOp::Jmp)) {
-                if (!push_stmt(stack, &sp, walk_cap, seen, find_label_stmt(ast, entry, ast->stmt_sym[pc]), ast->stmt_count)) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(AstStmtOp::Br)) {
-                if (!push_stmt(stack, &sp, walk_cap, seen, find_label_stmt(ast, entry, ast->stmt_sym[pc]), ast->stmt_count)) return Status::Full;
-                if (!push_stmt(stack, &sp, walk_cap, seen, find_label_stmt(ast, entry, ast->stmt_dst[pc]), ast->stmt_count)) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, pc))) != Status::Ok) return Status::Full;
             }
-            if (ast->stmt_next[pc] != id_none() && !push_stmt(stack, &sp, walk_cap, seen, ast->stmt_next[pc], ast->stmt_count)) return Status::Full;
+            if (!ast_stmt_none(ast_stmt_next(ast, pc)) && push_stmt(ast, &stack, &seen, ast_stmt_next(ast, pc)) != Status::Ok) return Status::Full;
         }
     }
-    for (U32 lit = 0; lit < ast->expr_count; ++lit) {
-        if (ast->expr_op[lit] != static_cast<U8>(ExprOp::Int)) continue;
-        U8 type = ast->expr_type[lit];
-        if ((type != static_cast<U8>(AstType::Int) && type != static_cast<U8>(AstType::I64)) || ast->expr_payload[lit] >= 0) continue;
+
+    for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
+        AstStmtId entry = ast_sprite_entry(ast, s);
+        U8 result = static_cast<U8>(AstType::Int);
+        NameTab tab{};
+        U32 cap = name_tab_cap(ast);
+        tab.name = static_cast<SymId*>(arena_alloc(ast_arena(ast), sizeof(SymId) * cap, 4));
+        tab.type = static_cast<U8*>(arena_alloc(ast_arena(ast), cap, 1));
+        tab.cls = static_cast<AstClassId*>(arena_alloc(ast_arena(ast), sizeof(AstClassId) * cap, 4));
+        if (tab.name == nullptr || tab.type == nullptr || tab.cls == nullptr) return Status::Full;
+        for (AstParamId p = ast_sprite_param_first(ast, s); !ast_param_none(p); p = ast_sprite_param_next(ast, s, p)) {
+            tab.name[tab.count] = ast_param_name(ast, p);
+            tab.type[tab.count] = ast_param_type(ast, p);
+            tab.cls[tab.count] = ast_param_type(ast, p) == static_cast<U8>(AstType::Frame) ? ast_param_class(ast, p) : AstClassId{};
+            tab.count += 1;
+        }
+        IdBitSet unit_seen{};
+        AstStmtList unit_stack{};
+        if (ast_stmt_bits_init(&unit_seen, ast) != Status::Ok || ast_stmt_list_init(&unit_stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, &unit_stack, &unit_seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(&unit_stack)) {
+            AstStmtId stmt = ast_stmt_list_pop(&unit_stack);
+            if (!ast_stmt_live(ast, stmt)) continue;
+            U8 sop = ast_stmt_op(ast, stmt);
+            if (!sym_none(ast_stmt_dst(ast, stmt)) && sop != static_cast<U8>(AstStmtOp::Label) && sop != static_cast<U8>(AstStmtOp::Store)) {
+                tab.name[tab.count] = ast_stmt_dst(ast, stmt);
+                tab.type[tab.count] = ast_stmt_type(ast, stmt);
+                tab.cls[tab.count] = AstClassId{};
+                if (ast_stmt_type(ast, stmt) == static_cast<U8>(AstType::Frame) && !sym_none(ast_stmt_sym(ast, stmt))) {
+                    AstClassId cls = ast_find_class(ast, ast_stmt_sym(ast, stmt));
+                    if (!ast_class_none(cls)) tab.cls[tab.count] = cls;
+                }
+                tab.count += 1;
+            }
+            if (sop == static_cast<U8>(AstStmtOp::If)) {
+                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_b_stmt(ast, stmt)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_c_stmt(ast, stmt)) != Status::Ok) return Status::Full;
+            } else if (sop == static_cast<U8>(AstStmtOp::Jmp)) {
+                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, stmt))) != Status::Ok) return Status::Full;
+            } else if (sop == static_cast<U8>(AstStmtOp::Br)) {
+                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, stmt))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, stmt))) != Status::Ok) return Status::Full;
+            }
+            if (!ast_stmt_none(ast_stmt_next(ast, stmt)) && push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_next(ast, stmt)) != Status::Ok) return Status::Full;
+        }
+        IdBitSet seen{};
+        AstStmtList stack{};
+        if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, &stack, &seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(&stack)) {
+            AstStmtId pc = ast_stmt_list_pop(&stack);
+            if (!ast_stmt_live(ast, pc)) continue;
+            U8 op = ast_stmt_op(ast, pc);
+            if (op == static_cast<U8>(AstStmtOp::Let) || op == static_cast<U8>(AstStmtOp::Store) || op == static_cast<U8>(AstStmtOp::Halt) || op == static_cast<U8>(AstStmtOp::Return) || op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br) || op == static_cast<U8>(AstStmtOp::TailFrame) || op == static_cast<U8>(AstStmtOp::BufAlloc) || op == static_cast<U8>(AstStmtOp::BufRealloc)) {
+                Status typed = type_expr(ast, ast_stmt_a_expr(ast, pc), &tab, error);
+                if (typed != Status::Ok) return typed;
+            }
+            if (op == static_cast<U8>(AstStmtOp::Load) || op == static_cast<U8>(AstStmtOp::AddrStore) || op == static_cast<U8>(AstStmtOp::Store)) {
+                Status typed = type_expr(ast, ast_stmt_a_expr(ast, pc), &tab, error);
+                if (typed != Status::Ok) return typed;
+                typed = type_expr(ast, ast_stmt_b_expr(ast, pc), &tab, error);
+                if (typed != Status::Ok) return typed;
+            }
+            if (op == static_cast<U8>(AstStmtOp::AddrStore)) {
+                Status typed = type_expr(ast, ast_stmt_c_expr(ast, pc), &tab, error);
+                if (typed != Status::Ok) return typed;
+                if (ast_expr_live(ast, ast_stmt_c_expr(ast, pc)) && ast_expr_op(ast, ast_stmt_c_expr(ast, pc)) == static_cast<U8>(ExprOp::Buf)) {
+                    ast_error(error, "buffer handle cannot be stored");
+                    return Status::Parse;
+                }
+            }
+            for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                Status typed = type_expr(ast, ast_arg_expr(ast, a), &tab, error);
+                if (typed != Status::Ok) return typed;
+            }
+            if (op == static_cast<U8>(AstStmtOp::Let)) {
+                if (ast_expr_live(ast, ast_stmt_a_expr(ast, pc)) && ast_expr_op(ast, ast_stmt_a_expr(ast, pc)) == static_cast<U8>(ExprOp::Buf)) {
+                    ast_error(error, "buffer handle cannot be captured");
+                    return Status::Parse;
+                }
+                if (!fit_expr(ast, ast_stmt_a_expr(ast, pc), ast_stmt_type(ast, pc), 0)) {
+                    ast_error(error, "local initializer does not match its type");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::Store)) {
+                AstSlotId slot = ast_stmt_slot(ast, pc);
+                if (!ast_slot_live(ast, slot) || !fit_expr(ast, ast_stmt_a_expr(ast, pc), ast_slot_type(ast, slot), 0)) {
+                    ast_error(error, "store type does not match the variable");
+                    return Status::Parse;
+                }
+                if (!slot_instance_ok(ast, slot, ast_stmt_b_expr(ast, pc), &tab, error)) return Status::Parse;
+            } else if (op == static_cast<U8>(AstStmtOp::Return) || op == static_cast<U8>(AstStmtOp::Halt)) {
+                if (ast_expr_live(ast, ast_stmt_a_expr(ast, pc)) && ast_expr_op(ast, ast_stmt_a_expr(ast, pc)) == static_cast<U8>(ExprOp::Buf)) {
+                    ast_error(error, "buffer handle cannot be captured");
+                    return Status::Parse;
+                }
+                if (op == static_cast<U8>(AstStmtOp::Return) && !fit_expr(ast, ast_stmt_a_expr(ast, pc), result, 0)) {
+                    ast_error(error, "return type does not match the routine");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::Call)) {
+                if (!ast_sprite_none(ast_find_sprite(ast, ast_stmt_sym(ast, pc)))) {
+                    ast_error(error, "sprite calls must use tail");
+                    return Status::Parse;
+                }
+                AstRoutineId routine = ast_find_routine(ast, ast_stmt_sym(ast, pc));
+                if (ast_routine_none(routine) || ast_stmt_arg_count(ast, pc) != ast_routine_param_count(ast, routine)) {
+                    ast_error(error, "routine call does not match its arguments");
+                    return Status::Parse;
+                }
+                AstParamId param = ast_routine_param_first(ast, routine);
+                for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                    U8 want = ast_param_type(ast, param);
+                    if (!fit_expr(ast, ast_arg_expr(ast, a), want, 0)) {
+                        ast_error(error, "argument type does not match");
+                        return Status::Parse;
+                    }
+                    param = ast_routine_param_next(ast, routine, param);
+                }
+                if (ast_stmt_type(ast, pc) != ast_routine_result(ast, routine)) {
+                    ast_error(error, "routine result does not match the local type");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::Phi)) {
+                for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                    if (!fit_expr(ast, ast_arg_expr(ast, a), ast_stmt_type(ast, pc), 0)) {
+                        ast_error(error, "phi argument type does not match");
+                        return Status::Parse;
+                    }
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::Tail)) {
+                AstSpriteId callee = ast_find_sprite(ast, ast_stmt_sym(ast, pc));
+                if (ast_sprite_none(callee)) {
+                    U8 target = 0;
+                    if (!name_get(&tab, ast_stmt_sym(ast, pc), &target) || target != static_cast<U8>(AstType::Frame)) {
+                        ast_error(error, "sprite call does not match its arguments");
+                        return Status::Parse;
+                    }
+                } else if (ast_stmt_arg_count(ast, pc) != ast_sprite_param_count(ast, callee)) {
+                    ast_error(error, "sprite call does not match its arguments");
+                    return Status::Parse;
+                } else {
+                    AstParamId param = ast_sprite_param_first(ast, callee);
+                    for (AstArgId a = ast_stmt_arg_first(ast, pc); !ast_arg_none(a); a = ast_stmt_arg_next(ast, pc, a)) {
+                        U8 want = ast_param_type(ast, param);
+                        if (!fit_expr(ast, ast_arg_expr(ast, a), want, 0)) {
+                            ast_error(error, "argument type does not match");
+                            return Status::Parse;
+                        }
+                        param = ast_sprite_param_next(ast, callee, param);
+                    }
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::Load) || op == static_cast<U8>(AstStmtOp::AddrStore)) {
+                U8 addr = ast_expr_type(ast, ast_stmt_a_expr(ast, pc));
+                if (addr != static_cast<U8>(AstType::Addr) && addr != static_cast<U8>(AstType::Frame) && addr != static_cast<U8>(AstType::Buffer)) {
+                    ast_error(error, "memory address must be addr, frame, or buffer");
+                    return Status::Parse;
+                }
+                if (!fit_expr(ast, ast_stmt_b_expr(ast, pc), static_cast<U8>(AstType::Int), 0)) {
+                    ast_error(error, "memory offset must be int");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::BufAlloc) || op == static_cast<U8>(AstStmtOp::BufRealloc)) {
+                if (!ast_buf_live(ast, ast_stmt_c_buf(ast, pc))) {
+                    ast_error(error, "unknown buffer");
+                    return Status::Parse;
+                }
+                if (!fit_expr(ast, ast_stmt_a_expr(ast, pc), static_cast<U8>(AstType::Int), 0)) {
+                    ast_error(error, "buffer size must be int");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::BufFree)) {
+                if (!ast_buf_live(ast, ast_stmt_c_buf(ast, pc))) {
+                    ast_error(error, "unknown buffer");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::TailFrame)) {
+                if (!ast_expr_live(ast, ast_stmt_a_expr(ast, pc)) || ast_expr_type(ast, ast_stmt_a_expr(ast, pc)) != static_cast<U8>(AstType::Frame)) {
+                    ast_error(error, "tail target must be a frame instance");
+                    return Status::Parse;
+                }
+                AstArgId first_arg = ast_stmt_arg_first(ast, pc);
+                if (ast_arg_none(first_arg) || ast_expr_type(ast, ast_arg_expr(ast, first_arg)) != static_cast<U8>(AstType::Frame)) {
+                    ast_error(error, "sprite call must pass a frame instance");
+                    return Status::Parse;
+                }
+            } else if (op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br)) {
+                if (ast_expr_type(ast, ast_stmt_a_expr(ast, pc)) != static_cast<U8>(AstType::Bool)) {
+                    ast_error(error, "condition must be bool");
+                    return Status::Parse;
+                }
+            }
+            if (op == static_cast<U8>(AstStmtOp::Jmp) && !find_label(ast, entry, ast_stmt_sym(ast, pc))) {
+                ast_error(error, "unknown jump label");
+                return Status::Parse;
+            }
+            if (op == static_cast<U8>(AstStmtOp::Br)) {
+                if (!find_label(ast, entry, ast_stmt_sym(ast, pc)) || !find_label(ast, entry, ast_stmt_dst(ast, pc))) {
+                    ast_error(error, "unknown branch label");
+                    return Status::Parse;
+                }
+            }
+            if (op == static_cast<U8>(AstStmtOp::If)) {
+                if (push_stmt(ast, &stack, &seen, ast_stmt_b_stmt(ast, pc)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, ast_stmt_c_stmt(ast, pc)) != Status::Ok) return Status::Full;
+            } else if (op == static_cast<U8>(AstStmtOp::Jmp)) {
+                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+            } else if (op == static_cast<U8>(AstStmtOp::Br)) {
+                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, pc))) != Status::Ok) return Status::Full;
+            }
+            if (!ast_stmt_none(ast_stmt_next(ast, pc)) && push_stmt(ast, &stack, &seen, ast_stmt_next(ast, pc)) != Status::Ok) return Status::Full;
+        }
+    }
+
+    for (AstExprId lit = ast_expr_first(ast); !ast_expr_none(lit); lit = ast_next_expr(ast, lit)) {
+        if (ast_expr_op(ast, lit) != static_cast<U8>(ExprOp::Int)) continue;
+        U8 type = ast_expr_type(ast, lit);
+        if ((type != static_cast<U8>(AstType::Int) && type != static_cast<U8>(AstType::I64)) || ast_expr_payload(ast, lit) >= 0) continue;
         Bool used = false;
         Bool allowed = false;
-        for (U32 parent = 0; parent < ast->expr_count; ++parent) {
-            if (ast->expr_a[parent] == lit || ast->expr_b[parent] == lit || (ast->expr_op[parent] == static_cast<U8>(ExprOp::Select) && static_cast<U32>(ast->expr_payload[parent]) == lit)) used = true;
-            if (ast->expr_a[parent] != lit) continue;
-            U8 pop = ast->expr_op[parent];
-            U8 ptype = ast->expr_type[parent];
-            if (pop == static_cast<U8>(ExprOp::Neg) && (ptype == static_cast<U8>(AstType::Int) || ptype == static_cast<U8>(AstType::I64)) && static_cast<U64>(ast->expr_payload[lit]) == 0x8000000000000000ull) allowed = true;
-            if (pop == static_cast<U8>(ExprOp::Cast) && ast_type_is_uint(ptype) && ast_literal_fits(ast->expr_payload[lit], type, ptype)) allowed = true;
+        for (AstExprId parent = ast_expr_first(ast); !ast_expr_none(parent); parent = ast_next_expr(ast, parent)) {
+            if (ast_expr_a(ast, parent) == lit || ast_expr_b(ast, parent) == lit || (ast_expr_op(ast, parent) == static_cast<U8>(ExprOp::Select) && ast_expr_select_alt(ast, parent) == lit)) used = true;
+            if (ast_expr_a(ast, parent) != lit) continue;
+            U8 pop = ast_expr_op(ast, parent);
+            U8 ptype = ast_expr_type(ast, parent);
+            if (pop == static_cast<U8>(ExprOp::Neg) && (ptype == static_cast<U8>(AstType::Int) || ptype == static_cast<U8>(AstType::I64)) && static_cast<U64>(ast_expr_payload(ast, lit)) == 0x8000000000000000ull) allowed = true;
+            if (pop == static_cast<U8>(ExprOp::Cast) && ast_type_is_uint(ptype) && ast_literal_fits(ast_expr_payload(ast, lit), type, ptype)) allowed = true;
         }
-        for (U32 s = 0; s < ast->stmt_count; ++s) {
-            if (ast->stmt_a[s] == lit || ast->stmt_b[s] == lit || ast->stmt_c[s] == lit) used = true;
-            for (U32 a = 0; a < ast->stmt_arg_count[s]; ++a) {
-                if (ast->arg_expr[ast->stmt_arg_begin[s] + a] == lit) used = true;
+        for (AstStmtId stmt = ast_stmt_first(ast); !ast_stmt_none(stmt); stmt = ast_next_stmt(ast, stmt)) {
+            if (ast_stmt_a_expr(ast, stmt) == lit || ast_stmt_b_expr(ast, stmt) == lit || ast_stmt_c_expr(ast, stmt) == lit) used = true;
+            for (AstArgId a = ast_stmt_arg_first(ast, stmt); !ast_arg_none(a); a = ast_stmt_arg_next(ast, stmt, a)) {
+                if (ast_arg_expr(ast, a) == lit) used = true;
             }
         }
         if (used && !allowed) {
@@ -877,55 +1069,55 @@ AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
 
 Status ast_layout_classes(ArcState* st, Ast* ast) noexcept {
     if (st == nullptr || ast == nullptr) return Status::BadArg;
-    for (U32 c = 0; c < ast->class_count; ++c) ast->class_slot_count[c] = 0;
-    for (U32 i = 0; i < ast->slot_count; ++i) {
-        U32 sprite = ast->slot_sprite[i];
-        if (sprite >= ast->sprite_count) return Status::BadArg;
-        U32 cls = ast->sprite_class[sprite];
-        if (cls >= ast->class_count) return Status::BadArg;
-        ast->slot_class[i] = cls;
-        ast->slot_offset[i] = 1u + ast->class_slot_count[cls];
-        ast->class_slot_count[cls] += 1;
+    for (AstClassId c = ast_class_first(ast); !ast_class_none(c); c = ast_next_class(ast, c)) ast_set_class_slot_count(ast, c, 0);
+    for (AstSlotId i = ast_slot_first(ast); !ast_slot_none(i); i = ast_next_slot(ast, i)) {
+        AstSpriteId sprite = ast_slot_sprite(ast, i);
+        if (!ast_sprite_live(ast, sprite)) return Status::BadArg;
+        AstClassId cls = ast_sprite_class(ast, sprite);
+        if (!ast_class_live(ast, cls)) return Status::BadArg;
+        ast_set_slot_class(ast, i, cls);
+        ast_set_slot_offset(ast, i, 1u + ast_class_slot_count(ast, cls));
+        ast_set_class_slot_count(ast, cls, ast_class_slot_count(ast, cls) + 1u);
     }
     return Status::Ok;
 }
 
 AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept {
-    for (U32 i = 0; i < ast->routine_count; ++i) {
-        if (ast->routine_name[i] == name) return ast_routine_from_idx(i);
+    for (AstRoutineId i = ast_routine_first(ast); !ast_routine_none(i); i = ast_next_routine(ast, i)) {
+        if (ast_routine_name(ast, i) == name) return i;
     }
     return AstRoutineId{};
 }
 
 AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept {
-    for (U32 i = 0; i < ast->sprite_count; ++i) {
-        if (ast->sprite_name[i] == name) return ast_sprite_from_idx(i);
+    for (AstSpriteId i = ast_sprite_first(ast); !ast_sprite_none(i); i = ast_next_sprite(ast, i)) {
+        if (ast_sprite_name(ast, i) == name) return i;
     }
     return AstSpriteId{};
 }
 
 AstClassId ast_find_class(const Ast* ast, SymId name) noexcept {
-    for (U32 i = 0; i < ast->class_count; ++i) {
-        if (ast->class_name[i] == name) return ast_class_from_idx(i);
+    for (AstClassId i = ast_class_first(ast); !ast_class_none(i); i = ast_next_class(ast, i)) {
+        if (ast_class_name(ast, i) == name) return i;
     }
     return AstClassId{};
 }
 
 AstBufId ast_find_buf(const Ast* ast, SymId name) noexcept {
-    for (U32 i = 0; i < ast->buf_count; ++i) {
-        if (ast->buf_name[i] == name) return ast_buf_from_idx(i);
+    for (AstBufId i = ast_buf_first(ast); !ast_buf_none(i); i = ast_next_buf(ast, i)) {
+        if (ast_buf_name(ast, i) == name) return i;
     }
     return AstBufId{};
 }
 
 AstSlotId ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept {
-    for (U32 i = 0; i < ast->slot_count; ++i) {
-        if (ast->slot_name[i] != var_name) continue;
-        U32 owner = ast->slot_sprite[i];
-        if (ast->slots_indexed) {
-            if (owner < ast->sprite_count && ast->sprite_name[owner] == sprite_name) return ast_slot_from_idx(i);
-        } else if (sym_eq(ast->slot_owner_name[i], sprite_name)) {
-            return ast_slot_from_idx(i);
+    for (AstSlotId i = ast_slot_first(ast); !ast_slot_none(i); i = ast_next_slot(ast, i)) {
+        if (ast_slot_name(ast, i) != var_name) continue;
+        if (ast_slots_indexed(ast)) {
+            AstSpriteId owner = ast_slot_sprite(ast, i);
+            if (ast_sprite_live(ast, owner) && ast_sprite_name(ast, owner) == sprite_name) return i;
+        } else if (sym_eq(ast_slot_owner_name(ast, i), sprite_name)) {
+            return i;
         }
     }
     return AstSlotId{};

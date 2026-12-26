@@ -180,6 +180,7 @@ struct IrSlotId {
 private:
     U32 idx;
     constexpr explicit IrSlotId(U32 v) : idx(v) {}
+    friend struct Program;
     friend U32 ir_slot_idx(IrSlotId id) noexcept;
     friend IrSlotId ir_slot_from_idx(U32 idx) noexcept;
 public:
@@ -203,6 +204,12 @@ struct Atom {
 };
 
 struct Program;
+
+struct ProgramMark {
+    IrStmtId last_stmt;
+    IrArgId last_arg;
+    IrAtomId last_atom;
+};
 
 struct Bind {
     IrSlotId slot;
@@ -257,6 +264,7 @@ Bool ir_class_none(IrClassId id) noexcept;
 Bool ir_buf_none(IrBufId id) noexcept;
 Bool ir_param_none(IrParamId id) noexcept;
 Bool ir_slot_none(IrSlotId id) noexcept;
+Bool ir_slot_lt(IrSlotId a, IrSlotId b) noexcept;
 Bool operator==(IrAtomId a, IrAtomId b) noexcept;
 Bool operator!=(IrAtomId a, IrAtomId b) noexcept;
 Bool operator==(IrStmtId a, IrStmtId b) noexcept;
@@ -488,6 +496,8 @@ Void ir_sprite_map_get(const struct IdMap* map, IrSpriteId id, Void* value) noex
 Void ir_routine_map_set(struct IdMap* map, IrRoutineId id, const Void* value) noexcept;
 Void ir_routine_map_get(const struct IdMap* map, IrRoutineId id, Void* value) noexcept;
 Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept;
+ProgramMark program_mark(const Program* program) noexcept;
+Status program_rollback(Program* program, ProgramMark mark) noexcept;
 Void program_mark_slots_indexed(Program* program) noexcept;
 Bool program_slots_indexed(const Program* program) noexcept;
 SymTab* program_syms(const Program* program) noexcept;

@@ -6,10 +6,13 @@ namespace pe {
 
 enum class PieceBuf : U8 { Orig = 0, Add = 1 };
 
+struct PieceTable;
+
 struct PieceRoot {
 private:
     U32 idx;
     constexpr explicit PieceRoot(U32 v) : idx(v) {}
+    friend struct PieceTable;
     friend U32 piece_root_idx(PieceRoot id) noexcept;
     friend PieceRoot piece_root_from_idx(U32 idx) noexcept;
 public:
@@ -20,6 +23,7 @@ struct PieceAddr {
 private:
     U32 idx;
     constexpr explicit PieceAddr(U32 v) : idx(v) {}
+    friend struct PieceTable;
     friend U32 piece_addr_idx(PieceAddr id) noexcept;
     friend PieceAddr piece_addr_from_idx(U32 idx) noexcept;
 public:
@@ -30,8 +34,6 @@ struct Cell {
     I64 data;
     U8 kind;
 };
-
-struct PieceTable;
 
 PieceTable* piece_alloc(Arena* arena) noexcept;
 Status piece_init(PieceTable* table, Arena* arena) noexcept;

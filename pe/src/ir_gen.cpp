@@ -693,7 +693,7 @@ static IrStmtId local_definition(const Program* program, SymId name) noexcept {
 }
 
 static Bool fit_atom(Program* program, const TypeEnv* env, IrAtomId atom, U8 want, U32 depth) noexcept {
-    if (depth > ir_stmt_count(program)) return false;
+    if (depth > 4096u) return false;
     if (atom_assignable(program, env, atom, want)) {
         coerce_literal(program, atom, want);
         return true;
@@ -1092,8 +1092,7 @@ static Status typecheck_chain(Program* program, IrStmtId pc, const TypeEnv* env,
     if (!ir_stmt_none(pc) && ir_stmt_list_push(&stack_pc, pc) != Status::Ok) return Status::Full;
     while (!ir_stmt_list_empty(&stack_pc)) {
         IrStmtId at = ir_stmt_list_pop(&stack_pc);
-        U32 guard = 0;
-        while (!ir_stmt_none(at) && guard++ < ir_stmt_count(program) + 1u) {
+        while (!ir_stmt_none(at)) {
             if (!ir_stmt_live(program, at)) {
                 type_error(error, "unknown statement");
                 return Status::Parse;
@@ -1195,12 +1194,18 @@ static Status copy_decls(ArcState* st, Ast* ast, Program* program) noexcept {
     return Status::Ok;
 }
 
-static Status bind_unit_params(Program* program, IrParamId begin, U32 count, TypeEnv* env) noexcept {
-    IrParamId at = begin;
-    for (U32 i = 0; i < count; ++i) {
+static Status bind_routine_params(Program* program, IrRoutineId routine, TypeEnv* env) noexcept {
+    for (IrParamId at = ir_routine_param_first(program, routine); !ir_param_none(at); at = ir_routine_param_next(program, routine, at)) {
         if (type_env_bind(program, env, ir_param_name(program, at), ir_param_type(program, at)) != Status::Ok) return Status::Full;
         env->cls[env->count - 1u] = ir_param_type(program, at) == static_cast<U8>(Type::Frame) ? ir_param_class(program, at) : IrClassId{};
-        at = ir_next_param(program, at);
+    }
+    return Status::Ok;
+}
+
+static Status bind_sprite_params(Program* program, IrSpriteId sprite, TypeEnv* env) noexcept {
+    for (IrParamId at = ir_sprite_param_first(program, sprite); !ir_param_none(at); at = ir_sprite_param_next(program, sprite, at)) {
+        if (type_env_bind(program, env, ir_param_name(program, at), ir_param_type(program, at)) != Status::Ok) return Status::Full;
+        env->cls[env->count - 1u] = ir_param_type(program, at) == static_cast<U8>(Type::Frame) ? ir_param_class(program, at) : IrClassId{};
     }
     return Status::Ok;
 }
@@ -1223,14 +1228,14 @@ Status ir_typecheck(ArcState* st, Program* program, ParseError* error) noexcept 
     if (program == nullptr) return Status::BadArg;
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
         TypeEnv env{};
-        if (bind_unit_params(program, ir_routine_param_begin(program, r), ir_routine_param_count(program, r), &env) != Status::Ok) return Status::Full;
+        if (bind_routine_params(program, r, &env) != Status::Ok) return Status::Full;
         if (bind_unit_defs(program, ir_routine_entry(program, r), &env) != Status::Ok) return Status::Full;
         Status status = typecheck_chain(program, ir_routine_entry(program, r), &env, ir_routine_result(program, r), error);
         if (status != Status::Ok) return status;
     }
     for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
         TypeEnv env{};
-        if (bind_unit_params(program, ir_sprite_param_begin(program, s), ir_sprite_param_count(program, s), &env) != Status::Ok) return Status::Full;
+        if (bind_sprite_params(program, s, &env) != Status::Ok) return Status::Full;
         if (bind_unit_defs(program, ir_sprite_entry(program, s), &env) != Status::Ok) return Status::Full;
         Status status = typecheck_chain(program, ir_sprite_entry(program, s), &env, static_cast<U8>(Type::Int), error);
         if (status != Status::Ok) return status;
