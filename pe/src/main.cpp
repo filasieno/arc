@@ -153,68 +153,68 @@ int main(int argc, char** argv) {
         usage();
         return 1;
     }
-    ArcState state{};
-    if (arc_open(&state) != Status::Ok) return 1;
+    ArcState* state = arc_alloc();
+    if (arc_open(state) != Status::Ok) return 1;
     const Char* src = nullptr;
     U32 n = 0;
-    if (!read_file(argv[2], &state, &src, &n)) {
+    if (!read_file(argv[2], state, &src, &n)) {
         fprintf(stderr, "cannot read %s\n", argv[2]);
-        arc_close(&state);
+        arc_close(state);
         return 1;
     }
-    Status st = arc_load(&state, src, n);
+    Status st = arc_load(state, src, n);
     if (st != Status::Ok) {
-        fprintf(stderr, "parse error %d at %u:%u: %s\n", static_cast<int>(st), arc_error(&state)->line, arc_error(&state)->col, arc_error(&state)->message);
-        arc_close(&state);
+        fprintf(stderr, "parse error %d at %u:%u: %s\n", static_cast<int>(st), arc_error(state)->line, arc_error(state)->col, arc_error(state)->message);
+        arc_close(state);
         return 1;
     }
     if (cstr_eq(argv[1], "run")) {
-        U32 expect = program_sprite_value_argc(arc_program(&state), ir_main_sprite(arc_program(&state)));
+        U32 expect = program_sprite_value_argc(arc_program(state), ir_main_sprite(arc_program(state)));
         U32 nargs = static_cast<U32>(argc - 3);
         if (nargs != expect) {
             fprintf(stderr, "expected %u arguments, got %u\n", expect, nargs);
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
-        Value* args = static_cast<Value*>(arena_alloc(arc_arena(&state), sizeof(Value) * (nargs + 1u), alignof(Value)));
+        Value* args = static_cast<Value*>(arena_alloc(arc_arena(state), sizeof(Value) * (nargs + 1u), alignof(Value)));
         if (args == nullptr) {
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
         for (U32 i = 0; i < nargs; ++i) {
-            IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), i);
-            U8 ptype = ir_param_none(at) ? static_cast<U8>(Type::Int) : ir_param_type(arc_program(&state), at);
+            IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), i);
+            U8 ptype = ir_param_none(at) ? static_cast<U8>(Type::Int) : ir_param_type(arc_program(state), at);
             if (!bind_cli_value(argv[i + 3], ptype, &args[i].data, &args[i].kind)) {
                 fprintf(stderr, "bad argument %s\n", argv[i + 3]);
-                arc_close(&state);
+                arc_close(state);
                 return 1;
             }
         }
         Value result{};
-        st = arc_run(&state, args, nargs, &result);
+        st = arc_run(state, args, nargs, &result);
         if (st != Status::Ok) {
             fprintf(stderr, "runtime error %d\n", static_cast<int>(st));
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
         printf("%lld\n", static_cast<long long>(result.data));
-        arc_close(&state);
+        arc_close(state);
         return 0;
     }
     if (cstr_eq(argv[1], "specialize")) {
         Bind binds[32];
         U32 bind_n = 0;
-        U32 main_n = program_sprite_value_argc(arc_program(&state), ir_main_sprite(arc_program(&state)));
-        AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(arc_arena(&state), sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
+        U32 main_n = program_sprite_value_argc(arc_program(state), ir_main_sprite(arc_program(state)));
+        AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(arc_arena(state), sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
         if (main_args == nullptr) {
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
-            IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), i);
-            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(&state), at);
-            main_args[i].atom = program_add_local(arc_program(&state), pname);
+            IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), i);
+            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
+            main_args[i].atom = program_add_local(arc_program(state), pname);
         }
         for (int i = 3; i < argc; ++i) {
             if (cstr_eq(argv[i], "--static") && i + 1 < argc) {
@@ -223,21 +223,21 @@ int main(int argc, char** argv) {
                 while (spec[eq] != 0 && spec[eq] != '=') ++eq;
                 if (spec[eq] != '=') {
                     fprintf(stderr, "expected name=value after --static\n");
-                    arc_close(&state);
+                    arc_close(state);
                     return 1;
                 }
                 U32 dot = 0;
                 while (dot < eq && spec[dot] != '.') ++dot;
                 if (dot < eq) {
-                    SymId sname = sym_find(program_syms(arc_program(&state)), spec, dot);
-                    SymId vname = sym_find(program_syms(arc_program(&state)), spec + dot + 1u, eq - dot - 1u);
-                    IrSlotId slot = program_find_slot(arc_program(&state), sname, vname);
+                    SymId sname = sym_find(program_syms(arc_program(state)), spec, dot);
+                    SymId vname = sym_find(program_syms(arc_program(state)), spec + dot + 1u, eq - dot - 1u);
+                    IrSlotId slot = program_find_slot(arc_program(state), sname, vname);
                     if (!ir_slot_none(slot) && bind_n < 32) {
                         I64 v = 0;
                         U8 kind = 0;
-                        if (!bind_cli_value(spec + eq + 1u, ir_slot_type(arc_program(&state), slot), &v, &kind)) {
+                        if (!bind_cli_value(spec + eq + 1u, ir_slot_type(arc_program(state), slot), &v, &kind)) {
                             fprintf(stderr, "bad static value\n");
-                            arc_close(&state);
+                            arc_close(state);
                             return 1;
                         }
                         binds[bind_n].slot = slot;
@@ -247,17 +247,17 @@ int main(int argc, char** argv) {
                         ++bind_n;
                     }
                 } else {
-                    SymId pname = sym_find(program_syms(arc_program(&state)), spec, eq);
+                    SymId pname = sym_find(program_syms(arc_program(state)), spec, eq);
                     for (U32 p = 0; p < main_n; ++p) {
-                        IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), p);
-                        SymId id = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(&state), at);
+                        IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), p);
+                        SymId id = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
                         if (id == pname) {
-                            U8 ptype = ir_param_type(arc_program(&state), at);
+                            U8 ptype = ir_param_type(arc_program(state), at);
                             I64 v = 0;
                             U8 kind = 0;
                             if (!bind_cli_value(spec + eq + 1u, ptype, &v, &kind)) {
                                 fprintf(stderr, "bad static value\n");
-                                arc_close(&state);
+                                arc_close(state);
                                 return 1;
                             }
                             main_args[p].op = ptype == static_cast<U8>(Type::Bool) ? static_cast<U8>(AbsOp::StaticBool) : static_cast<U8>(AbsOp::StaticInt);
@@ -268,82 +268,82 @@ int main(int argc, char** argv) {
                     }
                 }
             } else if (cstr_eq(argv[i], "--dynamic") && i + 1 < argc) {
-                mark_dynamic(&state, argv[++i], binds, &bind_n, main_args, main_n);
+                mark_dynamic(state, argv[++i], binds, &bind_n, main_args, main_n);
             }
         }
-        Program residual{};
-        st = arc_specialize(&state, binds, bind_n, main_args, main_n, &residual);
+        Program* residual = program_alloc(arc_arena(state));
+        st = arc_specialize(state, binds, bind_n, main_args, main_n, residual);
         if (st != Status::Ok) {
             fprintf(stderr, "specialize error %d\n", static_cast<int>(st));
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
-        Printer printer{};
-        if (print_open(&printer, arc_arena(&state)) != Status::Ok) {
-            arc_close(&state);
+        Printer* printer = printer_alloc(arc_arena(state));
+        if (print_open(printer, arc_arena(state)) != Status::Ok) {
+            arc_close(state);
             return 1;
         }
-        st = print_program(&state, &residual, &printer);
+        st = print_program(state, residual, printer);
         if (st != Status::Ok) {
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
-        fwrite(print_buf(&printer), 1, print_len(&printer), stdout);
-        arc_close(&state);
+        fwrite(print_buf(printer), 1, print_len(printer), stdout);
+        arc_close(state);
         return 0;
     }
     if (cstr_eq(argv[1], "division")) {
-        Printer printer{};
-        if (print_open(&printer, arc_arena(&state)) != Status::Ok) {
-            arc_close(&state);
+        Printer* printer = printer_alloc(arc_arena(state));
+        if (print_open(printer, arc_arena(state)) != Status::Ok) {
+            arc_close(state);
             return 1;
         }
-        st = print_division(&state, arc_program(&state), &printer);
+        st = print_division(state, arc_program(state), printer);
         if (st != Status::Ok) {
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
-        fwrite(print_buf(&printer), 1, print_len(&printer), stdout);
-        arc_close(&state);
+        fwrite(print_buf(printer), 1, print_len(printer), stdout);
+        arc_close(state);
         return 0;
     }
     if (cstr_eq(argv[1], "residual")) {
         Bind binds[32];
         U32 bind_n = 0;
-        U32 main_n = program_sprite_value_argc(arc_program(&state), ir_main_sprite(arc_program(&state)));
-        AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(arc_arena(&state), sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
+        U32 main_n = program_sprite_value_argc(arc_program(state), ir_main_sprite(arc_program(state)));
+        AbsVal* main_args = static_cast<AbsVal*>(arena_alloc(arc_arena(state), sizeof(AbsVal) * (main_n + 1u), alignof(AbsVal)));
         if (main_args == nullptr) {
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
-            IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), i);
-            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(&state), at);
-            main_args[i].atom = program_add_local(arc_program(&state), pname);
+            IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), i);
+            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
+            main_args[i].atom = program_add_local(arc_program(state), pname);
         }
-        Program residual{};
-        st = arc_specialize(&state, binds, bind_n, main_args, main_n, &residual);
+        Program* residual = program_alloc(arc_arena(state));
+        st = arc_specialize(state, binds, bind_n, main_args, main_n, residual);
         if (st != Status::Ok) {
             fprintf(stderr, "specialize error %d\n", static_cast<int>(st));
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
-        Printer printer{};
-        if (print_open(&printer, arc_arena(&state)) != Status::Ok) {
-            arc_close(&state);
+        Printer* printer = printer_alloc(arc_arena(state));
+        if (print_open(printer, arc_arena(state)) != Status::Ok) {
+            arc_close(state);
             return 1;
         }
-        st = print_residual(&state, &residual, &printer);
+        st = print_residual(state, residual, printer);
         if (st != Status::Ok) {
-            arc_close(&state);
+            arc_close(state);
             return 1;
         }
-        fwrite(print_buf(&printer), 1, print_len(&printer), stdout);
-        arc_close(&state);
+        fwrite(print_buf(printer), 1, print_len(printer), stdout);
+        arc_close(state);
         return 0;
     }
     usage();
-    arc_close(&state);
+    arc_close(state);
     return 1;
 }

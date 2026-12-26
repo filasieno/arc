@@ -1,12 +1,16 @@
 #include "pe/api.hpp"
 #include "pe/env.hpp"
+#include "env_store.hpp"
 #include "pe/cesk.hpp"
+#include "cesk_store.hpp"
+#include "piece_store.hpp"
 #include "pe/sym.hpp"
 #include "pe/num.hpp"
 #include "pe/piece.hpp"
 #include "pe/step.hpp"
 
 namespace pe {
+
 
 using Kernel = Void (*)(Cesk* machine, const IrStmtId* jobs, U32 count) noexcept;
 
@@ -352,7 +356,7 @@ static Void set_buf_desc(Cesk* m, IrBufId buf, U32 desc) noexcept {
 
 static Status compact_store(Cesk* m) noexcept {
     MachineExt* ext = ext_of(m);
-    U32 env_n = (ext->env.count + 1u) * (m->kont_count + 1u) + 8u;
+    U32 env_n = (env_count(&ext->env) + 1u) * (m->kont_count + 1u) + 8u;
     if (grow_compact(m, m->store_count + env_n + 1u, m->store_count + 1u, env_n + 1u) != Status::Ok) return Status::Full;
     U32 collected = 0;
     if (collect_env_root(m, m->env_root, &collected) != Status::Ok) return Status::Full;

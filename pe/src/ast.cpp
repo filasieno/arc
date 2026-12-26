@@ -6,6 +6,7 @@
 
 namespace pe {
 
+
 static Status grow_bytes(Arena* arena, Void** ptr, U32 elem, U32 old_cap, U32 new_cap) noexcept {
     Void* next = arena_alloc(arena, static_cast<Size>(elem) * new_cap, 8);
     if (next == nullptr) return Status::Full;
@@ -481,7 +482,7 @@ static Bool push_stmt(U32* stack, U32* sp, U32 cap, U8* seen, U32 stmt, U32 stmt
 
 Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    Ast* ast = &st->ast;
+    Ast* ast = arc_ast(st);
     if (ast->syms == nullptr) return Status::BadArg;
     
     for (U32 unit = 0; unit < ast->routine_count + ast->sprite_count; ++unit) {

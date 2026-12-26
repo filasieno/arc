@@ -14,6 +14,8 @@ enum class DeclKind : U8 { Param = 0, Local = 1, Slot = 2, Class = 3, Routine = 
 
 enum class EdgeLabel : U8 { Parent = 0 };
 
+struct ArcState;
+
 struct ScopeId {
 private:
     U32 idx;
@@ -74,46 +76,9 @@ public:
     constexpr DefTarget() : idx(id_none()) {}
 };
 
-struct ScopeGraph {
-    Arena* arena;
-
-    U32 scope_count;
-    U32 scope_cap;
-    ScopeId* scope_parent;
-    U8* scope_kind;
-    UnitId* scope_unit;
-    DefId* scope_decl;
-
-    U32 decl_count;
-    U32 decl_cap;
-    ScopeId* decl_scope;
-    SymId* decl_name;
-    U8* decl_ns;
-    U8* decl_kind;
-    U8* decl_type;
-    DefTarget* decl_target;
-    DefId* decl_next;
-
-    U32 edge_count;
-    U32 edge_cap;
-    ScopeId* edge_from;
-    ScopeId* edge_to;
-    U8* edge_label;
-
-    U32 ref_count;
-    U32 ref_cap;
-    ScopeId* ref_scope;
-    SymId* ref_name;
-    U8* ref_ns;
-    DefId* ref_decl;
-
-    ScopeId* routine_scope;
-    ScopeId* sprite_scope;
-    ScopeId root;
-};
+struct ScopeGraph;
 
 Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
-struct ArcState;
 Status scope_build(ArcState* st, ParseError* error) noexcept;
 DefId scope_resolve(ArcState* st, ScopeId scope, SymId name, NameNs ns) noexcept;
 Bool scope_name_type(ArcState* st, ScopeId scope, SymId name, U8* type) noexcept;

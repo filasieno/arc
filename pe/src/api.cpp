@@ -1,9 +1,27 @@
 #include "pe/api.hpp"
+#include "api_store.hpp"
 #include "pe/frontend.hpp"
 #include "pe/ir_gen.hpp"
 
+#include <sys/mman.h>
+#include <unistd.h>
+
 namespace pe {
 
+static Size arc_map_bytes() noexcept {
+    long page = sysconf(_SC_PAGESIZE);
+    Size n = page <= 0 ? 4096 : static_cast<Size>(page);
+    Size need = sizeof(ArcState);
+    return ((need + n - 1u) / n) * n;
+}
+
+ArcState* arc_alloc() noexcept {
+    Size bytes = arc_map_bytes();
+    void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return nullptr;
+    mem_set(p, 0, bytes);
+    return static_cast<ArcState*>(p);
+}
 
 Status arc_open(ArcState* st) noexcept {
     if (st == nullptr) return Status::BadArg;
@@ -24,6 +42,7 @@ Status arc_open(ArcState* st) noexcept {
 Void arc_close(ArcState* st) noexcept {
     if (st == nullptr) return;
     arena_destroy(&st->arena);
+    munmap(st, arc_map_bytes());
 }
 
 Status arc_load(ArcState* st, const Char* src, U32 len) noexcept {
@@ -66,5 +85,6 @@ Ast* arc_ast(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->ast;
 Program* arc_program(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->program; }
 ParseError* arc_error(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->error; }
 ScopeGraph* arc_scopes(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->scopes; }
+SymTab* arc_residual_syms(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->residual_syms; }
 
 } // namespace pe

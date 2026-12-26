@@ -4,6 +4,7 @@
 
 namespace pe {
 
+
 // Scope graph (Visser):
 // 1. Build loads names and scopes, then writes SoA columns for scopes, decls,
 //    parent edges, and references.
@@ -152,12 +153,12 @@ static DefId scope_resolve_ast(const Ast* ast, ScopeId scope, SymId name, NameNs
 }
 
 DefId scope_resolve(ArcState* st, ScopeId scope, SymId name, NameNs ns) noexcept {
-    const Ast* ast = st == nullptr ? nullptr : &st->ast;
+    const Ast* ast = arc_ast(st);
     return scope_resolve_ast(ast, scope, name, ns);
 }
 
 Bool scope_name_type(ArcState* st, ScopeId scope, SymId name, U8* type) noexcept {
-    const Ast* ast = st == nullptr ? nullptr : &st->ast;
+    const Ast* ast = arc_ast(st);
     DefId decl = scope_resolve_ast(ast, scope, name, NameNs::Value);
     if (def_none(decl) || ast_names(ast) == nullptr) return false;
     DefTarget target = def_target(ast_names(ast), decl);
@@ -171,7 +172,7 @@ Bool scope_name_type(ArcState* st, ScopeId scope, SymId name, U8* type) noexcept
 }
 
 Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) noexcept {
-    const Ast* ast = st == nullptr ? nullptr : &st->ast;
+    const Ast* ast = arc_ast(st);
     if (ast == nullptr || ast_names(ast) == nullptr || cls == nullptr) return false;
     DefId decl = scope_resolve_ast(ast, scope, name, NameNs::Value);
     if (def_none(decl)) return false;
@@ -193,7 +194,7 @@ Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) 
 }
 
 ScopeId scope_unit(ArcState* st, U8 unit_kind, UnitId unit) noexcept {
-    const Ast* ast = st == nullptr ? nullptr : &st->ast;
+    const Ast* ast = arc_ast(st);
     if (ast == nullptr || ast_names(ast) == nullptr) return ScopeId{};
     if (unit_kind == static_cast<U8>(AstUnitKind::Routine)) return scope_for_routine(ast_names(ast), unit_as_routine(unit));
     return scope_for_sprite(ast_names(ast), unit_as_sprite(unit));
@@ -346,7 +347,7 @@ static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexce
 
 Status scope_build(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    Ast* ast = &st->ast;
+    Ast* ast = arc_ast(st);
     if (ast_names(ast) == nullptr) return Status::BadArg;
     ScopeGraph* graph = ast_names(ast);
     if (scope_init(graph, ast_arena(ast)) != Status::Ok) return Status::Full;

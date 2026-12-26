@@ -3,6 +3,7 @@
 
 namespace pe {
 
+
 static Status grow_bytes(Arena* arena, Void** ptr, U32 elem, U32 old_cap, U32 new_cap) noexcept {
     Void* next = arena_alloc(arena, static_cast<Size>(elem) * new_cap, 8);
     if (next == nullptr) return Status::Full;
@@ -43,6 +44,11 @@ Bool sym_none(SymId id) noexcept { return sym_off(id) == id_none(); }
 SymId sym_from_off(U32 off) noexcept { return sym_make(off); }
 
 U32 name_key(SymId id) noexcept { return sym_off(id); }
+
+SymTab* sym_alloc(Arena* arena) noexcept {
+    if (arena == nullptr) return nullptr;
+    return static_cast<SymTab*>(arena_alloc(arena, sizeof(SymTab), alignof(SymTab)));
+}
 
 Status sym_init(SymTab* tab, Arena* arena) noexcept {
     if (tab == nullptr || arena == nullptr) return Status::BadArg;

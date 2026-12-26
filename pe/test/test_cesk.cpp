@@ -4,12 +4,12 @@
 #include <gtest/gtest.h>
 
 static pe::Value run_ok(const char* src, const pe::Value* args, pe::U32 argc) {
-    pe::ArcState state{};
-    EXPECT_EQ(pe::arc_open(&state), pe::Status::Ok);
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    pe::ArcState* state = pe::arc_alloc();
+    EXPECT_EQ(pe::arc_open(state), pe::Status::Ok);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_EQ(pe::arc_run(&state, args, argc, &result), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_run(state, args, argc, &result), pe::Status::Ok);
+    pe::arc_close(state);
     return result;
 }
 
@@ -160,8 +160,8 @@ TEST(Cesk, CpsTailReentersProducerFrame) {
 }
 
 TEST(Cesk, FrameLocalsStayInTheirFrame) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  let int t = 3;\n"
                       "  tail worker(frame);\n"
@@ -169,8 +169,8 @@ TEST(Cesk, FrameLocalsStayInTheirFrame) {
                       "sprite worker(stream frame) {\n"
                       "  halt t;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Cesk, SameVarNameOnTwoSpritesStayPrivate) {
@@ -201,8 +201,8 @@ TEST(Cesk, AllocPassesFreshFrame) {
 }
 
 TEST(Cesk, FreshFrameKeepsSlotInitializer) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  let stream other = alloc stream;\n"
                       "  tail worker(other);\n"
@@ -211,8 +211,8 @@ TEST(Cesk, FreshFrameKeepsSlotInitializer) {
                       "  var int worker.n = 2;\n"
                       "  halt worker.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::IrSlotId slot = pe::program_find_slot(pe::arc_program(&state), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "worker", 6), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "n", 1));
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::IrSlotId slot = pe::program_find_slot(pe::arc_program(state), pe::sym_find(pe::program_syms(pe::arc_program(state)), "worker", 6), pe::sym_find(pe::program_syms(pe::arc_program(state)), "n", 1));
     ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
@@ -220,14 +220,14 @@ TEST(Cesk, FreshFrameKeepsSlotInitializer) {
     bind.kind = static_cast<pe::U8>(pe::ValKind::Int);
     bind.is_static = 1;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_slots(&state, pe::arc_program(&state), nullptr, 0, &bind, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(state, pe::arc_program(state), nullptr, 0, &bind, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Cesk, SharedFrameKeepsMainBind) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  tail worker(frame);\n"
                       "}\n"
@@ -235,8 +235,8 @@ TEST(Cesk, SharedFrameKeepsMainBind) {
                       "  var int worker.n = 2;\n"
                       "  halt worker.n;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
-    pe::IrSlotId slot = pe::program_find_slot(pe::arc_program(&state), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "worker", 6), pe::sym_find(pe::program_syms(pe::arc_program(&state)), "n", 1));
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
+    pe::IrSlotId slot = pe::program_find_slot(pe::arc_program(state), pe::sym_find(pe::program_syms(pe::arc_program(state)), "worker", 6), pe::sym_find(pe::program_syms(pe::arc_program(state)), "n", 1));
     ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
@@ -244,27 +244,27 @@ TEST(Cesk, SharedFrameKeepsMainBind) {
     bind.kind = static_cast<pe::U8>(pe::ValKind::Int);
     bind.is_static = 1;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_slots(&state, pe::arc_program(&state), nullptr, 0, &bind, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(state, pe::arc_program(state), nullptr, 0, &bind, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 8);
-    pe::arc_close(&state);
+    pe::arc_close(state);
 }
 
 TEST(Cesk, RejectsNonFrameFirstArgument) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n"
                       "  tail worker(1);\n"
                       "}\n"
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    EXPECT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Parse);
-    pe::arc_close(&state);
+    EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Parse);
+    pe::arc_close(state);
 }
 
 TEST(Cesk, RejectsFrameOfWrongClass) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "class pipe;\n"
                       "sprite main(stream frame) {\n"
@@ -274,10 +274,10 @@ TEST(Cesk, RejectsFrameOfWrongClass) {
                       "sprite worker(stream frame) {\n"
                       "  halt 2;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_NE(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Cesk, NamedClassKeepsOwnFields) {
@@ -401,8 +401,8 @@ TEST(Cesk, TailFramePicksMatchingNumericType) {
 }
 
 TEST(Cesk, TailFrameRejectsAmbiguousSprite) {
-    pe::ArcState state{};
-    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
+    pe::ArcState* state = pe::arc_alloc();
+    ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let stream other = alloc stream;\n"
@@ -414,10 +414,10 @@ TEST(Cesk, TailFrameRejectsAmbiguousSprite) {
                       "sprite done(stream frame) {\n"
                       "  halt 3;\n"
                       "}\n";
-    ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(&state)->message;
+    ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
-    EXPECT_NE(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
-    pe::arc_close(&state);
+    EXPECT_NE(pe::arc_run(state, nullptr, 0, &result), pe::Status::Ok);
+    pe::arc_close(state);
 }
 
 TEST(Cesk, CompactKeepsCallerLocalsAcrossDeepTail) {

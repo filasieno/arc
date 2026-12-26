@@ -5,6 +5,7 @@
 
 namespace pe {
 
+
 static Status grow_bytes(Arena* arena, Void** ptr, U32 elem, U32 old_cap, U32 new_cap) noexcept {
     Void* next = arena_alloc(arena, static_cast<Size>(elem) * new_cap, 16);
     if (next == nullptr) return Status::Full;
@@ -16,6 +17,11 @@ static Status grow_bytes(Arena* arena, Void** ptr, U32 elem, U32 old_cap, U32 ne
 
 static U32 next_cap(U32 cap) noexcept { return cap == 0 ? 8u : cap * 2u; }
 
+Program* program_alloc(Arena* arena) noexcept {
+    if (arena == nullptr) return nullptr;
+    return static_cast<Program*>(arena_alloc(arena, sizeof(Program), alignof(Program)));
+}
+
 Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept {
     if (program == nullptr || arena == nullptr || syms == nullptr) return Status::BadArg;
     mem_set(program, 0, sizeof(Program));
@@ -23,6 +29,11 @@ Status program_init(Program* program, Arena* arena, SymTab* syms) noexcept {
     program->syms = syms;
     program->main_sprite = id_none();
     return Status::Ok;
+}
+
+Void program_assign(Program* dst, const Program* src) noexcept {
+    if (dst == nullptr || src == nullptr) return;
+    mem_copy(dst, src, sizeof(Program));
 }
 
 IrRoutineId program_find_routine(const Program* program, SymId name) noexcept {

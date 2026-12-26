@@ -31,35 +31,9 @@ struct Cell {
     U8 kind;
 };
 
-struct Piece {
-    U8 buf;
-    U8 pad[3];
-    U32 start;
-    U32 len;
-};
+struct PieceTable;
 
-struct PieceNode {
-    U32 left;
-    U32 right;
-    U32 height;
-    U32 span;
-    Piece piece;
-};
-
-struct PieceTable {
-    Arena* arena;
-    Cell* orig;
-    U32 orig_len;
-    Cell* add;
-    U32 add_len;
-    U32 add_cap;
-    PieceNode* nodes;
-    U32 node_count;
-    U32 node_cap;
-    U32 root;
-    U32 length;
-};
-
+PieceTable* piece_alloc(Arena* arena) noexcept;
 Status piece_init(PieceTable* table, Arena* arena) noexcept;
 Status piece_get(const PieceTable* table, PieceRoot root, PieceAddr addr, Cell* out) noexcept;
 Status piece_set(PieceTable* table, PieceRoot root, PieceAddr addr, Cell value, PieceRoot* next_root) noexcept;

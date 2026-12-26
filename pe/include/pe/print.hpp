@@ -7,17 +7,9 @@ namespace pe {
 
 struct ArcState;
 
-struct Printer {
-    Char* buf;
-    U32 len;
-    U32 cap;
-    Arena* arena;
-    PieceTable text;
-    PieceRoot root;
-    PieceRoot saved_root;
-    U8 text_ready;
-};
+struct Printer;
 
+Printer* printer_alloc(Arena* arena) noexcept;
 Status print_open(Printer* printer, Arena* arena) noexcept;
 const Char* print_buf(const Printer* printer) noexcept;
 U32 print_len(const Printer* printer) noexcept;

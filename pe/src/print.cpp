@@ -2,9 +2,11 @@
 #include "pe/mem.hpp"
 #include "pe/num.hpp"
 #include "pe/print.hpp"
+#include "print_store.hpp"
 #include "pe/sym.hpp"
 
 namespace pe {
+
 
 static Status printer_ready(Printer* printer) noexcept {
     if (printer->text_ready) return Status::Ok;
@@ -898,6 +900,11 @@ static Status print_residual_tables(ArcState* st, const Program* program, Printe
     Status printed = print_program_tables(st, program, printer);
     if (printed != Status::Ok) return printed;
     return print_flag_table(program, printer);
+}
+
+Printer* printer_alloc(Arena* arena) noexcept {
+    if (arena == nullptr) return nullptr;
+    return static_cast<Printer*>(arena_alloc(arena, sizeof(Printer), alignof(Printer)));
 }
 
 Status print_open(Printer* printer, Arena* arena) noexcept {

@@ -8,6 +8,7 @@
 
 namespace pe {
 
+
 static Status env_grow(Env* env, U32 need) noexcept {
     if (need <= env->cap) return Status::Ok;
     U32 cap = env->cap == 0 ? 16u : env->cap;
@@ -84,6 +85,11 @@ static Status env_rebalance(Env* env, EnvRoot root, EnvRoot* out) noexcept {
     }
     *out = root;
     return Status::Ok;
+}
+
+Env* env_alloc(Arena* arena) noexcept {
+    if (arena == nullptr) return nullptr;
+    return static_cast<Env*>(arena_alloc(arena, sizeof(Env), alignof(Env)));
 }
 
 Status env_init(Env* env, Arena* arena) noexcept {

@@ -3,6 +3,7 @@
 
 namespace pe {
 
+
 static Status piece_grow_nodes(PieceTable* table, U32 need) noexcept {
     if (need <= table->node_cap) return Status::Ok;
     U32 cap = table->node_cap == 0 ? 16u : table->node_cap;
@@ -165,6 +166,11 @@ static Status piece_split(PieceTable* table, U32 root, U32 addr, U32* left, U32*
 static Cell piece_cell(const PieceTable* table, Piece piece, U32 off) noexcept {
     if (piece.buf == static_cast<U8>(PieceBuf::Orig)) return table->orig[piece.start + off];
     return table->add[piece.start + off];
+}
+
+PieceTable* piece_alloc(Arena* arena) noexcept {
+    if (arena == nullptr) return nullptr;
+    return static_cast<PieceTable*>(arena_alloc(arena, sizeof(PieceTable), alignof(PieceTable)));
 }
 
 Status piece_init(PieceTable* table, Arena* arena) noexcept {

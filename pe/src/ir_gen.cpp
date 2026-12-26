@@ -1218,8 +1218,8 @@ static Status bind_unit_params(Program* program, IrParamId begin, U32 count, Typ
 
 Status ir_gen(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    Ast* ast = &st->ast;
-    Program* program = &st->program;
+    Ast* ast = arc_ast(st);
+    Program* program = arc_program(st);
     Status copied = copy_decls(st, ast, program);
     if (copied != Status::Ok) return copied;
     Status lowered = ir_lower(st, ast, program, error);

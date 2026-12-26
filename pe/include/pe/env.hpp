@@ -38,21 +38,9 @@ public:
     constexpr StoreAddr() : idx(id_none()) {}
 };
 
-struct EnvNode {
-    EnvKey key;
-    StoreAddr addr;
-    EnvRoot left;
-    EnvRoot right;
-    U32 height;
-};
+struct Env;
 
-struct Env {
-    Arena* arena;
-    EnvNode* nodes;
-    U32 count;
-    U32 cap;
-};
-
+Env* env_alloc(Arena* arena) noexcept;
 Status env_init(Env* env, Arena* arena) noexcept;
 StoreAddr env_find(const Env* env, EnvRoot root, EnvKey key) noexcept;
 StoreAddr store_addr_piece(PieceAddr addr) noexcept;

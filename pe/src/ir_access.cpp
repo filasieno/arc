@@ -1,4 +1,5 @@
 #include "ir_store.hpp"
+#include "pe/ir.hpp"
 #include "id_store.hpp"
 
 namespace pe {

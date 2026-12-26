@@ -1,4 +1,5 @@
 #include "scope_store.hpp"
+#include "pe/scope.hpp"
 #include "ast_store.hpp"
 
 namespace pe {

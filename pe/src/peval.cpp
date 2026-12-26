@@ -29,8 +29,8 @@ struct Pe {
     const Program* src;
     Program* dst;
     Arena* arena;
-    Env env;
-    PieceTable store;
+    Env* env;
+    PieceTable* store;
     EnvRoot env_root;
     PieceRoot piece_root;
     PieceAddr frame_base;
@@ -443,25 +443,25 @@ static IrAtomId pe_dst_frame_atom(Pe* pe) noexcept;
 static PieceAddr pe_store_end(const Pe* pe) noexcept;
 static PieceAddr pe_addr_from_i64(I64 value) noexcept;
 
-static PieceAddr pe_store_end(const Pe* pe) noexcept { return piece_store_end(&pe->store, pe->piece_root); }
+static PieceAddr pe_store_end(const Pe* pe) noexcept { return piece_store_end(pe->store, pe->piece_root); }
 
 static PieceAddr pe_addr_from_i64(I64 value) noexcept { return piece_addr_from_payload(value); }
 
 static AbsVal local_get(Pe* pe, SymId name) noexcept {
-    StoreAddr found = env_find(&pe->env, pe->env_root, env_key_sym(name));
+    StoreAddr found = env_find(pe->env, pe->env_root, env_key_sym(name));
     if (store_addr_none(found)) {
         pe->status = Status::Runtime;
         return abs_int(0);
     }
     PieceAddr addr = piece_addr_store(found);
     Cell cell{};
-    if (piece_get(&pe->store, pe->piece_root, addr, &cell) != Status::Ok) {
+    if (piece_get(pe->store, pe->piece_root, addr, &cell) != Status::Ok) {
         pe->status = Status::Runtime;
         return abs_int(0);
     }
     AbsVal v = cell_abs(cell);
     if (!abs_static(v)) v.atom = pe_atom_at(pe, addr);
-    StoreAddr inst = env_find(&pe->env, pe->frame_local_root, env_key_sym(name));
+    StoreAddr inst = env_find(pe->env, pe->frame_local_root, env_key_sym(name));
     if (!store_addr_none(inst)) return abs_frame(piece_addr_payload(piece_addr_store(inst)), v.atom);
     return v;
 }
@@ -473,20 +473,20 @@ static Void local_set(Pe* pe, SymId name, AbsVal val) noexcept {
     if (val.op == static_cast<U8>(AbsOp::Frame)) {
         if (ir_atom_none(stored.atom)) stored.atom = program_add_local(pe->dst, dst_intern_src(pe, name));
         stored.op = static_cast<U8>(AbsOp::Dynamic);
-        if (env_insert(&pe->env, pe->frame_local_root, env_key_sym(name), store_addr_piece(piece_addr_from_payload(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
+        if (env_insert(pe->env, pe->frame_local_root, env_key_sym(name), store_addr_piece(piece_addr_from_payload(val.payload < 0 ? 0 : val.payload)), &next) != Status::Ok) {
             pe->status = Status::Full;
             return;
         }
         pe->frame_local_root = next;
     }
     PieceRoot piece_next{};
-    if (piece_push(&pe->store, pe->piece_root, abs_cell(stored), &piece_next, &at) != Status::Ok) {
+    if (piece_push(pe->store, pe->piece_root, abs_cell(stored), &piece_next, &at) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
     pe->piece_root = piece_next;
     pe_note_atom(pe, at, stored.atom);
-    if (env_insert(&pe->env, pe->env_root, env_key_sym(name), store_addr_piece(at), &next) != Status::Ok) {
+    if (env_insert(pe->env, pe->env_root, env_key_sym(name), store_addr_piece(at), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
@@ -498,7 +498,7 @@ static Status pe_bind_sprite_slots(Pe* pe, IrSpriteId sprite) noexcept {
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         if (ir_slot_sprite(pe->src, slot) != sprite) continue;
         EnvRoot next = env_root_none();
-        if (env_insert(&pe->env, pe->env_root, env_key_slot(slot), store_addr_piece(piece_addr_add(pe->frame_base, ir_slot_offset(pe->src, slot))), &next) != Status::Ok) return Status::Full;
+        if (env_insert(pe->env, pe->env_root, env_key_slot(slot), store_addr_piece(piece_addr_add(pe->frame_base, ir_slot_offset(pe->src, slot))), &next) != Status::Ok) return Status::Full;
         pe->env_root = next;
     }
     return Status::Ok;
@@ -556,8 +556,8 @@ static Status pe_buf_read_desc(Pe* pe, IrBufId buf, I64* base, I64* len) noexcep
     PieceAddr desc = pe_buf_desc_at(pe, buf);
     Cell b{};
     Cell n{};
-    if (piece_get(&pe->store, pe->piece_root, desc, &b) != Status::Ok) return Status::Runtime;
-    if (piece_get(&pe->store, pe->piece_root, piece_addr_add(desc, 1u), &n) != Status::Ok) return Status::Runtime;
+    if (piece_get(pe->store, pe->piece_root, desc, &b) != Status::Ok) return Status::Runtime;
+    if (piece_get(pe->store, pe->piece_root, piece_addr_add(desc, 1u), &n) != Status::Ok) return Status::Runtime;
     *base = b.data;
     *len = n.data;
     return Status::Ok;
@@ -569,9 +569,9 @@ static Status pe_buf_write_desc(Pe* pe, IrBufId buf, I64 base, I64 len) noexcept
     PieceRoot next{};
     Cell b{base, static_cast<U8>(AbsOp::StaticInt)};
     Cell n{len, static_cast<U8>(AbsOp::StaticInt)};
-    if (piece_set(&pe->store, pe->piece_root, desc, b, &next) != Status::Ok) return Status::Full;
+    if (piece_set(pe->store, pe->piece_root, desc, b, &next) != Status::Ok) return Status::Full;
     pe->piece_root = next;
-    if (piece_set(&pe->store, pe->piece_root, piece_addr_add(desc, 1u), n, &next) != Status::Ok) return Status::Full;
+    if (piece_set(pe->store, pe->piece_root, piece_addr_add(desc, 1u), n, &next) != Status::Ok) return Status::Full;
     pe->piece_root = next;
     return Status::Ok;
 }
@@ -579,7 +579,7 @@ static Status pe_buf_write_desc(Pe* pe, IrBufId buf, I64 base, I64 len) noexcept
 static Status pe_buf_read_born(Pe* pe, IrBufId buf, I64* born) noexcept {
     if (!ir_buf_live(pe->src, buf)) return Status::Runtime;
     Cell v{};
-    if (piece_get(&pe->store, pe->piece_root, piece_addr_add(pe_buf_desc_at(pe, buf), 2u), &v) != Status::Ok) return Status::Runtime;
+    if (piece_get(pe->store, pe->piece_root, piece_addr_add(pe_buf_desc_at(pe, buf), 2u), &v) != Status::Ok) return Status::Runtime;
     *born = v.data;
     return Status::Ok;
 }
@@ -588,7 +588,7 @@ static Status pe_buf_write_born(Pe* pe, IrBufId buf, I64 born) noexcept {
     if (!ir_buf_live(pe->src, buf)) return Status::Runtime;
     PieceRoot next{};
     Cell v{born, static_cast<U8>(AbsOp::StaticInt)};
-    if (piece_set(&pe->store, pe->piece_root, piece_addr_add(pe_buf_desc_at(pe, buf), 2u), v, &next) != Status::Ok) return Status::Full;
+    if (piece_set(pe->store, pe->piece_root, piece_addr_add(pe_buf_desc_at(pe, buf), 2u), v, &next) != Status::Ok) return Status::Full;
     pe->piece_root = next;
     return Status::Ok;
 }
@@ -599,7 +599,7 @@ static Status pe_buf_push_zeros(Pe* pe, U32 n, PieceAddr* base) noexcept {
         PieceAddr at{};
         PieceRoot next{};
         Cell zero{0, static_cast<U8>(AbsOp::StaticInt)};
-        if (piece_push(&pe->store, pe->piece_root, zero, &next, &at) != Status::Ok || at != piece_addr_add(start, i)) return Status::Full;
+        if (piece_push(pe->store, pe->piece_root, zero, &next, &at) != Status::Ok || at != piece_addr_add(start, i)) return Status::Full;
         pe->piece_root = next;
     }
     *base = start;
@@ -639,11 +639,11 @@ static Status pe_init_buffers(Pe* pe) noexcept {
         PieceRoot next{};
         Cell unalloc{-1, static_cast<U8>(AbsOp::StaticInt)};
         Cell zero{0, static_cast<U8>(AbsOp::StaticInt)};
-        if (piece_push(&pe->store, pe->piece_root, unalloc, &next, &at) != Status::Ok || at != desc) return Status::Full;
+        if (piece_push(pe->store, pe->piece_root, unalloc, &next, &at) != Status::Ok || at != desc) return Status::Full;
         pe->piece_root = next;
-        if (piece_push(&pe->store, pe->piece_root, zero, &next, &at) != Status::Ok || at != piece_addr_add(desc, 1u)) return Status::Full;
+        if (piece_push(pe->store, pe->piece_root, zero, &next, &at) != Status::Ok || at != piece_addr_add(desc, 1u)) return Status::Full;
         pe->piece_root = next;
-        if (piece_push(&pe->store, pe->piece_root, zero, &next, &at) != Status::Ok || at != piece_addr_add(desc, 2u)) return Status::Full;
+        if (piece_push(pe->store, pe->piece_root, zero, &next, &at) != Status::Ok || at != piece_addr_add(desc, 2u)) return Status::Full;
         pe->piece_root = next;
         pe_set_buf_desc(pe, buf, desc);
         if (ir_buf_kind(pe->src, buf) != static_cast<U8>(BufKind::Fixed)) continue;
@@ -745,7 +745,7 @@ static AbsVal pe_load_slot(Pe* pe, IrSlotId slot, SymId frame_name) noexcept {
         return abs_int(0);
     }
     Cell cell{};
-    if (piece_get(&pe->store, pe->piece_root, addr, &cell) != Status::Ok) {
+    if (piece_get(pe->store, pe->piece_root, addr, &cell) != Status::Ok) {
         pe->status = Status::Runtime;
         return abs_int(0);
     }
@@ -757,7 +757,7 @@ static AbsVal pe_load_slot(Pe* pe, IrSlotId slot, SymId frame_name) noexcept {
 
 static Void pe_store_addr(Pe* pe, PieceAddr addr, AbsVal v) noexcept {
     PieceRoot next{};
-    if (piece_set(&pe->store, pe->piece_root, addr, abs_cell(v), &next) != Status::Ok) {
+    if (piece_set(pe->store, pe->piece_root, addr, abs_cell(v), &next) != Status::Ok) {
         pe->status = Status::Full;
         return;
     }
@@ -801,7 +801,7 @@ static Bool pe_addr_of(Pe* pe, AbsVal addr, PieceAddr* out) noexcept {
 
 static Status pe_load_addr(Pe* pe, PieceAddr addr, AbsVal* out) noexcept {
     Cell cell{};
-    Status st = piece_get(&pe->store, pe->piece_root, addr, &cell);
+    Status st = piece_get(pe->store, pe->piece_root, addr, &cell);
     if (st != Status::Ok) return st;
     *out = cell_abs(cell);
     if (!abs_static(*out)) out->atom = pe_atom_at(pe, addr);
@@ -816,7 +816,7 @@ static Void pe_refresh_slots(Pe* pe) noexcept {
         }
         Cell cell{};
         PieceAddr addr = pe_slot_addr(pe, slot);
-        if (piece_get(&pe->store, pe->piece_root, addr, &cell) != Status::Ok) {
+        if (piece_get(pe->store, pe->piece_root, addr, &cell) != Status::Ok) {
             pe->status = Status::Runtime;
             return;
         }
@@ -863,7 +863,7 @@ static Status pe_alloc_frame(Pe* pe, IrClassId cls, U32* instance) noexcept {
     PieceAddr base = pe_store_end(pe);
     PieceAddr at{};
     PieceRoot next{};
-    if (piece_push(&pe->store, pe->piece_root, abs_cell(abs_frame(0, IrAtomId{})), &next, &at) != Status::Ok || at != base) return Status::Full;
+    if (piece_push(pe->store, pe->piece_root, abs_cell(abs_frame(0, IrAtomId{})), &next, &at) != Status::Ok || at != base) return Status::Full;
     pe->piece_root = next;
     U32 field = 0;
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
@@ -871,7 +871,7 @@ static Status pe_alloc_frame(Pe* pe, IrClassId cls, U32* instance) noexcept {
         AbsVal init = abs_int(0);
         if (ir_slot_init_kind(pe->src, slot) == static_cast<U8>(ValKind::Bool)) init = abs_bool(ir_slot_init_data(pe->src, slot));
         else init = abs_scalar(ir_slot_init_data(pe->src, slot), type_kind(ir_slot_type(pe->src, slot)));
-        if (piece_push(&pe->store, pe->piece_root, abs_cell(init), &next, &at) != Status::Ok || at != piece_addr_add(base, 1u + field)) return Status::Full;
+        if (piece_push(pe->store, pe->piece_root, abs_cell(init), &next, &at) != Status::Ok || at != piece_addr_add(base, 1u + field)) return Status::Full;
         pe->piece_root = next;
         ++field;
     }
@@ -2952,7 +2952,10 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     pe.trace_cap = cap;
     pe.trace_n = 0;
     if (ir_slot_map_init(&pe.slots, program, sizeof(AbsVal)) != Status::Ok) return Status::Full;
-    if (env_init(&pe.env, arena) != Status::Ok || piece_init(&pe.store, arena) != Status::Ok) return Status::Full;
+    pe.env = env_alloc(arena);
+    pe.store = piece_alloc(arena);
+    if (pe.env == nullptr || pe.store == nullptr) return Status::Full;
+    if (env_init(pe.env, arena) != Status::Ok || piece_init(pe.store, arena) != Status::Ok) return Status::Full;
     pe.env_root = env_root_none();
     pe.piece_root = PieceRoot{};
     pe.frame_local_root = env_root_none();
@@ -3077,7 +3080,7 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
 
 Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr || residual == nullptr) return Status::BadArg;
-    return pe_specialize_with(st, &st->program, &st->arena, &st->residual_syms, binds, bind_count, main_args, main_argc, residual, trace, cap, n);
+    return pe_specialize_with(st, arc_program(st), arc_arena(st), arc_residual_syms(st), binds, bind_count, main_args, main_argc, residual, trace, cap, n);
 }
 
 Status pe_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {

@@ -15,21 +15,9 @@ public:
     constexpr SymId() : off(id_none()) {}
 };
 
-struct SymTab {
-    Arena* arena;
-    Char* buf;
-    U32 buf_len;
-    U32 buf_cap;
-    U32* map;
-    U32 map_cap;
-    U32 map_count;
-    SymId* id;
-    U32* id_hash;
-    U32 sym_count;
-    U32 sym_cap;
-    U32 prefix;
-};
+struct SymTab;
 
+SymTab* sym_alloc(Arena* arena) noexcept;
 Bool operator==(SymId a, SymId b) noexcept;
 Bool operator!=(SymId a, SymId b) noexcept;
 

@@ -1,4 +1,5 @@
 #include "ast_store.hpp"
+#include "pe/ast.hpp"
 #include "id_store.hpp"
 
 namespace pe {

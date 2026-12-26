@@ -10,11 +10,11 @@ namespace pe {
 
 Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     if (st == nullptr || src == nullptr) return Status::BadArg;
-    ParseError* error = &st->error;
+    ParseError* error = arc_error(st);
     error->line = 0;
     error->col = 0;
     error->message[0] = 0;
-    ast_set_names(&st->ast, &st->scopes);
+    ast_set_names(arc_ast(st), arc_scopes(st));
     Status pre = frontend_prescan_slots(st, src, len, error);
     if (pre != Status::Ok) return pre;
     Status parsed = frontend_parse(st, src, len, error);
@@ -28,14 +28,14 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     Status generated = ir_gen(st, error);
     if (generated != Status::Ok) return generated;
 #if defined(PE_DEBUG)
-    Status checked = ir_typecheck(st, &st->program, error);
+    Status checked = ir_typecheck(st, arc_program(st), error);
     if (checked != Status::Ok) return checked;
 #endif
     Status timed = program_bta(st, error);
     if (timed != Status::Ok) return timed;
-    SymId main_name = program_syms(&st->program) == nullptr ? SymId{} : sym_find(program_syms(&st->program), "main", 4);
-    ir_set_main_sprite(&st->program, program_find_sprite(&st->program, main_name));
-    return program_validate(st, &st->program);
+    SymId main_name = program_syms(arc_program(st)) == nullptr ? SymId{} : sym_find(program_syms(arc_program(st)), "main", 4);
+    ir_set_main_sprite(arc_program(st), program_find_sprite(arc_program(st), main_name));
+    return program_validate(st, arc_program(st));
 }
 
 } // namespace pe
