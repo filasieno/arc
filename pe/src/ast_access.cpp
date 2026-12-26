@@ -1,4 +1,5 @@
 #include "ast_store.hpp"
+#include "id_store.hpp"
 
 namespace pe {
 
@@ -220,4 +221,25 @@ Void ast_stmt_load(const Void* table, U32 bytes, AstStmtId id, Void* value) noex
     if (table == nullptr || value == nullptr || ast_stmt_none(id)) return;
     mem_copy(value, static_cast<const U8*>(table) + static_cast<Size>(AstStore::stmt(id)) * bytes, bytes);
 }
+Void ast_reset_slots(Ast* ast) noexcept { if (ast != nullptr) ast->slot_count = 0; }
+Void ast_index_slots(Ast* ast) noexcept { if (ast != nullptr) ast->slots_indexed = 1; }
+Bool ast_slots_indexed(const Ast* ast) noexcept { return ast != nullptr && ast->slots_indexed != 0; }
+U32 ast_prec_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->prec_count; }
+AstOpPrec ast_prec_at(const Ast* ast, U32 i) noexcept { return ast == nullptr || i >= ast->prec_count ? AstOpPrec{} : ast->prec[i]; }
+U32 ast_keyword_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->keyword_count; }
+AstKeyword ast_keyword_at(const Ast* ast, U32 i) noexcept { return ast == nullptr || i >= ast->keyword_count ? AstKeyword{} : ast->keyword[i]; }
+Status ast_stmt_bits_init(IdBitSet* set, const Ast* ast) noexcept { return id_bitset_init(set, ast == nullptr ? nullptr : ast->arena, ast == nullptr ? 0 : ast->stmt_count); }
+Status ast_expr_bits_init(IdBitSet* set, const Ast* ast) noexcept { return id_bitset_init(set, ast == nullptr ? nullptr : ast->arena, ast == nullptr ? 0 : ast->expr_count); }
+Void ast_stmt_bits_mark(IdBitSet* set, AstStmtId id) noexcept { id_bitset_mark_raw(set, AstStore::stmt(id)); }
+Bool ast_stmt_bits_marked(const IdBitSet* set, AstStmtId id) noexcept { return id_bitset_marked_raw(set, AstStore::stmt(id)); }
+Void ast_expr_bits_mark(IdBitSet* set, AstExprId id) noexcept { id_bitset_mark_raw(set, AstStore::expr(id)); }
+Bool ast_expr_bits_marked(const IdBitSet* set, AstExprId id) noexcept { return id_bitset_marked_raw(set, AstStore::expr(id)); }
+Status ast_stmt_map_init(IdMap* map, const Ast* ast, U32 elem_size) noexcept { return id_map_init(map, ast == nullptr ? nullptr : ast->arena, elem_size, ast == nullptr ? 0 : ast->stmt_count); }
+Status ast_expr_map_init(IdMap* map, const Ast* ast, U32 elem_size) noexcept { return id_map_init(map, ast == nullptr ? nullptr : ast->arena, elem_size, ast == nullptr ? 0 : ast->expr_count); }
+Void ast_stmt_map_set(IdMap* map, AstStmtId id, const Void* value) noexcept { id_map_set_raw(map, AstStore::stmt(id), value); }
+Void ast_stmt_map_get(const IdMap* map, AstStmtId id, Void* value) noexcept { id_map_get_raw(map, AstStore::stmt(id), value); }
+Void ast_expr_map_set(IdMap* map, AstExprId id, const Void* value) noexcept { id_map_set_raw(map, AstStore::expr(id), value); }
+Void ast_expr_map_get(const IdMap* map, AstExprId id, Void* value) noexcept { id_map_get_raw(map, AstStore::expr(id), value); }
+AstStmtId ast_unit_stmt_first(const Ast* ast, AstStmtId begin) noexcept { return ast_stmt_live(ast, begin) ? begin : AstStmtId{}; }
+AstStmtId ast_unit_stmt_next(const Ast* ast, AstStmtId id) noexcept { return ast_next_stmt(ast, id); }
 } // namespace pe

@@ -183,12 +183,13 @@ AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
     return AstStore::make_stmt(id);
 }
 
-Status ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept {
-    if (ensure_arg(ast) != Status::Ok) return Status::Full;
-    ast->arg_expr[ast->arg_count] = AstStore::expr(expr);
-    ast->arg_pred[ast->arg_count] = pred;
+AstArgId ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept {
+    if (ast == nullptr || ensure_arg(ast) != Status::Ok) return AstArgId{};
+    U32 id = ast->arg_count;
+    ast->arg_expr[id] = AstStore::expr(expr);
+    ast->arg_pred[id] = pred;
     ast->arg_count += 1;
-    return Status::Ok;
+    return AstStore::make_arg(id);
 }
 
 static Bool expr_is_literal(const Ast* ast, U32 expr) noexcept {
@@ -823,37 +824,40 @@ AstBufId ast_add_buf(Ast* ast, SymId name) noexcept {
     return AstStore::make_buf(id);
 }
 
-Status ast_add_param(Ast* ast, SymId name) noexcept {
+AstParamId ast_add_param(Ast* ast, SymId name) noexcept {
+    if (ast == nullptr) return AstParamId{};
     if (ast->param_count == ast->param_cap) {
         U32 cap = next_cap(ast->param_cap);
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_name), sizeof(SymId), ast->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_type), sizeof(U8), ast->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_class), sizeof(U32), ast->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_class_name), sizeof(SymId), ast->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_bt), sizeof(U8), ast->param_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_name), sizeof(SymId), ast->param_cap, cap) != Status::Ok) return AstParamId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_type), sizeof(U8), ast->param_cap, cap) != Status::Ok) return AstParamId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_class), sizeof(U32), ast->param_cap, cap) != Status::Ok) return AstParamId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_class_name), sizeof(SymId), ast->param_cap, cap) != Status::Ok) return AstParamId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_bt), sizeof(U8), ast->param_cap, cap) != Status::Ok) return AstParamId{};
         ast->param_cap = cap;
     }
-    ast->param_name[ast->param_count] = name;
-    ast->param_type[ast->param_count] = static_cast<U8>(AstType::Int);
-    ast->param_class[ast->param_count] = id_none();
-    ast->param_class_name[ast->param_count] = SymId{0xffffffffu};
-    ast->param_bt[ast->param_count] = static_cast<U8>(AstBindTime::Infer);
+    U32 id = ast->param_count;
+    ast->param_name[id] = name;
+    ast->param_type[id] = static_cast<U8>(AstType::Int);
+    ast->param_class[id] = id_none();
+    ast->param_class_name[id] = SymId{0xffffffffu};
+    ast->param_bt[id] = static_cast<U8>(AstBindTime::Infer);
     ast->param_count += 1;
-    return Status::Ok;
+    return AstStore::make_param(id);
 }
 
-Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
+AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
+    if (ast == nullptr) return AstSlotId{};
     if (ast->slot_count == ast->slot_cap) {
         U32 cap = next_cap(ast->slot_cap);
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_sprite), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_owner_name), sizeof(SymId), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_name), sizeof(SymId), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_class), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_offset), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_type), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_bt), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_init_data), sizeof(I64), ast->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_init_kind), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_sprite), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_owner_name), sizeof(SymId), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_name), sizeof(SymId), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_class), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_offset), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_type), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_bt), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_init_data), sizeof(I64), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
+        if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_init_kind), sizeof(U8), ast->slot_cap, cap) != Status::Ok) return AstSlotId{};
         ast->slot_cap = cap;
     }
     ast->slot_sprite[ast->slot_count] = id_none();
@@ -865,8 +869,9 @@ Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
     ast->slot_bt[ast->slot_count] = static_cast<U8>(AstBindTime::Infer);
     ast->slot_init_data[ast->slot_count] = 0;
     ast->slot_init_kind[ast->slot_count] = static_cast<U8>(AstValKind::Int);
+    U32 id = ast->slot_count;
     ast->slot_count += 1;
-    return Status::Ok;
+    return AstStore::make_slot(id);
 }
 
 Status ast_layout_classes(Ast* ast) noexcept {

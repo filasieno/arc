@@ -534,7 +534,7 @@ static U32 parse_args(Parser* p, AstStmtId stmt, Bool sprite_call) noexcept {
     if (p->tok != Tok::RParen) {
         for (;;) {
             AstExprId expr = parse_expr(p);
-            if (ast_add_arg(p->ast, expr, SymId{0xffffffffu}) != Status::Ok) set_error(p, "out of memory");
+            if (ast_arg_none(ast_add_arg(p->ast, expr, SymId{0xffffffffu}))) set_error(p, "out of memory");
             ++argc;
             if (p->tok == Tok::Comma) { lex(p); continue; }
             break;
@@ -1259,7 +1259,7 @@ Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError
     if (p.status != Status::Ok) return p.status;
     ast->slot_count = 0;
     for (U32 i = 0; i < pending_n; ++i) {
-        if (ast_add_slot(ast, pending[i].sprite_name, pending[i].var_name) != Status::Ok) return Status::Full;
+        if (ast_slot_none(ast_add_slot(ast, pending[i].sprite_name, pending[i].var_name))) return Status::Full;
         AstSlotId slot = ast_last_slot(ast);
         ast_set_slot_init_data(ast, slot, pending[i].init_data);
         ast_set_slot_init_kind(ast, slot, pending[i].init_kind);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pe/id.hpp"
 #include "pe/mem.hpp"
 #include "pe/parse.hpp"
 #include "pe/sym.hpp"
@@ -285,13 +286,13 @@ Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept;
 AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept;
 AstExprId ast_add_local(Ast* ast, SymId name) noexcept;
 AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept;
-Status ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept;
+AstArgId ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept;
 AstRoutineId ast_add_routine(Ast* ast, SymId name) noexcept;
 AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept;
 AstClassId ast_add_class(Ast* ast, SymId name) noexcept;
 AstBufId ast_add_buf(Ast* ast, SymId name) noexcept;
-Status ast_add_param(Ast* ast, SymId name) noexcept;
-Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept;
+AstParamId ast_add_param(Ast* ast, SymId name) noexcept;
+AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept;
 Status ast_layout_classes(Ast* ast) noexcept;
 AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept;
 AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept;
@@ -485,5 +486,26 @@ Void ast_expr_store(Void* table, U32 bytes, AstExprId id, const Void* value) noe
 Void ast_expr_load(const Void* table, U32 bytes, AstExprId id, Void* value) noexcept;
 Void ast_stmt_store(Void* table, U32 bytes, AstStmtId id, const Void* value) noexcept;
 Void ast_stmt_load(const Void* table, U32 bytes, AstStmtId id, Void* value) noexcept;
+Void ast_reset_slots(Ast* ast) noexcept;
+Void ast_index_slots(Ast* ast) noexcept;
+Bool ast_slots_indexed(const Ast* ast) noexcept;
+U32 ast_prec_count(const Ast* ast) noexcept;
+AstOpPrec ast_prec_at(const Ast* ast, U32 i) noexcept;
+U32 ast_keyword_count(const Ast* ast) noexcept;
+AstKeyword ast_keyword_at(const Ast* ast, U32 i) noexcept;
+Status ast_stmt_bits_init(struct IdBitSet* set, const Ast* ast) noexcept;
+Status ast_expr_bits_init(struct IdBitSet* set, const Ast* ast) noexcept;
+Void ast_stmt_bits_mark(struct IdBitSet* set, AstStmtId id) noexcept;
+Bool ast_stmt_bits_marked(const struct IdBitSet* set, AstStmtId id) noexcept;
+Void ast_expr_bits_mark(struct IdBitSet* set, AstExprId id) noexcept;
+Bool ast_expr_bits_marked(const struct IdBitSet* set, AstExprId id) noexcept;
+Status ast_stmt_map_init(struct IdMap* map, const Ast* ast, U32 elem_size) noexcept;
+Status ast_expr_map_init(struct IdMap* map, const Ast* ast, U32 elem_size) noexcept;
+Void ast_stmt_map_set(struct IdMap* map, AstStmtId id, const Void* value) noexcept;
+Void ast_stmt_map_get(const struct IdMap* map, AstStmtId id, Void* value) noexcept;
+Void ast_expr_map_set(struct IdMap* map, AstExprId id, const Void* value) noexcept;
+Void ast_expr_map_get(const struct IdMap* map, AstExprId id, Void* value) noexcept;
+AstStmtId ast_unit_stmt_first(const Ast* ast, AstStmtId begin) noexcept;
+AstStmtId ast_unit_stmt_next(const Ast* ast, AstStmtId id) noexcept;
 
 } // namespace pe

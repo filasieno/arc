@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pe/id.hpp"
 #include "pe/mem.hpp"
 #include "pe/sym.hpp"
 #include "pe/types.hpp"
@@ -308,13 +309,13 @@ IrAtomId program_add_local(Program* program, SymId name) noexcept;
 Void program_set_atom_kind(Program* program, IrAtomId atom, U8 kind) noexcept;
 Void program_set_atom_frame(Program* program, IrAtomId atom, SymId frame) noexcept;
 IrStmtId program_add_stmt(Program* program, StmtOp op) noexcept;
-Status program_add_arg(Program* program, IrAtomId atom) noexcept;
+IrArgId program_add_arg(Program* program, IrAtomId atom) noexcept;
 IrRoutineId program_add_routine(Program* program, SymId name) noexcept;
 IrSpriteId program_add_sprite(Program* program, SymId name) noexcept;
 IrClassId program_add_class(Program* program, SymId name) noexcept;
 IrBufId program_add_buf(Program* program, SymId name) noexcept;
-Status program_add_param(Program* program, SymId name) noexcept;
-Status program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
+IrParamId program_add_param(Program* program, SymId name) noexcept;
+IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
 Status program_layout_classes(Program* program) noexcept;
 Status program_add_phi_arg(Program* program, IrAtomId atom, IrStmtId pred) noexcept;
 Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcept;
@@ -544,5 +545,25 @@ Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept;
 U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept;
 U8 ir_param_byte(const U8* table, IrParamId id) noexcept;
 Void ir_trace_stmt(U32* trace, U32 at, IrStmtId id) noexcept;
+Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept;
+IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept;
+IrParamId ir_sprite_value_param_next(const Program* program, IrSpriteId sprite, IrParamId id) noexcept;
+IrSlotId ir_sprite_slot_first(const Program* program, IrSpriteId sprite) noexcept;
+IrSlotId ir_sprite_slot_next(const Program* program, IrSpriteId sprite, IrSlotId id) noexcept;
+Status ir_stmt_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Status ir_atom_bits_init(struct IdBitSet* set, const Program* program) noexcept;
+Void ir_stmt_bits_mark(struct IdBitSet* set, IrStmtId id) noexcept;
+Bool ir_stmt_bits_marked(const struct IdBitSet* set, IrStmtId id) noexcept;
+Void ir_atom_bits_mark(struct IdBitSet* set, IrAtomId id) noexcept;
+Bool ir_atom_bits_marked(const struct IdBitSet* set, IrAtomId id) noexcept;
+Status ir_stmt_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Status ir_atom_map_init(struct IdMap* map, const Program* program, U32 elem_size) noexcept;
+Void ir_stmt_map_set(struct IdMap* map, IrStmtId id, const Void* value) noexcept;
+Void ir_stmt_map_get(const struct IdMap* map, IrStmtId id, Void* value) noexcept;
+Void ir_atom_map_set(struct IdMap* map, IrAtomId id, const Void* value) noexcept;
+Void ir_atom_map_get(const struct IdMap* map, IrAtomId id, Void* value) noexcept;
+Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept;
+Void program_mark_slots_indexed(Program* program) noexcept;
+Bool program_slots_indexed(const Program* program) noexcept;
 
 } // namespace pe

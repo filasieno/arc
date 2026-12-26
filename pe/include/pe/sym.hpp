@@ -38,5 +38,11 @@ Bool sym_eq(SymId a, SymId b) noexcept;
 Bool sym_none(SymId id) noexcept;
 SymId sym_from_off(U32 off) noexcept;
 U32 name_key(SymId id) noexcept;
+SymId sym_intern_created(SymTab* tab, const Char* text, U32 len, Bool* created) noexcept;
+SymId sym_first(const SymTab* tab) noexcept;
+SymId sym_next(const SymTab* tab, SymId id) noexcept;
+Status sym_col_init(U8** col, Arena* arena, const SymTab* tab) noexcept;
+U8 sym_col_get(const SymTab* tab, const U8* col, SymId id) noexcept;
+Void sym_col_set(const SymTab* tab, U8* col, SymId id, U8 value) noexcept;
 
 } // namespace pe

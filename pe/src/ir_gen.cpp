@@ -1165,7 +1165,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
         ir_set_buf_size(program, id, ast_buf_size(ast, b));
     }
     for (AstParamId p = ast_param_first(ast); !ast_param_none(p); p = ast_next_param(ast, p)) {
-        if (program_add_param(program, ast_param_name(ast, p)) != Status::Ok) return Status::Full;
+        if (ir_param_none(program_add_param(program, ast_param_name(ast, p)))) return Status::Full;
         IrParamId id = ir_last_param(program);
         ir_set_param_type(program, id, ir_type(ast_param_type(ast, p)));
         ir_set_param_class(program, id, program_find_class(program, ast_param_class_name(ast, p)));
@@ -1189,7 +1189,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
     }
     for (AstSlotId i = ast_slot_first(ast); !ast_slot_none(i); i = ast_next_slot(ast, i)) {
         IrSpriteId sprite = program_find_sprite(program, ast_slot_owner_name(ast, i));
-        if (program_add_slot(program, sprite, ast_slot_name(ast, i)) != Status::Ok) return Status::Full;
+        if (ir_slot_none(program_add_slot(program, sprite, ast_slot_name(ast, i)))) return Status::Full;
         IrSlotId slot = ir_last_slot(program);
         ir_set_slot_sprite(program, slot, sprite);
         ir_set_slot_owner_name(program, slot, ast_slot_owner_name(ast, i));

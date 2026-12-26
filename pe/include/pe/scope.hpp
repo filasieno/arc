@@ -151,5 +151,26 @@ ScopeId scope_first(const ScopeGraph* graph) noexcept;
 ScopeId scope_next(const ScopeGraph* graph, ScopeId id) noexcept;
 DefId def_first(const ScopeGraph* graph) noexcept;
 DefId def_next(const ScopeGraph* graph, DefId id) noexcept;
+Bool edge_live(const ScopeGraph* graph, EdgeId id) noexcept;
+Bool use_live(const ScopeGraph* graph, UseId id) noexcept;
+EdgeId edge_first(const ScopeGraph* graph) noexcept;
+EdgeId edge_next(const ScopeGraph* graph, EdgeId id) noexcept;
+UseId use_first(const ScopeGraph* graph) noexcept;
+UseId use_next(const ScopeGraph* graph, UseId id) noexcept;
+ScopeId edge_from(const ScopeGraph* graph, EdgeId id) noexcept;
+ScopeId edge_to(const ScopeGraph* graph, EdgeId id) noexcept;
+ScopeId use_scope(const ScopeGraph* graph, UseId id) noexcept;
+SymId use_name(const ScopeGraph* graph, UseId id) noexcept;
+U8 use_ns(const ScopeGraph* graph, UseId id) noexcept;
+DefId use_decl(const ScopeGraph* graph, UseId id) noexcept;
+ScopeId scope_parent(const ScopeGraph* graph, ScopeId id) noexcept;
+DefId def_next_in_scope(const ScopeGraph* graph, DefId id) noexcept;
+SymId def_name(const ScopeGraph* graph, DefId id) noexcept;
+U8 def_kind(const ScopeGraph* graph, DefId id) noexcept;
+U8 def_type(const ScopeGraph* graph, DefId id) noexcept;
+DefTarget def_target(const ScopeGraph* graph, DefId id) noexcept;
+ScopeId scope_for_routine(const ScopeGraph* graph, AstRoutineId routine) noexcept;
+ScopeId scope_for_sprite(const ScopeGraph* graph, AstSpriteId sprite) noexcept;
+ScopeId scope_root(const ScopeGraph* graph) noexcept;
 
 } // namespace pe

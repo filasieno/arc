@@ -1134,7 +1134,7 @@ static IrSpriteId pe_reserve_sprite(Pe* pe, IrSpriteId sprite, const AbsVal* ext
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) pe_map_slot(slot_map, slot, IrSlotId{});
     for (IrSlotId slot = ir_slot_first(pe->src); !ir_slot_none(slot); slot = ir_next_slot(pe->src, slot)) {
         if (ir_slot_sprite(pe->src, slot) != sprite) continue;
-        if (program_add_slot(pe->dst, residual, dst_intern_src(pe, ir_slot_name(pe->src, slot))) != Status::Ok) {
+        if (ir_slot_none(program_add_slot(pe->dst, residual, dst_intern_src(pe, ir_slot_name(pe->src, slot))))) {
             pe->status = Status::Full;
             return IrSpriteId{};
         }

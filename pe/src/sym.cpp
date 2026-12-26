@@ -169,4 +169,43 @@ SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept {
     return tab->id[dense];
 }
 
+SymId sym_intern_created(SymTab* tab, const Char* text, U32 len, Bool* created) noexcept {
+    if (created != nullptr) *created = false;
+    if (tab == nullptr || text == nullptr) return SymId{0xffffffffu};
+    SymId found = sym_find(tab, text, len);
+    if (!sym_none(found)) return found;
+    SymId id = sym_intern(tab, text, len);
+    if (created != nullptr) *created = !sym_none(id);
+    return id;
+}
+
+SymId sym_first(const SymTab* tab) noexcept { return tab == nullptr || tab->sym_count == 0 ? SymId{0xffffffffu} : tab->id[0]; }
+
+SymId sym_next(const SymTab* tab, SymId id) noexcept {
+    U32 dense = sym_index(tab, id);
+    if (tab == nullptr || dense == id_none() || dense + 1u >= tab->sym_count) return SymId{0xffffffffu};
+    return tab->id[dense + 1u];
+}
+
+Status sym_col_init(U8** col, Arena* arena, const SymTab* tab) noexcept {
+    if (col == nullptr || arena == nullptr || tab == nullptr) return Status::BadArg;
+    U32 n = tab->sym_count + 1u;
+    U8* out = static_cast<U8*>(arena_alloc(arena, n, 1));
+    if (out == nullptr) return Status::Full;
+    *col = out;
+    return Status::Ok;
+}
+
+U8 sym_col_get(const SymTab* tab, const U8* col, SymId id) noexcept {
+    U32 dense = sym_index(tab, id);
+    if (col == nullptr || dense == id_none()) return 0;
+    return col[dense];
+}
+
+Void sym_col_set(const SymTab* tab, U8* col, SymId id, U8 value) noexcept {
+    U32 dense = sym_index(tab, id);
+    if (col == nullptr || dense == id_none()) return;
+    col[dense] = value;
+}
+
 } // namespace pe

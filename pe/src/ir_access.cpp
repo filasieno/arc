@@ -1,4 +1,5 @@
 #include "ir_store.hpp"
+#include "id_store.hpp"
 
 namespace pe {
 
@@ -252,5 +253,48 @@ Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept { if (table != 
 U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept { return table == nullptr || ir_slot_none(id) ? 0 : table[IrStore::slot(id)]; }
 U8 ir_param_byte(const U8* table, IrParamId id) noexcept { return table == nullptr || ir_param_none(id) ? 0 : table[IrStore::param(id)]; }
 Void ir_trace_stmt(U32* trace, U32 at, IrStmtId id) noexcept { if (trace != nullptr) trace[at] = IrStore::stmt(id); }
+Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept { return stmt_has_flag(ir_stmt_flags(program, id), bit); }
+IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept {
+    for (IrParamId p = ir_sprite_param_first(program, sprite); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {
+        if (ir_param_type(program, p) != static_cast<U8>(Type::Frame)) return p;
+    }
+    return IrParamId{};
+}
+IrParamId ir_sprite_value_param_next(const Program* program, IrSpriteId sprite, IrParamId id) noexcept {
+    for (IrParamId p = ir_sprite_param_next(program, sprite, id); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {
+        if (ir_param_type(program, p) != static_cast<U8>(Type::Frame)) return p;
+    }
+    return IrParamId{};
+}
+IrSlotId ir_sprite_slot_first(const Program* program, IrSpriteId sprite) noexcept { return ir_sprite_slot_count(program, sprite) == 0 ? IrSlotId{} : ir_sprite_slot_begin(program, sprite); }
+IrSlotId ir_sprite_slot_next(const Program* program, IrSpriteId sprite, IrSlotId id) noexcept {
+    IrSlotId next = ir_next_slot(program, id);
+    if (ir_slot_none(next)) return IrSlotId{};
+    IrSlotId begin = ir_sprite_slot_begin(program, sprite);
+    U32 off = IrStore::slot(next) - IrStore::slot(begin);
+    return off < ir_sprite_slot_count(program, sprite) ? next : IrSlotId{};
+}
+Status ir_stmt_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->stmt_count); }
+Status ir_atom_bits_init(IdBitSet* set, const Program* program) noexcept { return id_bitset_init(set, program == nullptr ? nullptr : program->arena, program == nullptr ? 0 : program->atom_count); }
+Void ir_stmt_bits_mark(IdBitSet* set, IrStmtId id) noexcept { id_bitset_mark_raw(set, IrStore::stmt(id)); }
+Bool ir_stmt_bits_marked(const IdBitSet* set, IrStmtId id) noexcept { return id_bitset_marked_raw(set, IrStore::stmt(id)); }
+Void ir_atom_bits_mark(IdBitSet* set, IrAtomId id) noexcept { id_bitset_mark_raw(set, IrStore::atom(id)); }
+Bool ir_atom_bits_marked(const IdBitSet* set, IrAtomId id) noexcept { return id_bitset_marked_raw(set, IrStore::atom(id)); }
+Status ir_stmt_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->stmt_count); }
+Status ir_atom_map_init(IdMap* map, const Program* program, U32 elem_size) noexcept { return id_map_init(map, program == nullptr ? nullptr : program->arena, elem_size, program == nullptr ? 0 : program->atom_count); }
+Void ir_stmt_map_set(IdMap* map, IrStmtId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::stmt(id), value); }
+Void ir_stmt_map_get(const IdMap* map, IrStmtId id, Void* value) noexcept { id_map_get_raw(map, IrStore::stmt(id), value); }
+Void ir_atom_map_set(IdMap* map, IrAtomId id, const Void* value) noexcept { id_map_set_raw(map, IrStore::atom(id), value); }
+Void ir_atom_map_get(const IdMap* map, IrAtomId id, Void* value) noexcept { id_map_get_raw(map, IrStore::atom(id), value); }
+Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept {
+    if (program == nullptr) return Status::BadArg;
+    if (stmt_count > program->stmt_count || arg_count > program->arg_count || atom_count > program->atom_count) return Status::BadArg;
+    program->stmt_count = stmt_count;
+    program->arg_count = arg_count;
+    program->atom_count = atom_count;
+    return Status::Ok;
+}
+Void program_mark_slots_indexed(Program* program) noexcept { if (program != nullptr) program->slots_indexed = 1; }
+Bool program_slots_indexed(const Program* program) noexcept { return program != nullptr && program->slots_indexed != 0; }
 
 } // namespace pe

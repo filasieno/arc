@@ -168,33 +168,35 @@ IrStmtId program_add_stmt(Program* program, StmtOp op) noexcept {
     return IrStore::make_stmt(id);
 }
 
-Status program_add_arg(Program* program, IrAtomId atom) noexcept {
+IrArgId program_add_arg(Program* program, IrAtomId atom) noexcept {
+    if (program == nullptr) return IrArgId{};
     if (program->arg_count == program->arg_cap) {
         U32 cap = next_cap(program->arg_cap);
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_atom), sizeof(U32), program->arg_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_pred), sizeof(U32), program->arg_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_pred_name), sizeof(SymId), program->arg_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_atom), sizeof(U32), program->arg_cap, cap) != Status::Ok) return IrArgId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_pred), sizeof(U32), program->arg_cap, cap) != Status::Ok) return IrArgId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->arg_pred_name), sizeof(SymId), program->arg_cap, cap) != Status::Ok) return IrArgId{};
         program->arg_cap = cap;
     }
-    program->arg_atom[program->arg_count] = IrStore::atom(atom);
-    program->arg_pred[program->arg_count] = id_none();
-    program->arg_pred_name[program->arg_count] = SymId{0xffffffffu};
+    U32 id = program->arg_count;
+    program->arg_atom[id] = IrStore::atom(atom);
+    program->arg_pred[id] = id_none();
+    program->arg_pred_name[id] = SymId{0xffffffffu};
     program->arg_count += 1;
-    return Status::Ok;
+    return IrStore::make_arg(id);
 }
 
 Status program_add_phi_arg(Program* program, IrAtomId atom, IrStmtId pred) noexcept {
-    Status st = program_add_arg(program, atom);
-    if (st != Status::Ok) return st;
-    program->arg_pred[program->arg_count - 1u] = IrStore::stmt(pred);
+    IrArgId arg = program_add_arg(program, atom);
+    if (ir_arg_none(arg)) return Status::Full;
+    program->arg_pred[IrStore::arg(arg)] = IrStore::stmt(pred);
     return Status::Ok;
 }
 
 Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcept {
-    Status st = program_add_arg(program, atom);
-    if (st != Status::Ok) return st;
-    program->arg_pred_name[program->arg_count - 1u] = pred;
-    program->arg_pred[program->arg_count - 1u] = pred.off;
+    IrArgId arg = program_add_arg(program, atom);
+    if (ir_arg_none(arg)) return Status::Full;
+    program->arg_pred_name[IrStore::arg(arg)] = pred;
+    program->arg_pred[IrStore::arg(arg)] = pred.off;
     return Status::Ok;
 }
 
@@ -299,35 +301,38 @@ IrBufId program_add_buf(Program* program, SymId name) noexcept {
     return IrStore::make_buf(id);
 }
 
-Status program_add_param(Program* program, SymId name) noexcept {
+IrParamId program_add_param(Program* program, SymId name) noexcept {
+    if (program == nullptr) return IrParamId{};
     if (program->param_count == program->param_cap) {
         U32 cap = next_cap(program->param_cap);
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_name), sizeof(SymId), program->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_type), sizeof(U8), program->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_class), sizeof(U32), program->param_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_bt), sizeof(U8), program->param_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_name), sizeof(SymId), program->param_cap, cap) != Status::Ok) return IrParamId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_type), sizeof(U8), program->param_cap, cap) != Status::Ok) return IrParamId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_class), sizeof(U32), program->param_cap, cap) != Status::Ok) return IrParamId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->param_bt), sizeof(U8), program->param_cap, cap) != Status::Ok) return IrParamId{};
         program->param_cap = cap;
     }
-    program->param_name[program->param_count] = name;
-    program->param_type[program->param_count] = static_cast<U8>(Type::Int);
-    program->param_class[program->param_count] = id_none();
-    program->param_bt[program->param_count] = static_cast<U8>(BindTime::Infer);
+    U32 id = program->param_count;
+    program->param_name[id] = name;
+    program->param_type[id] = static_cast<U8>(Type::Int);
+    program->param_class[id] = id_none();
+    program->param_bt[id] = static_cast<U8>(BindTime::Infer);
     program->param_count += 1;
-    return Status::Ok;
+    return IrStore::make_param(id);
 }
 
-Status program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept {
+IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept {
+    if (program == nullptr) return IrSlotId{};
     if (program->slot_count == program->slot_cap) {
         U32 cap = next_cap(program->slot_cap);
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_sprite), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_owner_name), sizeof(SymId), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_name), sizeof(SymId), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_class), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_offset), sizeof(U32), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_type), sizeof(U8), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_bt), sizeof(U8), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_init_data), sizeof(I64), program->slot_cap, cap) != Status::Ok) return Status::Full;
-        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_init_kind), sizeof(U8), program->slot_cap, cap) != Status::Ok) return Status::Full;
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_sprite), sizeof(U32), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_owner_name), sizeof(SymId), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_name), sizeof(SymId), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_class), sizeof(U32), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_offset), sizeof(U32), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_type), sizeof(U8), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_bt), sizeof(U8), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_init_data), sizeof(I64), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
+        if (grow_bytes(program->arena, reinterpret_cast<Void**>(&program->slot_init_kind), sizeof(U8), program->slot_cap, cap) != Status::Ok) return IrSlotId{};
         program->slot_cap = cap;
     }
     program->slot_sprite[program->slot_count] = IrStore::sprite(sprite);
@@ -339,8 +344,9 @@ Status program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noe
     program->slot_bt[program->slot_count] = static_cast<U8>(BindTime::Infer);
     program->slot_init_data[program->slot_count] = 0;
     program->slot_init_kind[program->slot_count] = static_cast<U8>(ValKind::Int);
+    U32 id = program->slot_count;
     program->slot_count += 1;
-    return Status::Ok;
+    return IrStore::make_slot(id);
 }
 
 Status program_layout_classes(Program* program) noexcept {
