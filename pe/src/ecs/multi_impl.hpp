@@ -838,17 +838,28 @@ U32 multi_count(const MultiComp<Parent, Child>* multi, Parent parent) noexcept {
 }
 
 template<TypeID Parent, TypeID Child>
-Child multi_at(const MultiComp<Parent, Child>* multi, Parent parent, U32 index) noexcept {
-    if (multi == nullptr || is_invalid(parent)) return Child{};
+Status multi_get(const MultiComp<Parent, Child>* multi, Parent parent, U32 index, Child* out) noexcept {
+    if (out == nullptr) return Status::BadArg;
+    *out = Child{};
+    if (multi == nullptr || is_invalid(parent)) return Status::BadArg;
     MultiHead head = multi_head_of(multi, parent);
-    if (index >= head.count) return Child{};
+    if (index >= head.count) return Status::NotFound;
     U32 bits = id_none();
     if (head.kind == multi_kind_tree()) bits = multi_tree_at(multi, head.ref, index);
     else if (head.kind != multi_kind_empty()) {
         const U32* data = multi_pool_data(multi, head.kind);
         if (data != nullptr && head.ref < multi->slab[head.kind - 1u].used) bits = data[head.ref * multi_slab_width(head.kind) + index];
     }
-    return multi_unpack_child<Child>(bits);
+    if (bits == id_none()) return Status::NotFound;
+    *out = multi_unpack_child<Child>(bits);
+    return Status::Ok;
+}
+
+template<TypeID Parent, TypeID Child>
+Child multi_at(const MultiComp<Parent, Child>* multi, Parent parent, U32 index) noexcept {
+    Child child{};
+    if (multi_get(multi, parent, index, &child) != Status::Ok) return Child{};
+    return child;
 }
 
 template<TypeID Parent, TypeID Child>

@@ -328,6 +328,29 @@ TEST(EcsMulti, PromoteToTreeAtThirtyThree) {
     EXPECT_GE(pe::multi_slab_stats(&multi, 6).releases, 1u);
 }
 
+TEST(EcsMulti, IndexedGetReadsSlabAndTree) {
+    EcsFix fix;
+    pe::Entity<pe::Id> ids{};
+    pe::MultiComp<pe::Id, pe::Id> multi{};
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    ASSERT_EQ(pe::multi_init(&multi, &fix.arena), pe::Status::Ok);
+    pe::Id parent = make_id(&ids);
+    pe::Id kids[40];
+    for (pe::U32 i = 0; i < 40; ++i) {
+        kids[i] = make_id(&ids);
+        ASSERT_EQ(pe::multi_push(&multi, parent, kids[i]), pe::Status::Ok);
+        pe::Id got{};
+        ASSERT_EQ(pe::multi_get(&multi, parent, i, &got), pe::Status::Ok);
+        EXPECT_EQ(got, kids[i]);
+    }
+    pe::Id miss{};
+    EXPECT_EQ(pe::multi_get(&multi, parent, 40, &miss), pe::Status::NotFound);
+    EXPECT_TRUE(pe::is_invalid(miss));
+    EXPECT_EQ(pe::multi_get(&multi, pe::Id{}, 0, &miss), pe::Status::BadArg);
+    EXPECT_EQ(pe::multi_get(&multi, parent, 0, static_cast<pe::Id*>(nullptr)), pe::Status::BadArg);
+    expect_multi_stats(&multi, parent);
+}
+
 TEST(EcsMulti, InsertFrontMiddleBackOnSlab) {
     EcsFix fix;
     pe::Entity<pe::Id> ids{};
@@ -626,7 +649,11 @@ static void stress_fill(pe::Entity<pe::Id>* ids, pe::Id* order, pe::U32 n) {
 
 static void stress_check_order(pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent, const pe::Id* order, pe::U32 n) {
     ASSERT_EQ(pe::multi_count(multi, parent), n);
-    for (pe::U32 i = 0; i < n; ++i) ASSERT_EQ(pe::multi_at(multi, parent, i), order[i]);
+    for (pe::U32 i = 0; i < n; ++i) {
+        pe::Id got{};
+        ASSERT_EQ(pe::multi_get(multi, parent, i, &got), pe::Status::Ok);
+        ASSERT_EQ(got, order[i]);
+    }
     expect_multi_stats(multi, parent);
 }
 

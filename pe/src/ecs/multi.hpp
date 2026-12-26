@@ -76,6 +76,9 @@ template<TypeID Parent, TypeID Child>
 U32 multi_count(const MultiComp<Parent, Child>* multi, Parent parent) noexcept;
 
 template<TypeID Parent, TypeID Child>
+Status multi_get(const MultiComp<Parent, Child>* multi, Parent parent, U32 index, Child* out) noexcept;
+
+template<TypeID Parent, TypeID Child>
 Child multi_at(const MultiComp<Parent, Child>* multi, Parent parent, U32 index) noexcept;
 
 template<TypeID Parent, TypeID Child>
