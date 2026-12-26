@@ -34,7 +34,10 @@ static Void scope_error(ParseError* error, const Char* msg) noexcept {
     error->message[n] = 0;
 }
 
-Status scope_init(ScopeGraph* graph, Arena* arena) noexcept {
+Status scope_init(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    ScopeGraph* graph = arc_scopes(st);
+    Arena* arena = arc_arena(st);
     if (graph == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(graph, 0, sizeof(ScopeGraph));
     graph->arena = arena;
@@ -344,7 +347,7 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
     Ast* ast = arc_ast(st);
     if (ast_names(ast) == nullptr) return Status::BadArg;
     ScopeGraph* graph = ast_names(ast);
-    if (scope_init(graph, ast_arena(ast)) != Status::Ok) return Status::Full;
+    if (scope_init(st) != Status::Ok) return Status::Full;
     graph->root = add_scope(graph, ScopeId{}, ScopeKind::Root, UnitId{});
     if (scope_none(graph->root)) return Status::Full;
 

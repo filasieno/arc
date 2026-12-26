@@ -1067,8 +1067,10 @@ AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
     return ast_slot_from_idx(id);
 }
 
-Status ast_layout_classes(ArcState* st, Ast* ast) noexcept {
-    if (st == nullptr || ast == nullptr) return Status::BadArg;
+Status ast_layout_classes(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = arc_ast(st);
+    if (ast == nullptr) return Status::BadArg;
     for (AstClassId c = ast_class_first(ast); !ast_class_none(c); c = ast_next_class(ast, c)) ast_set_class_slot_count(ast, c, 0);
     for (AstSlotId i = ast_slot_first(ast); !ast_slot_none(i); i = ast_next_slot(ast, i)) {
         AstSpriteId sprite = ast_slot_sprite(ast, i);

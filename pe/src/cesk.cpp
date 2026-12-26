@@ -1642,8 +1642,10 @@ static Status cesk_loop(Cesk* m, JobLists* jobs, Value* result) noexcept {
     return Status::Ok;
 }
 
-static Status cesk_run_slots_tables(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
-    if (st == nullptr || program == nullptr || result == nullptr) return Status::BadArg;
+static Status cesk_run_slots_tables(ArcState* st, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
+    if (st == nullptr || result == nullptr) return Status::BadArg;
+    const Program* program = arc_program(st);
+    if (program == nullptr) return Status::BadArg;
     Arena* arena = arc_arena(st);
     if (arena == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
@@ -1655,8 +1657,25 @@ static Status cesk_run_slots_tables(ArcState* st, const Program* program, const 
     return cesk_loop(&ext->cesk, &jobs, result);
 }
 
-static Status cesk_run_trace_tables(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
-    if (st == nullptr || program == nullptr || result == nullptr || n == nullptr) return Status::BadArg;
+static Status cesk_run_residual_tables(ArcState* st, const Value* args, U32 argc, Value* result) noexcept {
+    if (st == nullptr || result == nullptr) return Status::BadArg;
+    const Program* program = arc_residual(st);
+    if (program == nullptr) return Status::BadArg;
+    Arena* arena = arc_arena(st);
+    if (arena == nullptr) return Status::BadArg;
+    MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
+    if (ext == nullptr) return Status::Full;
+    Status init = cesk_init(&ext->cesk, ext, program, arena, args, argc, nullptr, 0);
+    if (init != Status::Ok) return init;
+    JobLists jobs{};
+    if (cesk_jobs_init(program, &jobs) != Status::Ok) return Status::Full;
+    return cesk_loop(&ext->cesk, &jobs, result);
+}
+
+static Status cesk_run_trace_tables(ArcState* st, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
+    if (st == nullptr || result == nullptr || n == nullptr) return Status::BadArg;
+    const Program* program = arc_program(st);
+    if (program == nullptr) return Status::BadArg;
     Arena* arena = arc_arena(st);
     if (arena == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
@@ -1673,8 +1692,10 @@ static Status cesk_run_trace_tables(ArcState* st, const Program* program, const 
     return init;
 }
 
-static Status cesk_run_kont_peak_tables(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
-    if (st == nullptr || program == nullptr || result == nullptr || peak == nullptr) return Status::BadArg;
+static Status cesk_run_kont_peak_tables(ArcState* st, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
+    if (st == nullptr || result == nullptr || peak == nullptr) return Status::BadArg;
+    const Program* program = arc_program(st);
+    if (program == nullptr) return Status::BadArg;
     Arena* arena = arc_arena(st);
     if (arena == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
@@ -1688,24 +1709,29 @@ static Status cesk_run_kont_peak_tables(ArcState* st, const Program* program, co
     return init;
 }
 
-Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result) noexcept {
+Status cesk_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_slots_tables(st, program, args, argc, nullptr, 0, result);
+    return cesk_run_slots_tables(st, args, argc, nullptr, 0, result);
 }
 
-Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
+Status cesk_run_slots(ArcState* st, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_slots_tables(st, program, args, argc, binds, bind_count, result);
+    return cesk_run_slots_tables(st, args, argc, binds, bind_count, result);
 }
 
-Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
+Status cesk_run_trace(ArcState* st, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_trace_tables(st, program, args, argc, result, trace, cap, n);
+    return cesk_run_trace_tables(st, args, argc, result, trace, cap, n);
 }
 
-Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
+Status cesk_run_kont_peak(ArcState* st, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_kont_peak_tables(st, program, args, argc, result, peak);
+    return cesk_run_kont_peak_tables(st, args, argc, result, peak);
+}
+
+Status cesk_run_residual(ArcState* st, const Value* args, U32 argc, Value* result) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return cesk_run_residual_tables(st, args, argc, result);
 }
 
 } // namespace pe

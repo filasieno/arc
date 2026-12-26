@@ -249,12 +249,14 @@ IrClassId program_add_class(Program* program, SymId name) noexcept;
 IrBufId program_add_buf(Program* program, SymId name) noexcept;
 IrParamId program_add_param(Program* program, SymId name) noexcept;
 IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
-Status program_layout_classes(ArcState* st, Program* program) noexcept;
+Status program_layout_classes(ArcState* st) noexcept;
+Status residual_layout_classes(ArcState* st) noexcept;
 Status program_add_phi_arg(Program* program, IrAtomId atom, IrStmtId pred) noexcept;
 Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcept;
 Status program_set_br(Program* program, IrStmtId br, SymId then_name, SymId else_name) noexcept;
 
-Status program_validate(ArcState* st, const Program* program) noexcept;
+Status program_validate(ArcState* st) noexcept;
+Status residual_validate(ArcState* st) noexcept;
 Status program_check(ArcState* st) noexcept;
 Bool ir_atom_none(IrAtomId id) noexcept;
 Bool ir_stmt_none(IrStmtId id) noexcept;

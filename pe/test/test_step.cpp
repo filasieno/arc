@@ -22,7 +22,7 @@ TEST(Cesk, DeepRoutineRecursionUsesContinuationTable) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value result{};
     pe::U32 peak = 0;
-    ASSERT_EQ(pe::cesk_run_kont_peak(state, pe::arc_program(state), nullptr, 0, &result, &peak), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_kont_peak(state, nullptr, 0, &result, &peak), pe::Status::Ok);
     EXPECT_EQ(result.data, 128);
     EXPECT_GE(peak, 128u);
     pe::arc_close(state);
@@ -58,10 +58,9 @@ TEST(Peval, FullyStaticTracesAgree) {
     pe::U32 interp_n = 0;
     pe::U32 special_n = 0;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_trace(state, pe::arc_program(state), nullptr, 0, &result, interp, 256, &interp_n), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_trace(state, nullptr, 0, &result, interp, 256, &interp_n), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::pe_specialize_trace(state, nullptr, 0, nullptr, 0, residual, special, 256, &special_n), pe::Status::Ok);
+    ASSERT_EQ(pe::pe_specialize_trace(state, nullptr, 0, nullptr, 0, special, 256, &special_n), pe::Status::Ok);
     ASSERT_EQ(interp_n, special_n);
     for (pe::U32 i = 0; i < interp_n; ++i) EXPECT_EQ(interp[i], special[i]) << i;
     pe::arc_close(state);

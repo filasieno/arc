@@ -70,7 +70,7 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
     pe::AstParamId param = pe::ast_sprite_param_first(pe::arc_ast(state), sprite);
     pe::ast_set_param_class(pe::arc_ast(state), param, cls);
     pe::ast_index_slots(pe::arc_ast(state));
-    ASSERT_EQ(pe::ast_layout_classes(state, pe::arc_ast(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::ast_layout_classes(state), pe::Status::Ok);
     ASSERT_EQ(pe::scope_build(state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ast_typecheck(state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ir_gen(state, nullptr), pe::Status::Ok);

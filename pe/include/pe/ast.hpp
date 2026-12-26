@@ -210,7 +210,7 @@ AstClassId ast_add_class(Ast* ast, SymId name) noexcept;
 AstBufId ast_add_buf(Ast* ast, SymId name) noexcept;
 AstParamId ast_add_param(Ast* ast, SymId name) noexcept;
 AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept;
-Status ast_layout_classes(ArcState* st, Ast* ast) noexcept;
+Status ast_layout_classes(ArcState* st) noexcept;
 AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept;
 AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept;
 AstClassId ast_find_class(const Ast* ast, SymId name) noexcept;
