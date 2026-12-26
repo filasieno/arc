@@ -3,6 +3,12 @@
 #include <cstring>
 #include <gtest/gtest.h>
 
+static pe::U32 count_sprites(const pe::Program* program) {
+    pe::U32 n = 0;
+    for (pe::IrSpriteId i = pe::ir_sprite_first(program); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(program, i)) ++n;
+    return n;
+}
+
 TEST(Worklist, MainSeedsPendingSpecialization) {
     pe::ArcState* state = pe::arc_alloc();
     ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
@@ -13,7 +19,7 @@ TEST(Worklist, MainSeedsPendingSpecialization) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(residual), 1u);
+    EXPECT_EQ(count_sprites(residual), 1u);
     pe::Value result{};
     ASSERT_EQ(pe::cesk_run(state, residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
@@ -137,7 +143,7 @@ TEST(Worklist, DynamicBranchEnqueuesBothCallees) {
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(residual), 3u);
+    EXPECT_EQ(count_sprites(residual), 3u);
     pe::Value args[1] = {{0, 0}};
     pe::Value specialized{};
     ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
@@ -161,6 +167,6 @@ TEST(Worklist, UnreachableSpriteIsAbsentFromResidual) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(residual), 1u);
+    EXPECT_EQ(count_sprites(residual), 1u);
     pe::arc_close(state);
 }

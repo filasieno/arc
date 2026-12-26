@@ -7,7 +7,7 @@
 
 #include <gtest/gtest.h>
 
-TEST(Sym, InternIdentityAndPrefixLayout) {
+TEST(Sym, InternIdentityAndInternOrder) {
     pe::Arena arena{};
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::SymTab* tab = pe::sym_alloc(&arena);
@@ -26,7 +26,7 @@ TEST(Sym, InternIdentityAndPrefixLayout) {
     pe::arena_destroy(&arena);
 }
 
-TEST(Sym, HashmapGrowthKeepsOffsets) {
+TEST(Sym, HashmapGrowthKeepsIdentity) {
     pe::Arena arena{};
     ASSERT_EQ(pe::arena_create(&arena, 1u << 20), pe::Status::Ok);
     pe::SymTab* tab = pe::sym_alloc(&arena);
@@ -61,10 +61,11 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
                       "}\n";
     ASSERT_EQ(pe::frontend_prescan_slots(state, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::frontend_parse(state, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
-    ASSERT_EQ(pe::ast_sprite_count(pe::arc_ast(state)), 1u);
+    pe::AstSpriteId sprite = pe::ast_sprite_first(pe::arc_ast(state));
+    ASSERT_FALSE(pe::ast_sprite_none(sprite));
+    EXPECT_TRUE(pe::ast_sprite_none(pe::ast_next_sprite(pe::arc_ast(state), sprite)));
     pe::AstClassId cls = pe::ast_find_class(pe::arc_ast(state), pe::sym_find(pe::ast_syms(pe::arc_ast(state)), "stream", 6));
     ASSERT_FALSE(pe::ast_class_none(cls));
-    pe::AstSpriteId sprite = pe::ast_sprite_first(pe::arc_ast(state));
     pe::ast_set_sprite_class(pe::arc_ast(state), sprite, cls);
     pe::AstParamId param = pe::ast_sprite_param_first(pe::arc_ast(state), sprite);
     pe::ast_set_param_class(pe::arc_ast(state), param, cls);
@@ -73,8 +74,10 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
     ASSERT_EQ(pe::scope_build(state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ast_typecheck(state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ir_gen(state, nullptr), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_stmt_count(pe::arc_program(state)) > 0u, true);
-    EXPECT_EQ(pe::ir_sprite_count(pe::arc_program(state)), 1u);
+    EXPECT_FALSE(pe::ir_stmt_none(pe::ir_stmt_first(pe::arc_program(state))));
+    pe::IrSpriteId ir_sprite = pe::ir_sprite_first(pe::arc_program(state));
+    ASSERT_FALSE(pe::ir_sprite_none(ir_sprite));
+    EXPECT_TRUE(pe::ir_sprite_none(pe::ir_next_sprite(pe::arc_program(state), ir_sprite)));
     pe::SymId main_name = pe::sym_find(pe::program_syms(pe::arc_program(state)), "main", 4);
     EXPECT_FALSE(pe::ir_sprite_none(pe::program_find_sprite(pe::arc_program(state), main_name)));
     pe::arc_close(state);
