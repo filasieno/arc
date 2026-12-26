@@ -104,5 +104,3 @@ inline constexpr U32 multi_slab_width(U32 kind) noexcept {
 }
 
 } // namespace pe
-
-#include "ecs/multi_impl.hpp"

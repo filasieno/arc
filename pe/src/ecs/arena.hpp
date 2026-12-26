@@ -36,6 +36,8 @@ Bool ecs_stats_ok(EcsStats stats) noexcept;
 extern U32 ecs_test_fail_alloc;
 extern Bool ecs_test_force_anon;
 extern Bool ecs_test_fail_map;
+extern Bool ecs_test_fail_mremap;
+extern Bool ecs_test_fail_remap_map;
 #endif
 
 } // namespace pe

@@ -1,7 +1,10 @@
 #include "ecs/entity.hpp"
+#include "ecs/entity_impl.hpp"
 
 namespace pe {
 
+template EntitySlot* entity_slots<Id>(Entity<Id>* entity) noexcept;
+template const EntitySlot* entity_slots<Id>(const Entity<Id>* entity) noexcept;
 template Status entity_init<Id>(Entity<Id>* entity, EcsArena* arena) noexcept;
 template Status entity_grow<Id>(Entity<Id>* entity, U32 new_cap) noexcept;
 template Id entity_alloc<Id>(Entity<Id>* entity) noexcept;

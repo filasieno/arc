@@ -15,6 +15,8 @@ namespace pe {
 U32 ecs_test_fail_alloc = id_none();
 Bool ecs_test_force_anon = false;
 Bool ecs_test_fail_map = false;
+Bool ecs_test_fail_mremap = false;
+Bool ecs_test_fail_remap_map = false;
 #endif
 
 static Bool ecs_test_should_fail() noexcept {
@@ -63,6 +65,20 @@ static Void* ecs_arena_map(I32 fd, Size bytes) noexcept {
         return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     }
     return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+}
+
+static Void* ecs_arena_mremap(Void* ptr, Size old_bytes, Size bytes) noexcept {
+#if defined(PE_DEBUG)
+    if (ecs_test_fail_mremap) return MAP_FAILED;
+#endif
+    return mremap(ptr, old_bytes, bytes, MREMAP_MAYMOVE);
+}
+
+static Void* ecs_arena_remap_map(I32 fd, Size bytes) noexcept {
+#if defined(PE_DEBUG)
+    if (ecs_test_fail_remap_map) return MAP_FAILED;
+#endif
+    return ecs_arena_map(fd, bytes);
 }
 
 Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept {
@@ -119,9 +135,9 @@ Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
     Void* next = MAP_FAILED;
     if (arena->fd >= 0) {
         if (ftruncate(arena->fd, static_cast<off_t>(bytes)) != 0) return Status::Full;
-        next = mremap(arena->ptr, arena->cap, bytes, MREMAP_MAYMOVE);
+        next = ecs_arena_mremap(arena->ptr, arena->cap, bytes);
         if (next == MAP_FAILED) {
-            next = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, arena->fd, 0);
+            next = ecs_arena_remap_map(arena->fd, bytes);
             if (next != MAP_FAILED) {
                 munmap(arena->ptr, arena->cap);
             } else if (bytes < arena->cap) {
@@ -129,9 +145,9 @@ Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
             }
         }
     } else {
-        next = mremap(arena->ptr, arena->cap, bytes, MREMAP_MAYMOVE);
+        next = ecs_arena_mremap(arena->ptr, arena->cap, bytes);
         if (next == MAP_FAILED) {
-            next = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            next = ecs_arena_remap_map(-1, bytes);
             if (next != MAP_FAILED) {
                 Size keep = arena->used < bytes ? arena->used : bytes;
                 mem_copy(next, arena->ptr, keep);

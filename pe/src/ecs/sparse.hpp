@@ -48,5 +48,3 @@ template<typename T>
 Bool sparse_stats_ok(const SparseComp<T>* comp, const EcsArena* arena) noexcept;
 
 } // namespace pe
-
-#include "ecs/sparse_impl.hpp"

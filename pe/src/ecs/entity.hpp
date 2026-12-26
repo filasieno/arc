@@ -70,5 +70,3 @@ inline U32 slot_payload(U32 bits) noexcept { return bits & slot_payload_mask(); 
 inline U32 entity_next_cap(U32 cap) noexcept { return cap == 0 ? 8u : cap * 2u; }
 
 } // namespace pe
-
-#include "ecs/entity_impl.hpp"

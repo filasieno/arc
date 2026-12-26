@@ -33,5 +33,3 @@ template<typename T>
 Bool comp_stats_ok(const Comp<T>* comp) noexcept;
 
 } // namespace pe
-
-#include "ecs/comp_impl.hpp"

@@ -1,4 +1,5 @@
 #include "ecs/multi.hpp"
+#include "ecs/multi_impl.hpp"
 
 namespace pe {
 
