@@ -1,0 +1,310 @@
+#include "textdoc/messages.hpp"
+#include "textdoc/state.hpp"
+#include "textdoc/store.hpp"
+#include "textdoc/utf8.hpp"
+
+#include <gtest/gtest.h>
+#include <string.h>
+
+using namespace textdoc;
+
+static ArcState* fresh() { return arc_state_create(); }
+
+static void open_text(ArcState* state, const char* text) {
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, strlen(text), strlen(text));
+}
+
+TEST(TextDoc, EmptyContent) {
+    ArcState* state = fresh();
+    open_text(state, "");
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 1u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 0}), 0);
+    Position p = store_position_at(state, TextDocId{1}, 0);
+    EXPECT_EQ(p.line, 0);
+    EXPECT_EQ(p.character, 0);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Empty);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, SingleLine) {
+    ArcState* state = fresh();
+    open_text(state, "Hello World");
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 1u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 5}), 5);
+    Position p = store_position_at(state, TextDocId{1}, 5);
+    EXPECT_EQ(p.character, 5);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Page);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, MultipleLines) {
+    ArcState* state = fresh();
+    open_text(state, "ABCDE\nFGHIJ\nKLMNO\n");
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 4u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{3, 0}), 18);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, StartsWithNewline) {
+    ArcState* state = fresh();
+    open_text(state, "\nABCDE");
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 2u);
+    Position p = store_position_at(state, TextDocId{1}, 1);
+    EXPECT_EQ(p.line, 1);
+    EXPECT_EQ(p.character, 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, NewlineCharactersCrlf) {
+    ArcState* state = fresh();
+    open_text(state, "ABCDE\r\nFGHIJ");
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{1, 0}), 7);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, NewlineCharactersCr) {
+    ArcState* state = fresh();
+    open_text(state, "ABCDE\rFGHIJ");
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{1, 0}), 6);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, GetTextRange) {
+    ArcState* state = fresh();
+    open_text(state, "12345\n12345\n12345");
+    U8 out[16];
+    U64 n = store_get_text_range(state, TextDocId{1}, Range{{0, 4}, {1, 1}}, out, 16);
+    ASSERT_EQ(n, 3u);
+    EXPECT_EQ(memcmp(out, "5\n1", 3), 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, InvalidInputsAtEndOfLine) {
+    ArcState* state = fresh();
+    open_text(state, "A\nB\rC\r\nD");
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{2, 2}), 5);
+    Position p = store_position_at(state, TextDocId{1}, 6);
+    EXPECT_EQ(p.line, 2);
+    EXPECT_EQ(p.character, 1);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, TrailingNewlineProducesEmptyLastLine) {
+    ArcState* state = fresh();
+    open_text(state, "ABCDE\nFGHIJ\n");
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 3u);
+    Range r = store_line_range(state, TextDocId{1}, 2);
+    EXPECT_EQ(r.start.line, 2);
+    EXPECT_EQ(r.end.character, 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, GetEolCharactersMixed) {
+    ArcState* state = fresh();
+    open_text(state, "ABCDE\nFGHIJ\r\nKLMNO\rPQRST");
+    U8 eol[2];
+    EXPECT_EQ(store_eol(state, TextDocId{1}, 0, eol, 2), 1u);
+    EXPECT_EQ(eol[0], '\n');
+    EXPECT_EQ(store_eol(state, TextDocId{1}, 1, eol, 2), 2u);
+    EXPECT_EQ(eol[0], '\r');
+    EXPECT_EQ(eol[1], '\n');
+    EXPECT_EQ(store_eol(state, TextDocId{1}, 2, eol, 2), 1u);
+    EXPECT_EQ(eol[0], '\r');
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, OneFullUpdate) {
+    ArcState* state = fresh();
+    open_text(state, "abc123");
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"efg456", 6);
+    EXPECT_EQ(store_version(state, TextDocId{1}).v, 1);
+    U8 out[16];
+    U64 n = store_get_text(state, TextDocId{1}, out, 16);
+    ASSERT_EQ(n, 6u);
+    EXPECT_EQ(memcmp(out, "efg456", 6), 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, SeveralFullContentUpdates) {
+    ArcState* state = fresh();
+    open_text(state, "abc123");
+    store_change_full(state, TextDocId{1}, Version{2}, (const U8*)"hello", 5);
+    store_change_full(state, TextDocId{1}, Version{2}, (const U8*)"world", 5);
+    U8 out[16];
+    U64 n = store_get_text(state, TextDocId{1}, out, 16);
+    ASSERT_EQ(n, 5u);
+    EXPECT_EQ(memcmp(out, "world", 5), 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CrlfJoinInsertLf) {
+    ArcState* state = fresh();
+    open_text(state, "a\rb");
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{1, 0}, {1, 0}}, (const U8*)"\n", 1);
+    U8 out[16];
+    U64 n = store_get_text(state, TextDocId{1}, out, 16);
+    ASSERT_EQ(n, 4u);
+    EXPECT_EQ(memcmp(out, "a\r\nb", 4), 0);
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 2u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CrlfJoinInsertCr) {
+    ArcState* state = fresh();
+    open_text(state, "a\nb");
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{0, 1}, {0, 1}}, (const U8*)"\r", 1);
+    U8 out[16];
+    U64 n = store_get_text(state, TextDocId{1}, out, 16);
+    ASSERT_EQ(n, 4u);
+    EXPECT_EQ(memcmp(out, "a\r\nb", 4), 0);
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 2u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, IncrementalRemove) {
+    ArcState* state = fresh();
+    open_text(state, "function abc() {\n  console.log(\"hello, world!\");\n}");
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{1, 15}, {1, 28}}, (const U8*)"", 0);
+    U8 out[64];
+    U64 n = store_get_text(state, TextDocId{1}, out, 64);
+    const char* expect = "function abc() {\n  console.log(\"\");\n}";
+    ASSERT_EQ(n, strlen(expect));
+    EXPECT_EQ(memcmp(out, expect, n), 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, InvalidUpdateRangePastEnd) {
+    ArcState* state = fresh();
+    open_text(state, "foo\nbar");
+    store_change_range(state, TextDocId{1}, Version{2}, Range{{3, 0}, {6, 10}}, (const U8*)"abc123", 6);
+    U8 out[32];
+    U64 n = store_get_text(state, TextDocId{1}, out, 32);
+    ASSERT_EQ(n, 13u);
+    EXPECT_EQ(memcmp(out, "foo\nbarabc123", 13), 0);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, Line10000Characters) {
+    ArcState* state = fresh();
+    char text[10001];
+    memset(text, 'x', 10000);
+    text[10000] = 0;
+    open_text(state, text);
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 1u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 10000}), 10000);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, Lines10000Newlines) {
+    ArcState* state = fresh();
+    char text[10001];
+    memset(text, '\n', 10000);
+    text[10000] = 0;
+    open_text(state, text);
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), 10001u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{10000, 0}), 10000);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, RejectDeclaredSizeAbove4GiB) {
+    ArcState* state = fresh();
+    EXPECT_FALSE(store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)"", 0, kMaxDocBytes + 1));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, Utf16SupplementaryCounting) {
+    ArcState* state = fresh();
+    const U8 text[] = {'a', 0xF0, 0x90, 0x90, 0x80, 'b'};
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, text, 6, 6);
+    EXPECT_EQ(store_units(state, TextDocId{1}), 4u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 3}), 3);
+    Position p = store_position_at(state, TextDocId{1}, 3);
+    EXPECT_EQ(p.character, 3);
+    Position mid = store_position_at(state, TextDocId{1}, 2);
+    EXPECT_EQ(mid.character, 2);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, Utf8EncodingUnimplemented) {
+    EXPECT_DEATH({ utf8_units((const U8*)"a", 1); }, "");
+}
+
+TEST(TextDoc, Utf32EncodingUnimplemented) {
+    EXPECT_DEATH({ utf32_units((const U8*)"a", 1); }, "");
+}
+
+TEST(TextDoc, PersistenceKeepsPreviousVersion) {
+    ArcState* state = fresh();
+    open_text(state, "abc");
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"xyz", 3);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, (const U8*)"abc", 3));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"xyz", 3));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CollectKeepsCurrentVersion) {
+    ArcState* state = fresh();
+    open_text(state, "abc");
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"xyz", 3);
+    store_collect_all(state, TextDocId{1});
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"xyz", 3));
+    EXPECT_EQ(store_version(state, TextDocId{1}).v, 1);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, SnapshotChunkIteration) {
+    ArcState* state = fresh();
+    char text[5000];
+    memset(text, 'a', 4999);
+    text[4999] = 0;
+    open_text(state, text);
+    Chunk chunk{};
+    PieceId cursor{};
+    U64 total = 0;
+    ASSERT_TRUE(store_snapshot_first(state, TextDocId{1}, Version{0}, &chunk, &cursor));
+    total += chunk.len;
+    while (store_snapshot_next(state, TextDocId{1}, Version{0}, &chunk, &cursor)) total += chunk.len;
+    EXPECT_EQ(total, 4999u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, EditReportAfterChange) {
+    ArcState* state = fresh();
+    open_text(state, "abc");
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{0, 1}, {0, 2}}, (const U8*)"Z", 1);
+    EXPECT_GE(store_edit_report_count(state), 1u);
+    EditReport report = store_edit_report(state, 0);
+    EXPECT_EQ(report.old_units, 1u);
+    EXPECT_EQ(report.new_units, 1u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, DidSaveDoesNotReplaceContent) {
+    ArcState* state = fresh();
+    open_text(state, "keep");
+    DidSaveTextDocumentParams params{};
+    params.text_document.id = TextDocId{1};
+    params.has_text = 1;
+    params.text = (const U8*)"replace";
+    params.bytes = 7;
+    EXPECT_TRUE(did_save(state, params));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, (const U8*)"keep", 4));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, AdaptivePageGrowsThenPromotes) {
+    ArcState* state = fresh();
+    char small[100];
+    memset(small, 'a', 99);
+    small[99] = 0;
+    open_text(state, small);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Page);
+    char big[5000];
+    memset(big, 'b', 4999);
+    big[4999] = 0;
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)big, 4999);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    arc_state_destroy(state);
+}

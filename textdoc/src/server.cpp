@@ -1,5 +1,6 @@
-#include "textdoc/arena.hpp"
 #include "textdoc/json.hpp"
+#include "textdoc/messages.hpp"
+#include "textdoc/state.hpp"
 #include "textdoc/store.hpp"
 #include "textdoc/types.hpp"
 
@@ -88,7 +89,14 @@ static Range read_range(JsonValue* obj) {
     return r;
 }
 
-static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* body_len) {
+static Encoding read_encoding(JsonValue* req) {
+    const char* encoding = json_str(req, "encoding", "utf-16");
+    if (strcmp(encoding, "utf-8") == 0) return Encoding::Utf8;
+    if (strcmp(encoding, "utf-32") == 0) return Encoding::Utf32;
+    return Encoding::Utf16;
+}
+
+static void handle(ArcState* state, Arena* scratch, JsonValue* req, U8* body, U32* body_len) {
     const char* op = json_str(req, "op", "");
     TextDocId id{(U32)json_i64(req, "id", 1)};
     U32 n = 0;
@@ -102,50 +110,64 @@ static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* 
         const char* text = json_str(req, "text", "");
         U64 bytes = strlen(text);
         U64 declared = (U64)json_i64(req, "declaredSize", (I64)bytes);
-        Encoding enc = Encoding::Utf16;
-        const char* encoding = json_str(req, "encoding", "utf-16");
-        if (strcmp(encoding, "utf-8") == 0) enc = Encoding::Utf8;
-        if (strcmp(encoding, "utf-32") == 0) enc = Encoding::Utf32;
+        Encoding enc = read_encoding(req);
         if (enc != Encoding::Utf16) {
             fail("unimplemented");
             return;
         }
-        if (!store_open(store, id, Version{(I32)json_i64(req, "version", 0)}, enc, (const U8*)text, bytes, declared)) {
-            fail(declared > kMaxDocBytes || bytes > kMaxDocBytes ? "too_large" : "open_failed");
+        DidOpenTextDocumentParams params{};
+        params.text_document.id = id;
+        params.text_document.version = Version{(I32)json_i64(req, "version", 0)};
+        params.text_document.encoding = enc;
+        params.text_document.text = (const U8*)text;
+        params.text_document.bytes = bytes;
+        if (declared > kMaxDocBytes) {
+            fail("too_large");
+            return;
+        }
+        if (!did_open(state, params)) {
+            fail("open_failed");
             return;
         }
         append_str(body, &n, "{\"ok\":true,\"version\":");
-        append_i64(body, &n, store_version(store, id).v);
+        append_i64(body, &n, store_version(state, id).v);
         append_str(body, &n, ",\"lineCount\":");
-        append_i64(body, &n, (I64)store_line_count(store, id));
+        append_i64(body, &n, (I64)store_line_count(state, id));
         append_char(body, &n, '}');
         *body_len = n;
         return;
     }
-    if (!store_has(store, id)) {
+    if (!store_has(state, id) && strcmp(op, "didClose") != 0) {
         fail("missing");
         return;
     }
     if (strcmp(op, "update") == 0 || strcmp(op, "didChange") == 0) {
         JsonValue* changes = json_get(req, "changes");
-        Version version{(I32)json_i64(req, "version", store_version(store, id).v)};
+        Version version{(I32)json_i64(req, "version", store_version(state, id).v)};
         if (changes && changes->kind == JsonKind::Array) {
+            TextDocumentContentChangeEvent* ev = (TextDocumentContentChangeEvent*)arena_alloc(scratch, sizeof(TextDocumentContentChangeEvent) * (changes->item_count ? changes->item_count : 1), 8);
             for (U32 i = 0; i < changes->item_count; i++) {
                 JsonValue* ch = changes->items[i];
                 const char* text = json_str(ch, "text", "");
-                if (json_has(ch, "range")) {
-                    store_change_range(store, id, version, read_range(json_get(ch, "range")), (const U8*)text, strlen(text));
-                } else {
-                    store_change_full(store, id, version, (const U8*)text, strlen(text));
-                }
+                ev[i].text = (const U8*)text;
+                ev[i].bytes = strlen(text);
+                ev[i].has_range = json_has(ch, "range") ? 1 : 0;
+                ev[i].range = ev[i].has_range ? read_range(json_get(ch, "range")) : Range{};
             }
+            DidChangeTextDocumentParams params{};
+            params.text_document.id = id;
+            params.text_document.version = version;
+            params.changes = ev;
+            params.change_count = changes->item_count;
+            did_change(state, params);
         }
-        U8* text = (U8*)arena_alloc(scratch, 1024 * 1024, 1);
-        U64 tn = store_get_text(store, id, text, 1024 * 1024);
+        U64 cap = store_bytes(state, id) + 1;
+        U8* text = (U8*)arena_alloc(scratch, cap, 1);
+        U64 tn = store_get_text(state, id, text, cap);
         append_str(body, &n, "{\"ok\":true,\"version\":");
-        append_i64(body, &n, store_version(store, id).v);
+        append_i64(body, &n, store_version(state, id).v);
         append_str(body, &n, ",\"lineCount\":");
-        append_i64(body, &n, (I64)store_line_count(store, id));
+        append_i64(body, &n, (I64)store_line_count(state, id));
         append_str(body, &n, ",\"text\":");
         append_json_string(body, &n, text, (U32)tn);
         append_char(body, &n, '}');
@@ -153,10 +175,11 @@ static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* 
         return;
     }
     if (strcmp(op, "getText") == 0) {
-        U8* text = (U8*)arena_alloc(scratch, 1024 * 1024, 1);
+        U64 cap = store_bytes(state, id) + 1;
+        U8* text = (U8*)arena_alloc(scratch, cap, 1);
         U64 tn = 0;
-        if (json_has(req, "range")) tn = store_get_text_range(store, id, read_range(json_get(req, "range")), text, 1024 * 1024);
-        else tn = store_get_text(store, id, text, 1024 * 1024);
+        if (json_has(req, "range")) tn = store_get_text_range(state, id, read_range(json_get(req, "range")), text, cap);
+        else tn = store_get_text(state, id, text, cap);
         append_str(body, &n, "{\"ok\":true,\"text\":");
         append_json_string(body, &n, text, (U32)tn);
         append_char(body, &n, '}');
@@ -164,7 +187,7 @@ static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* 
         return;
     }
     if (strcmp(op, "positionAt") == 0) {
-        Position p = store_position_at(store, id, json_i64(req, "offset", 0));
+        Position p = store_position_at(state, id, json_i64(req, "offset", 0));
         append_str(body, &n, "{\"ok\":true,\"line\":");
         append_i64(body, &n, p.line);
         append_str(body, &n, ",\"character\":");
@@ -176,20 +199,20 @@ static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* 
     if (strcmp(op, "offsetAt") == 0) {
         Position p{json_i64(req, "line", 0), json_i64(req, "character", 0)};
         append_str(body, &n, "{\"ok\":true,\"offset\":");
-        append_i64(body, &n, store_offset_at(store, id, p));
+        append_i64(body, &n, store_offset_at(state, id, p));
         append_char(body, &n, '}');
         *body_len = n;
         return;
     }
     if (strcmp(op, "lineCount") == 0) {
         append_str(body, &n, "{\"ok\":true,\"lineCount\":");
-        append_i64(body, &n, (I64)store_line_count(store, id));
+        append_i64(body, &n, (I64)store_line_count(state, id));
         append_char(body, &n, '}');
         *body_len = n;
         return;
     }
     if (strcmp(op, "getLineRange") == 0) {
-        Range r = store_line_range(store, id, json_i64(req, "line", 0));
+        Range r = store_line_range(state, id, json_i64(req, "line", 0));
         append_str(body, &n, "{\"ok\":true,\"start\":{\"line\":");
         append_i64(body, &n, r.start.line);
         append_str(body, &n, ",\"character\":");
@@ -204,7 +227,7 @@ static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* 
     }
     if (strcmp(op, "getEOLCharacters") == 0) {
         U8 eol[2];
-        U64 en = store_eol(store, id, json_i64(req, "line", 0), eol, 2);
+        U64 en = store_eol(state, id, json_i64(req, "line", 0), eol, 2);
         append_str(body, &n, "{\"ok\":true,\"eol\":");
         append_json_string(body, &n, eol, (U32)en);
         append_char(body, &n, '}');
@@ -212,18 +235,25 @@ static void handle(Store* store, Arena* scratch, JsonValue* req, U8* body, U32* 
         return;
     }
     if (strcmp(op, "collect") == 0) {
-        store_collect_all(store, id);
+        if (json_has(req, "version")) store_collect(state, id, Version{(I32)json_i64(req, "version", 0)});
+        else store_collect_all(state, id);
         append_str(body, &n, "{\"ok\":true}");
         *body_len = n;
         return;
     }
     if (strcmp(op, "didClose") == 0) {
-        store_close(store, id);
+        DidCloseTextDocumentParams params{};
+        params.text_document.id = id;
+        did_close(state, params);
         append_str(body, &n, "{\"ok\":true}");
         *body_len = n;
         return;
     }
     if (strcmp(op, "didSave") == 0) {
+        DidSaveTextDocumentParams params{};
+        params.text_document.id = id;
+        params.has_text = json_has(req, "text") ? 1 : 0;
+        did_save(state, params);
         append_str(body, &n, "{\"ok\":true}");
         *body_len = n;
         return;
@@ -242,14 +272,12 @@ static void frame_response(Io* io, const U8* body, U32 body_len) {
 }
 
 int main() {
-    Arena* arena = arena_create();
-    Arena* scratch = arena_create();
-    Store* store = store_create(arena);
+    ArcState* state = arc_state_create();
     Io io{};
     io_uring_queue_init(8, &io.ring, 0);
     io.in_cap = 8 * 1024 * 1024;
-    io.in = (U8*)arena_alloc(arena, io.in_cap, 1);
-    io.out = (U8*)arena_alloc(arena, io.in_cap, 1);
+    io.in = (U8*)arena_alloc(arc_state_arena(state), io.in_cap, 1);
+    io.out = (U8*)arena_alloc(arc_state_arena(state), io.in_cap, 1);
     submit_read(&io);
     for (;;) {
         io_uring_cqe* cqe = nullptr;
@@ -273,11 +301,17 @@ int main() {
         while (io.in_len >= 4) {
             U32 len = (U32)io.in[0] | ((U32)io.in[1] << 8) | ((U32)io.in[2] << 16) | ((U32)io.in[3] << 24);
             if (io.in_len < 4 + len) break;
-            arena_reset(scratch);
+            arc_state_reset_scratch(state);
+            Arena* scratch = arc_state_scratch(state);
             JsonValue* req = json_parse(scratch, io.in + 4, len);
-            U8* body = (U8*)arena_alloc(scratch, 2 * 1024 * 1024, 1);
+            U64 body_cap = 2 * 1024 * 1024;
+            if (store_has(state, TextDocId{1})) {
+                U64 need = store_bytes(state, TextDocId{1}) * 2 + 4096;
+                if (need > body_cap) body_cap = need;
+            }
+            U8* body = (U8*)arena_alloc(scratch, body_cap, 1);
             U32 body_len = 0;
-            handle(store, scratch, req, body, &body_len);
+            handle(state, scratch, req, body, &body_len);
             frame_response(&io, body, body_len);
             memmove(io.in, io.in + 4 + len, io.in_len - 4 - len);
             io.in_len -= 4 + len;
@@ -290,7 +324,6 @@ int main() {
         continue;
     }
     io_uring_queue_exit(&io.ring);
-    arena_destroy(scratch);
-    arena_destroy(arena);
+    arc_state_destroy(state);
     return 0;
 }
