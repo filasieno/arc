@@ -1,0 +1,27 @@
+{
+  "name": "several full updates",
+  "input": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "abc123"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 2,
+      "changes": [
+        {
+          "text": "hello"
+        },
+        {
+          "text": "world"
+        }
+      ]
+    }
+  ],
+  "dense": true
+}

@@ -36,5 +36,7 @@ PageId store_page_id(ArcState* state, TextDocId id, Version version);
 Version store_page_version(ArcState* state, TextDocId id, Version version);
 TextRootId store_piece_root(ArcState* state, TextDocId id, Version version);
 TextRootId store_line_root(ArcState* state, TextDocId id, Version version);
+bool store_stats(ArcState* state, TextDocId id, StoreStats* stats);
+bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_cap);
 
 }

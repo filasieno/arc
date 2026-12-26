@@ -1,0 +1,34 @@
+{
+  "name": "range past end",
+  "input": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "foo\nbar"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 2,
+      "changes": [
+        {
+          "text": "abc123",
+          "range": {
+            "start": {
+              "line": 3,
+              "character": 0
+            },
+            "end": {
+              "line": 6,
+              "character": 10
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "dense": true
+}
