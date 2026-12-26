@@ -29,7 +29,7 @@ TEST(FrameBind, ShortNameBindsCurrentFrameInstance) {
                       "  halt main.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    ASSERT_EQ(pe::ir_atom_count(pe::arc_program(state)) > 0, true);
+    ASSERT_FALSE(pe::ir_atom_none(pe::ir_atom_first(pe::arc_program(state))));
     pe::Bool saw = false;
     for (pe::IrAtomId i = pe::ir_atom_first(pe::arc_program(state)); !pe::ir_atom_none(i); i = pe::ir_next_atom(pe::arc_program(state), i)) {
         if (pe::ir_atom_op(pe::arc_program(state), i) != static_cast<pe::U8>(pe::AtomOp::Slot)) continue;

@@ -220,7 +220,9 @@ TEST(Parse, MainIsSprite) {
     ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame) {\n  halt 1;\n}\n";
     EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_sprite_count(pe::arc_program(state)), 1u);
+    pe::IrSpriteId sprite = pe::ir_sprite_first(pe::arc_program(state));
+    ASSERT_FALSE(pe::ir_sprite_none(sprite));
+    EXPECT_TRUE(pe::ir_sprite_none(pe::ir_next_sprite(pe::arc_program(state), sprite)));
     EXPECT_FALSE(pe::ir_sprite_none(pe::ir_main_sprite(pe::arc_program(state))));
     pe::arc_close(state);
 }
@@ -290,7 +292,10 @@ TEST(Parse, SpriteParamCountIncludesFrame) {
     ASSERT_EQ(pe::arc_open(state), pe::Status::Ok);
     const char* src = "class stream;\n" "sprite main(stream frame, int x) {\n  halt x;\n}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    EXPECT_EQ(pe::ir_sprite_param_count(pe::arc_program(state), pe::ir_main_sprite(pe::arc_program(state))), 2u);
+    pe::IrSpriteId sprite = pe::ir_main_sprite(pe::arc_program(state));
+    pe::U32 params = 0;
+    for (pe::IrParamId p = pe::ir_sprite_param_first(pe::arc_program(state), sprite); !pe::ir_param_none(p); p = pe::ir_sprite_param_next(pe::arc_program(state), sprite, p)) ++params;
+    EXPECT_EQ(params, 2u);
     pe::arc_close(state);
 }
 
@@ -349,7 +354,9 @@ TEST(Parse, SpriteVariableQualifiedName) {
                       "  halt main.n;\n"
                       "}\n";
     EXPECT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok);
-    EXPECT_EQ(pe::ir_slot_count(pe::arc_program(state)), 1u);
+    pe::IrSlotId slot = pe::ir_slot_first(pe::arc_program(state));
+    ASSERT_FALSE(pe::ir_slot_none(slot));
+    EXPECT_TRUE(pe::ir_slot_none(pe::ir_next_slot(pe::arc_program(state), slot)));
     pe::arc_close(state);
 }
 
@@ -456,13 +463,21 @@ TEST(Parse, ClassFieldsComeFromTargetSprites) {
                       "  halt consumer.item;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    EXPECT_EQ(pe::ir_class_count(pe::arc_program(state)), 2u);
+    pe::U32 classes = 0;
+    for (pe::IrClassId c = pe::ir_class_first(pe::arc_program(state)); !pe::ir_class_none(c); c = pe::ir_next_class(pe::arc_program(state), c)) ++classes;
+    EXPECT_EQ(classes, 2u);
     pe::IrClassId stream = pe::program_find_class(pe::arc_program(state), pe::sym_find(pe::program_syms(pe::arc_program(state)), "stream", 6));
     pe::IrClassId pipe = pe::program_find_class(pe::arc_program(state), pe::sym_find(pe::program_syms(pe::arc_program(state)), "pipe", 4));
     ASSERT_FALSE(pe::ir_class_none(stream));
     ASSERT_FALSE(pe::ir_class_none(pipe));
-    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(state), stream), 1u);
-    EXPECT_EQ(pe::ir_class_slot_count(pe::arc_program(state), pipe), 2u);
+    pe::U32 stream_slots = 0;
+    pe::U32 pipe_slots = 0;
+    for (pe::IrSlotId s = pe::ir_slot_first(pe::arc_program(state)); !pe::ir_slot_none(s); s = pe::ir_next_slot(pe::arc_program(state), s)) {
+        if (pe::ir_slot_class(pe::arc_program(state), s) == stream) ++stream_slots;
+        if (pe::ir_slot_class(pe::arc_program(state), s) == pipe) ++pipe_slots;
+    }
+    EXPECT_EQ(stream_slots, 1u);
+    EXPECT_EQ(pipe_slots, 2u);
     pe::arc_close(state);
 }
 

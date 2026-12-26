@@ -355,7 +355,9 @@ TEST(Adv, GrowingArgDoesNotExplodePolyvariants) {
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
-    EXPECT_LT(pe::ir_sprite_count(residual), 8u);
+    pe::U32 sprites = 0;
+    for (pe::IrSpriteId i = pe::ir_sprite_first(residual); !pe::ir_sprite_none(i); i = pe::ir_next_sprite(residual, i)) ++sprites;
+    EXPECT_LT(sprites, 8u);
     pe::Value args[1] = {{20, 0}};
     pe::Value source{};
     pe::Value specialized{};
