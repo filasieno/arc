@@ -62,13 +62,5 @@ Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 arg
 Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
 Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept;
 Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
-Status cesk_run(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result) noexcept;
-Status cesk_run_slots(const Program* program, Arena* arena, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
-Status cesk_run_trace(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept;
-Status cesk_run_kont_peak(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
-Status cesk_run_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result) noexcept;
-Status cesk_run_slots_tables(const Program* program, Arena* arena, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
-Status cesk_run_trace_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* trace, U32 cap, U32* n) noexcept;
-Status cesk_run_kont_peak_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
 
 } // namespace pe

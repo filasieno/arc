@@ -113,11 +113,12 @@ struct ScopeGraph {
 };
 
 Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
-Status scope_build(AstState* ast, ParseError* error) noexcept;
-DefId scope_resolve(const AstState* ast, ScopeId scope, SymId name, NameNs ns) noexcept;
-Bool scope_name_type(const AstState* ast, ScopeId scope, SymId name, U8* type) noexcept;
-Bool scope_name_class(const AstState* ast, ScopeId scope, SymId name, AstClassId* cls) noexcept;
-ScopeId scope_unit(const AstState* ast, U8 unit_kind, UnitId unit) noexcept;
+struct ArcState;
+Status scope_build(ArcState* st, ParseError* error) noexcept;
+DefId scope_resolve(ArcState* st, ScopeId scope, SymId name, NameNs ns) noexcept;
+Bool scope_name_type(ArcState* st, ScopeId scope, SymId name, U8* type) noexcept;
+Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) noexcept;
+ScopeId scope_unit(ArcState* st, U8 unit_kind, UnitId unit) noexcept;
 Bool scope_none(ScopeId id) noexcept;
 Bool def_none(DefId id) noexcept;
 Bool use_none(UseId id) noexcept;

@@ -212,15 +212,15 @@ TEST(Cesk, FreshFrameKeepsSlotInitializer) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::id_none());
+    pe::IrSlotId slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 8;
     bind.kind = static_cast<pe::U8>(pe::ValKind::Int);
     bind.is_static = 1;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_slots(&state.program, &state.arena, nullptr, 0, &bind, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(&state, &state.program, nullptr, 0, &bind, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
     pe::arc_close(&state);
 }
@@ -236,15 +236,15 @@ TEST(Cesk, SharedFrameKeepsMainBind) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::id_none());
+    pe::IrSlotId slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 8;
     bind.kind = static_cast<pe::U8>(pe::ValKind::Int);
     bind.is_static = 1;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_slots(&state.program, &state.arena, nullptr, 0, &bind, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(&state, &state.program, nullptr, 0, &bind, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 8);
     pe::arc_close(&state);
 }

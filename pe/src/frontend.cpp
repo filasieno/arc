@@ -1,3 +1,4 @@
+#include "pe/api.hpp"
 #include "pe/ast.hpp"
 #include "pe/ast_num.hpp"
 #include "pe/frontend.hpp"
@@ -8,7 +9,7 @@
 namespace pe {
 
 struct Parser {
-    AstState* ast;
+    Ast* ast;
     const Char* src;
     U32 len;
     U32 i;
@@ -47,7 +48,7 @@ static Void set_error(Parser* p, const Char* msg) noexcept {
     p->error->message[n] = 0;
 }
 
-static Tok keyword(AstState* ast, const Char* s, U32 n) noexcept {
+static Tok keyword(Ast* ast, const Char* s, U32 n) noexcept {
     if (ast == nullptr) return Tok::Ident;
     for (U32 i = 0; i < ast->keyword_count; ++i) {
         if (mem_eq(s, n, ast->keyword[i].text, cstr_len(ast->keyword[i].text))) return ast->keyword[i].tok;
@@ -214,7 +215,7 @@ static AstExprId make_slot_expr(Parser* p, SymId instance, SymId sprite, SymId v
 static Bool scalar_tok(Tok tok) noexcept;
 static U8 scalar_type_of(Tok tok) noexcept;
 
-static const AstOpPrec* find_op(AstState* ast, Tok tok) noexcept {
+static const AstOpPrec* find_op(Ast* ast, Tok tok) noexcept {
     if (ast == nullptr) return nullptr;
     for (U32 i = 0; i < ast->prec_count; ++i) {
         if (ast->prec[i].tok == tok) return &ast->prec[i];
@@ -481,7 +482,7 @@ static AstExprId parse_expr_comma(Parser* p, Bool allow_comma) noexcept {
 
 static AstExprId parse_expr(Parser* p) noexcept { return parse_expr_comma(p, false); }
 
-static Void chain_stmt(AstState* ast, AstStmtId* head, AstStmtId* tail, AstStmtId stmt) noexcept {
+static Void chain_stmt(Ast* ast, AstStmtId* head, AstStmtId* tail, AstStmtId stmt) noexcept {
     if (ast_stmt_none(stmt)) return;
     if (ast_stmt_none(*head)) *head = stmt;
     else ast_set_stmt_next(ast, *tail, stmt);
@@ -545,7 +546,7 @@ static U32 parse_args(Parser* p, AstStmtId stmt, Bool sprite_call) noexcept {
 }
 
 static AstStmtId parse_stmt(Parser* p) noexcept {
-    AstState* ast = p->ast;
+    Ast* ast = p->ast;
     if (p->tok == Tok::Label) {
         lex(p);
         if (p->tok != Tok::Ident) { set_error(p, "expected label name"); return AstStmtId{}; }
@@ -1023,7 +1024,9 @@ static Void parse_params(Parser* p, Bool sprite) noexcept {
     expect(p, Tok::RParen, "expected )");
 }
 
-Status frontend_parse_ast(AstState* ast, const Char* src, U32 len, ParseError* error) noexcept {
+Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = &st->ast;
     Parser p{};
     p.ast = ast;
     p.src = src;
@@ -1119,8 +1122,9 @@ struct PendingSlot {
     U8 bt;
 };
 
-Status frontend_prescan_slots_ast(AstState* ast, const Char* src, U32 len, ParseError* error) noexcept {
-    if (ast == nullptr || src == nullptr || ast->syms == nullptr) return Status::BadArg;
+Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
+    if (st == nullptr || src == nullptr || st->ast.syms == nullptr) return Status::BadArg;
+    Ast* ast = &st->ast;
     Parser p{};
     p.ast = ast;
     p.src = src;
@@ -1266,7 +1270,7 @@ Status frontend_prescan_slots_ast(AstState* ast, const Char* src, U32 len, Parse
 }
 
 
-static Void attach_slots(AstState* ast) noexcept {
+static Void attach_slots(Ast* ast) noexcept {
     for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
         ast_set_sprite_slot_begin(ast, s, ast_slot_first(ast));
         ast_set_sprite_slot_count(ast, s, 0);
@@ -1279,8 +1283,9 @@ static Void attach_slots(AstState* ast) noexcept {
     ast->slots_indexed = 1;
 }
 
-Status frontend_link_ast(AstState* ast, ParseError* error) noexcept {
-    if (ast == nullptr) return Status::BadArg;
+Status frontend_link(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = &st->ast;
     for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
         if (ast_sprite_param_count(ast, s) == 0) {
             if (error != nullptr && error->message[0] == 0) {
@@ -1320,14 +1325,6 @@ Status frontend_link_ast(AstState* ast, ParseError* error) noexcept {
     }
     attach_slots(ast);
     return ast_layout_classes(ast);
-}
-
-Status frontend_prescan_slots(AstState* ast, const Char* src, U32 len, ParseError* error) noexcept {
-    return frontend_prescan_slots_ast(ast, src, len, error);
-}
-
-Status frontend_parse(AstState* ast, const Char* src, U32 len, ParseError* error) noexcept {
-    return frontend_parse_ast(ast, src, len, error);
 }
 
 } // namespace pe

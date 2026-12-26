@@ -62,12 +62,12 @@ TEST(Print, PreviousPrintSurvivesLaterPrint) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&state.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &state.program, &printer), pe::Status::Ok);
     pe::U32 first_root = printer.root;
     char first[512];
     pe::U32 first_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(&state.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(&state, &state.program, &printer), pe::Status::Ok);
     char again[512];
     pe::U32 again_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, printer.saved_root, again, sizeof(again), &again_len), pe::Status::Ok);

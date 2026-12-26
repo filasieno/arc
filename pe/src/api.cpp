@@ -4,20 +4,6 @@
 
 namespace pe {
 
-Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
-    return frontend_prescan_slots_ast(&st->ast, src, len, error);
-}
-
-Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
-    return frontend_parse_ast(&st->ast, src, len, error);
-}
-
-Status frontend_link(ArcState* st, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
-    return frontend_link_ast(&st->ast, error);
-}
 
 Status arc_open(ArcState* st) noexcept {
     if (st == nullptr) return Status::BadArg;

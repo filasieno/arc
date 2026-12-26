@@ -6,6 +6,8 @@
 
 namespace pe {
 
+struct ArcState;
+
 enum class StmtOp : U8 {
     Let = 0,
     Add = 1,
@@ -319,7 +321,7 @@ Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcep
 Status program_set_br(Program* program, IrStmtId br, SymId then_name, SymId else_name) noexcept;
 
 Status program_validate(const Program* program) noexcept;
-Status program_check(Program* program) noexcept;
+Status program_check(ArcState* st) noexcept;
 Bool ir_atom_none(IrAtomId id) noexcept;
 Bool ir_stmt_none(IrStmtId id) noexcept;
 Bool ir_routine_none(IrRoutineId id) noexcept;
@@ -416,6 +418,8 @@ IrAtomId ir_arg_atom(const Program* program, IrArgId id) noexcept;
 IrStmtId ir_arg_pred(const Program* program, IrArgId id) noexcept;
 SymId ir_arg_pred_name(const Program* program, IrArgId id) noexcept;
 Void ir_set_arg_pred(Program* program, IrArgId id, IrStmtId pred) noexcept;
+Void ir_set_arg_atom(Program* program, IrArgId id, IrAtomId atom) noexcept;
+Void ir_set_arg_pred_name(Program* program, IrArgId id, SymId name) noexcept;
 SymId ir_routine_name(const Program* program, IrRoutineId id) noexcept;
 IrParamId ir_routine_param_begin(const Program* program, IrRoutineId id) noexcept;
 U32 ir_routine_param_count(const Program* program, IrRoutineId id) noexcept;
@@ -510,5 +514,35 @@ IrArgId ir_stmt_arg_second(const Program* program, IrStmtId stmt) noexcept;
 IrParamId ir_param_cursor(const Program* program) noexcept;
 IrSlotId ir_slot_cursor(const Program* program) noexcept;
 IrArgId ir_arg_cursor(const Program* program) noexcept;
+U32 ir_stmt_count(const Program* program) noexcept;
+U32 ir_atom_count(const Program* program) noexcept;
+U32 ir_slot_count(const Program* program) noexcept;
+U32 ir_param_count(const Program* program) noexcept;
+U32 ir_sprite_count(const Program* program) noexcept;
+U32 ir_routine_count(const Program* program) noexcept;
+U32 ir_class_count(const Program* program) noexcept;
+U32 ir_buf_count(const Program* program) noexcept;
+Void ir_stmt_store(Void* table, U32 bytes, IrStmtId id, const Void* value) noexcept;
+Void ir_stmt_load(const Void* table, U32 bytes, IrStmtId id, Void* value) noexcept;
+Void ir_atom_store(Void* table, U32 bytes, IrAtomId id, const Void* value) noexcept;
+Void ir_atom_load(const Void* table, U32 bytes, IrAtomId id, Void* value) noexcept;
+Void ir_slot_store(Void* table, U32 bytes, IrSlotId id, const Void* value) noexcept;
+Void ir_slot_load(const Void* table, U32 bytes, IrSlotId id, Void* value) noexcept;
+Void ir_sprite_store(Void* table, U32 bytes, IrSpriteId id, const Void* value) noexcept;
+Void ir_sprite_load(const Void* table, U32 bytes, IrSpriteId id, Void* value) noexcept;
+Void ir_routine_store(Void* table, U32 bytes, IrRoutineId id, const Void* value) noexcept;
+Void ir_routine_load(const Void* table, U32 bytes, IrRoutineId id, Void* value) noexcept;
+Void ir_param_store(Void* table, U32 bytes, IrParamId id, const Void* value) noexcept;
+Void ir_param_load(const Void* table, U32 bytes, IrParamId id, Void* value) noexcept;
+Void ir_buf_store(Void* table, U32 bytes, IrBufId id, const Void* value) noexcept;
+Void ir_buf_load(const Void* table, U32 bytes, IrBufId id, Void* value) noexcept;
+Void ir_class_store(Void* table, U32 bytes, IrClassId id, const Void* value) noexcept;
+Void ir_class_load(const Void* table, U32 bytes, IrClassId id, Void* value) noexcept;
+U32 ir_slot_key(IrSlotId id) noexcept;
+U8 ir_stmt_byte(const U8* table, IrStmtId id) noexcept;
+Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept;
+U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept;
+U8 ir_param_byte(const U8* table, IrParamId id) noexcept;
+Void ir_trace_stmt(U32* trace, U32 at, IrStmtId id) noexcept;
 
 } // namespace pe

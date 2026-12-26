@@ -598,7 +598,7 @@ static Status print_stmt(Printer* printer, const Program* program, U32 pc, U32 s
     return puts(printer, "?\n");
 }
 
-Status print_program(const Program* program, Printer* printer) noexcept {
+static Status print_program_tables(const Program* program, Printer* printer) noexcept {
     if (program == nullptr || printer == nullptr) return Status::BadArg;
     Status ready = printer_ready(printer);
     if (ready != Status::Ok) return ready;
@@ -867,7 +867,7 @@ static Status print_flag_table(const Program* program, Printer* printer) noexcep
     return Status::Ok;
 }
 
-Status print_division(const Program* program, Printer* printer) noexcept {
+static Status print_division_tables(const Program* program, Printer* printer) noexcept {
     if (program == nullptr || printer == nullptr) return Status::BadArg;
     Status ready = printer_ready(printer);
     if (ready != Status::Ok) return ready;
@@ -880,26 +880,26 @@ Status print_division(const Program* program, Printer* printer) noexcept {
     return print_flag_table(program, printer);
 }
 
-Status print_residual(const Program* program, Printer* printer) noexcept {
+static Status print_residual_tables(const Program* program, Printer* printer) noexcept {
     if (program == nullptr || printer == nullptr) return Status::BadArg;
-    Status st = print_program(program, printer);
+    Status st = print_program_tables(program, printer);
     if (st != Status::Ok) return st;
     return print_flag_table(program, printer);
 }
 
 Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept {
-    (void)st;
-    return print_program(program, printer);
+    if (st == nullptr) return Status::BadArg;
+    return print_program_tables(program, printer);
 }
 
 Status print_division(ArcState* st, const Program* program, Printer* printer) noexcept {
-    (void)st;
-    return print_division(program, printer);
+    if (st == nullptr) return Status::BadArg;
+    return print_division_tables(program, printer);
 }
 
 Status print_residual(ArcState* st, const Program* program, Printer* printer) noexcept {
-    (void)st;
-    return print_residual(program, printer);
+    if (st == nullptr) return Status::BadArg;
+    return print_residual_tables(program, printer);
 }
 
 } // namespace pe

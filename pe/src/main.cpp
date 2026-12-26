@@ -280,7 +280,7 @@ int main(int argc, char** argv) {
         }
         Printer printer{};
         printer.arena = &state.arena;
-        st = print_program(&residual, &printer);
+        st = print_program(&state, &residual, &printer);
         if (st != Status::Ok) {
             arc_close(&state);
             return 1;
@@ -292,7 +292,7 @@ int main(int argc, char** argv) {
     if (cstr_eq(argv[1], "division")) {
         Printer printer{};
         printer.arena = &state.arena;
-        st = print_division(&state.program, &printer);
+        st = print_division(&state, &state.program, &printer);
         if (st != Status::Ok) {
             arc_close(&state);
             return 1;
@@ -325,7 +325,7 @@ int main(int argc, char** argv) {
         }
         Printer printer{};
         printer.arena = &state.arena;
-        st = print_residual(&residual, &printer);
+        st = print_residual(&state, &residual, &printer);
         if (st != Status::Ok) {
             arc_close(&state);
             return 1;

@@ -1122,7 +1122,7 @@ static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach
     return Status::Ok;
 }
 
-Status program_bta_tables(Program* program, ParseError* error) noexcept {
+static Status program_bta_tables(Program* program, ParseError* error) noexcept {
     if (program == nullptr) return Status::BadArg;
     U8* name_bt = static_cast<U8*>(arena_alloc(program->arena, ncount(program) + 1u, 1));
     U8* slot_bt = static_cast<U8*>(arena_alloc(program->arena, program->slot_count + 1u, 1));
@@ -1802,13 +1802,11 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
     return Status::Ok;
 }
 
-Status program_bta(Program* program, ParseError* error) noexcept { return program_bta_tables(program, error); }
-
 Status program_bta(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
     return program_bta_tables(&st->program, error);
 }
 
-Status program_check(Program* program) noexcept { return program_bta(program, nullptr); }
+Status program_check(ArcState* st) noexcept { return program_bta(st, nullptr); }
 
 } // namespace pe

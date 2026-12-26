@@ -30,7 +30,7 @@ TEST(Mix, DynamicArgumentMatchesResidual) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
     pe::Value args[1] = {{11, 0}};
     pe::Value source{};
     pe::Value residual{};
@@ -93,7 +93,7 @@ TEST(Print, DivisionDumpShowsBindingTimes) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_division(&state.program, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(&state, &state.program, &printer), pe::Status::Ok);
     ASSERT_NE(printer.buf, nullptr);
     EXPECT_NE(std::strstr(printer.buf, "division"), nullptr);
     EXPECT_NE(std::strstr(printer.buf, "demand=Static"), nullptr);
@@ -112,12 +112,12 @@ TEST(Print, ResidualDumpShowsStatementFlags) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_residual(&residual, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual(&state, &residual, &printer), pe::Status::Ok);
     ASSERT_NE(printer.buf, nullptr);
     EXPECT_NE(std::strstr(printer.buf, "halt"), nullptr);
     EXPECT_NE(std::strstr(printer.buf, "flags:"), nullptr);
@@ -167,7 +167,7 @@ TEST(Mix, TwoFrameDynamicMatchesResidual) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
     pe::Value args[1] = {{11, 0}};
     pe::Value source{};
     pe::Value residual{};

@@ -158,7 +158,7 @@ static IrAtomId atom_map_get(const IrAtomId* map, AstExprId expr) noexcept {
 }
 static Void atom_map_set(IrAtomId* map, AstExprId expr, IrAtomId atom) noexcept { ast_expr_store(map, sizeof(IrAtomId), expr, &atom); }
 
-static IrAtomId lower_expr(AstState* ast, Program* program, AstExprId expr, IrStmtId* head, IrStmtId* tail, U32* seq) noexcept {
+static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId* head, IrStmtId* tail, U32* seq) noexcept {
     AstExprId* stack = static_cast<AstExprId*>(arena_alloc(ast->arena, sizeof(AstExprId) * (ast->expr_count + 1u), 4));
     IrAtomId* atom = static_cast<IrAtomId*>(arena_alloc(ast->arena, sizeof(IrAtomId) * (ast->expr_count + 1u), 4));
     U8* seen = static_cast<U8*>(arena_alloc(ast->arena, ast->expr_count + 1u, 1));
@@ -332,7 +332,7 @@ static IrStmtId stmt_map_get(const IrStmtId* map, AstStmtId stmt) noexcept {
 }
 static Void stmt_map_set(IrStmtId* map, AstStmtId stmt, IrStmtId ir) noexcept { ast_stmt_store(map, sizeof(IrStmtId), stmt, &ir); }
 
-static Status ir_lower(AstState* ast, Program* program, ParseError* error) noexcept {
+static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
     if (ast == nullptr || program == nullptr) return Status::BadArg;
     IrStmtId* map = static_cast<IrStmtId*>(arena_alloc(ast->arena, sizeof(IrStmtId) * (ast->stmt_count + 1u), 4));
     IrStmtId* body = static_cast<IrStmtId*>(arena_alloc(ast->arena, sizeof(IrStmtId) * (ast->stmt_count + 1u), 4));
@@ -558,15 +558,16 @@ static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* 
     return Status::Ok;
 }
 
-Status program_resolve_labels(Program* program, ParseError* error) noexcept {
+Status program_resolve_labels(ArcState* st, Program* program, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
     if (program == nullptr) return Status::BadArg;
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
-        Status st = resolve_unit_labels(program, ir_routine_entry(program, r), error);
-        if (st != Status::Ok) return st;
+        Status status = resolve_unit_labels(program, ir_routine_entry(program, r), error);
+        if (status != Status::Ok) return status;
     }
     for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
-        Status st = resolve_unit_labels(program, ir_sprite_entry(program, s), error);
-        if (st != Status::Ok) return st;
+        Status status = resolve_unit_labels(program, ir_sprite_entry(program, s), error);
+        if (status != Status::Ok) return status;
     }
     return Status::Ok;
 }
@@ -1132,7 +1133,7 @@ static Status typecheck_chain(Program* program, IrStmtId pc, const TypeEnv* env,
     return Status::Ok;
 }
 
-static IrParamId ir_param_matching(const AstState* ast, const Program* program, AstParamId want) noexcept {
+static IrParamId ir_param_matching(const Ast* ast, const Program* program, AstParamId want) noexcept {
     IrParamId ir = ir_param_first(program);
     for (AstParamId p = ast_param_first(ast); !ast_param_none(p); p = ast_next_param(ast, p)) {
         if (p == want) return ir;
@@ -1141,7 +1142,7 @@ static IrParamId ir_param_matching(const AstState* ast, const Program* program, 
     return ir_param_none(ir) ? ir_param_cursor(program) : ir;
 }
 
-static IrSlotId ir_slot_matching(const AstState* ast, const Program* program, AstSlotId want) noexcept {
+static IrSlotId ir_slot_matching(const Ast* ast, const Program* program, AstSlotId want) noexcept {
     IrSlotId ir = ir_slot_first(program);
     for (AstSlotId p = ast_slot_first(ast); !ast_slot_none(p); p = ast_next_slot(ast, p)) {
         if (p == want) return ir;
@@ -1150,7 +1151,7 @@ static IrSlotId ir_slot_matching(const AstState* ast, const Program* program, As
     return ir_slot_none(ir) ? ir_slot_cursor(program) : ir;
 }
 
-static Status copy_decls(AstState* ast, Program* program) noexcept {
+static Status copy_decls(Ast* ast, Program* program) noexcept {
     for (AstClassId c = ast_class_first(ast); !ast_class_none(c); c = ast_next_class(ast, c)) {
         IrClassId id = program_add_class(program, ast_class_name(ast, c));
         if (ir_class_none(id)) return Status::Full;
@@ -1223,41 +1224,35 @@ static Status bind_unit_params(Program* program, IrParamId begin, U32 count, Typ
     return Status::Ok;
 }
 
-Status ir_gen_tables(AstState* ast, Program* program, ParseError* error) noexcept {
-    if (ast == nullptr || program == nullptr) return Status::BadArg;
+Status ir_gen(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = &st->ast;
+    Program* program = &st->program;
     Status copied = copy_decls(ast, program);
     if (copied != Status::Ok) return copied;
     Status lowered = ir_lower(ast, program, error);
     if (lowered != Status::Ok) return lowered;
     Status calls = resolve_calls(program, error);
     if (calls != Status::Ok) return calls;
-    return program_resolve_labels(program, error);
+    return program_resolve_labels(st, program, error);
 }
 
-Status ir_gen(ArcState* st, ParseError* error) noexcept {
+Status ir_typecheck(ArcState* st, Program* program, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return ir_gen_tables(&st->ast, &st->program, error);
-}
-
-Status ir_gen(AstState* ast, Program* program, ParseError* error) noexcept {
-    return ir_gen_tables(ast, program, error);
-}
-
-Status ir_typecheck(Program* program, ParseError* error) noexcept {
     if (program == nullptr) return Status::BadArg;
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
         TypeEnv env{};
         if (bind_unit_params(program, ir_routine_param_begin(program, r), ir_routine_param_count(program, r), &env) != Status::Ok) return Status::Full;
         if (bind_unit_defs(program, ir_routine_entry(program, r), &env) != Status::Ok) return Status::Full;
-        Status st = typecheck_chain(program, ir_routine_entry(program, r), &env, ir_routine_result(program, r), error);
-        if (st != Status::Ok) return st;
+        Status status = typecheck_chain(program, ir_routine_entry(program, r), &env, ir_routine_result(program, r), error);
+        if (status != Status::Ok) return status;
     }
     for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
         TypeEnv env{};
         if (bind_unit_params(program, ir_sprite_param_begin(program, s), ir_sprite_param_count(program, s), &env) != Status::Ok) return Status::Full;
         if (bind_unit_defs(program, ir_sprite_entry(program, s), &env) != Status::Ok) return Status::Full;
-        Status st = typecheck_chain(program, ir_sprite_entry(program, s), &env, static_cast<U8>(Type::Int), error);
-        if (st != Status::Ok) return st;
+        Status status = typecheck_chain(program, ir_sprite_entry(program, s), &env, static_cast<U8>(Type::Int), error);
+        if (status != Status::Ok) return status;
     }
     for (IrAtomId lit = ir_atom_first(program); !ir_atom_none(lit); lit = ir_next_atom(program, lit)) {
         if (ir_atom_op(program, lit) != static_cast<U8>(AtomOp::Int)) continue;

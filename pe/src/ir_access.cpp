@@ -98,6 +98,8 @@ IrStmtId ir_arg_pred(const Program* program, IrArgId id) noexcept { return ir_ar
 SymId ir_arg_pred_name(const Program* program, IrArgId id) noexcept { return ir_arg_live(program, id) ? program->arg_pred_name[IrStore::arg(id)] : SymId{0xffffffffu}; }
 IrAtomId ir_arg_atom(const Program* program, IrArgId id) noexcept { return ir_arg_live(program, id) ? IrStore::make_atom(program->arg_atom[IrStore::arg(id)]) : IrAtomId{}; }
 Void ir_set_arg_pred(Program* program, IrArgId id, IrStmtId pred) noexcept { if (ir_arg_live(program, id)) program->arg_pred[IrStore::arg(id)] = IrStore::stmt(pred); }
+Void ir_set_arg_atom(Program* program, IrArgId id, IrAtomId atom) noexcept { if (ir_arg_live(program, id)) program->arg_atom[IrStore::arg(id)] = IrStore::atom(atom); }
+Void ir_set_arg_pred_name(Program* program, IrArgId id, SymId name) noexcept { if (ir_arg_live(program, id)) program->arg_pred_name[IrStore::arg(id)] = name; }
 SymId ir_routine_name(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? program->routine_name[IrStore::routine(id)] : SymId{0xffffffffu}; }
 IrParamId ir_routine_param_begin(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? IrStore::make_param(program->routine_param_begin[IrStore::routine(id)]) : IrParamId{}; }
 U32 ir_routine_param_count(const Program* program, IrRoutineId id) noexcept { return ir_routine_live(program, id) ? program->routine_param_count[IrStore::routine(id)] : 0; }
@@ -211,5 +213,44 @@ IrArgId ir_stmt_arg_second(const Program* program, IrStmtId stmt) noexcept { ret
 IrParamId ir_param_cursor(const Program* program) noexcept { return program == nullptr ? IrParamId{} : IrStore::make_param(program->param_count); }
 IrSlotId ir_slot_cursor(const Program* program) noexcept { return program == nullptr ? IrSlotId{} : IrStore::make_slot(program->slot_count); }
 IrArgId ir_arg_cursor(const Program* program) noexcept { return program == nullptr ? IrArgId{} : IrStore::make_arg(program->arg_count); }
+U32 ir_stmt_count(const Program* program) noexcept { return program == nullptr ? 0 : program->stmt_count; }
+U32 ir_atom_count(const Program* program) noexcept { return program == nullptr ? 0 : program->atom_count; }
+U32 ir_slot_count(const Program* program) noexcept { return program == nullptr ? 0 : program->slot_count; }
+U32 ir_param_count(const Program* program) noexcept { return program == nullptr ? 0 : program->param_count; }
+U32 ir_sprite_count(const Program* program) noexcept { return program == nullptr ? 0 : program->sprite_count; }
+U32 ir_routine_count(const Program* program) noexcept { return program == nullptr ? 0 : program->routine_count; }
+U32 ir_class_count(const Program* program) noexcept { return program == nullptr ? 0 : program->class_count; }
+U32 ir_buf_count(const Program* program) noexcept { return program == nullptr ? 0 : program->buf_count; }
+
+static Void ir_store_at(Void* table, U32 bytes, U32 index, const Void* value) noexcept {
+    if (table == nullptr || value == nullptr || index == id_none()) return;
+    mem_copy(static_cast<U8*>(table) + static_cast<Size>(index) * bytes, value, bytes);
+}
+static Void ir_load_at(const Void* table, U32 bytes, U32 index, Void* value) noexcept {
+    if (table == nullptr || value == nullptr || index == id_none()) return;
+    mem_copy(value, static_cast<const U8*>(table) + static_cast<Size>(index) * bytes, bytes);
+}
+Void ir_stmt_store(Void* table, U32 bytes, IrStmtId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::stmt(id), value); }
+Void ir_stmt_load(const Void* table, U32 bytes, IrStmtId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::stmt(id), value); }
+Void ir_atom_store(Void* table, U32 bytes, IrAtomId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::atom(id), value); }
+Void ir_atom_load(const Void* table, U32 bytes, IrAtomId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::atom(id), value); }
+Void ir_slot_store(Void* table, U32 bytes, IrSlotId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::slot(id), value); }
+Void ir_slot_load(const Void* table, U32 bytes, IrSlotId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::slot(id), value); }
+Void ir_sprite_store(Void* table, U32 bytes, IrSpriteId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::sprite(id), value); }
+Void ir_sprite_load(const Void* table, U32 bytes, IrSpriteId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::sprite(id), value); }
+Void ir_routine_store(Void* table, U32 bytes, IrRoutineId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::routine(id), value); }
+Void ir_routine_load(const Void* table, U32 bytes, IrRoutineId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::routine(id), value); }
+Void ir_param_store(Void* table, U32 bytes, IrParamId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::param(id), value); }
+Void ir_param_load(const Void* table, U32 bytes, IrParamId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::param(id), value); }
+Void ir_buf_store(Void* table, U32 bytes, IrBufId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::buf(id), value); }
+Void ir_buf_load(const Void* table, U32 bytes, IrBufId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::buf(id), value); }
+Void ir_class_store(Void* table, U32 bytes, IrClassId id, const Void* value) noexcept { ir_store_at(table, bytes, IrStore::cls(id), value); }
+Void ir_class_load(const Void* table, U32 bytes, IrClassId id, Void* value) noexcept { ir_load_at(table, bytes, IrStore::cls(id), value); }
+U32 ir_slot_key(IrSlotId id) noexcept { return ir_slot_none(id) ? id_none() : 0x40000000u + IrStore::slot(id); }
+U8 ir_stmt_byte(const U8* table, IrStmtId id) noexcept { return table == nullptr || ir_stmt_none(id) ? 0 : table[IrStore::stmt(id)]; }
+Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept { if (table != nullptr && !ir_stmt_none(id)) table[IrStore::stmt(id)] = value; }
+U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept { return table == nullptr || ir_slot_none(id) ? 0 : table[IrStore::slot(id)]; }
+U8 ir_param_byte(const U8* table, IrParamId id) noexcept { return table == nullptr || ir_param_none(id) ? 0 : table[IrStore::param(id)]; }
+Void ir_trace_stmt(U32* trace, U32 at, IrStmtId id) noexcept { if (trace != nullptr) trace[at] = IrStore::stmt(id); }
 
 } // namespace pe

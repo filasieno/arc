@@ -50,36 +50,30 @@ TEST(Sym, HashmapGrowthKeepsOffsets) {
 }
 
 TEST(AstIr, TypecheckWithoutIrThenGen) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 20), pe::Status::Ok);
-    pe::SymTab tab{};
-    ASSERT_EQ(pe::sym_init(&tab, &arena), pe::Status::Ok);
-    pe::AstState ast{};
-    pe::ScopeGraph names{};
-    ASSERT_EQ(pe::ast_init(&ast, &arena, &tab), pe::Status::Ok);
-    ast.names = &names;
+    pe::ArcState state{};
+    ASSERT_EQ(pe::arc_open(&state), pe::Status::Ok);
     const char* src = "class stream;\n"
                       "sprite main(stream frame) {\n"
                       "  let int x = 1 + 2;\n"
                       "  halt x;\n"
                       "}\n";
-    ASSERT_EQ(pe::frontend_prescan_slots(&ast, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
-    ASSERT_EQ(pe::frontend_parse(&ast, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
-    ASSERT_EQ(ast.sprite_count, 1u);
-    pe::U32 cls = pe::ast_find_class(&ast, pe::sym_find(&tab, "stream", 6)).idx;
-    ASSERT_NE(cls, pe::id_none());
-    ast.sprite_class[0] = cls;
-    ast.param_class[ast.sprite_param_begin[0]] = cls;
-    ast.slots_indexed = 1;
-    ASSERT_EQ(pe::ast_layout_classes(&ast), pe::Status::Ok);
-    ASSERT_EQ(pe::scope_build(&ast, nullptr), pe::Status::Ok);
-    ASSERT_EQ(pe::ast_typecheck(&ast, nullptr), pe::Status::Ok);
-    pe::Program program{};
-    ASSERT_EQ(pe::program_init(&program, &arena, &tab), pe::Status::Ok);
-    ASSERT_EQ(pe::ir_gen(&ast, &program, nullptr), pe::Status::Ok);
-    EXPECT_EQ(program.stmt_count > 0u, true);
-    EXPECT_EQ(program.sprite_count, 1u);
-    pe::SymId main_name = pe::sym_find(&tab, "main", 4);
-    EXPECT_EQ(pe::program_find_sprite(&program, main_name).idx, 0u);
-    pe::arena_destroy(&arena);
+    ASSERT_EQ(pe::frontend_prescan_slots(&state, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
+    ASSERT_EQ(pe::frontend_parse(&state, src, pe::cstr_len(src), nullptr), pe::Status::Ok);
+    ASSERT_EQ(state.ast.sprite_count, 1u);
+    pe::AstClassId cls = pe::ast_find_class(&state.ast, pe::sym_find(&state.syms, "stream", 6));
+    ASSERT_FALSE(pe::ast_class_none(cls));
+    pe::AstSpriteId sprite = pe::ast_sprite_first(&state.ast);
+    pe::ast_set_sprite_class(&state.ast, sprite, cls);
+    pe::AstParamId param = pe::ast_sprite_param_first(&state.ast, sprite);
+    pe::ast_set_param_class(&state.ast, param, cls);
+    state.ast.slots_indexed = 1;
+    ASSERT_EQ(pe::ast_layout_classes(&state.ast), pe::Status::Ok);
+    ASSERT_EQ(pe::scope_build(&state, nullptr), pe::Status::Ok);
+    ASSERT_EQ(pe::ast_typecheck(&state, nullptr), pe::Status::Ok);
+    ASSERT_EQ(pe::ir_gen(&state, nullptr), pe::Status::Ok);
+    EXPECT_EQ(state.program.stmt_count > 0u, true);
+    EXPECT_EQ(state.program.sprite_count, 1u);
+    pe::SymId main_name = pe::sym_find(&state.syms, "main", 4);
+    EXPECT_FALSE(pe::ir_sprite_none(pe::program_find_sprite(&state.program, main_name)));
+    pe::arc_close(&state);
 }

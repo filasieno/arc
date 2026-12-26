@@ -1,3 +1,4 @@
+#include "pe/api.hpp"
 #include "pe/ast.hpp"
 #include "ast_store.hpp"
 #include "pe/ast_num.hpp"
@@ -26,9 +27,9 @@ static Void ast_error(ParseError* error, const Char* msg) noexcept {
     error->message[n] = 0;
 }
 
-Status ast_init(AstState* ast, Arena* arena, SymTab* syms) noexcept {
+Status ast_init(Ast* ast, Arena* arena, SymTab* syms) noexcept {
     if (ast == nullptr || arena == nullptr || syms == nullptr) return Status::BadArg;
-    mem_set(ast, 0, sizeof(AstState));
+    mem_set(ast, 0, sizeof(Ast));
     ast->arena = arena;
     ast->syms = syms;
     ast->main_sprite = id_none();
@@ -99,7 +100,7 @@ Status ast_init(AstState* ast, Arena* arena, SymTab* syms) noexcept {
     return Status::Ok;
 }
 
-static Status ensure_expr(AstState* ast) noexcept {
+static Status ensure_expr(Ast* ast) noexcept {
     if (ast->expr_count < ast->expr_cap) return Status::Ok;
     U32 cap = next_cap(ast->expr_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->expr_op), 1, ast->expr_cap, cap) != Status::Ok) return Status::Full;
@@ -113,7 +114,7 @@ static Status ensure_expr(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-static Status ensure_stmt(AstState* ast) noexcept {
+static Status ensure_stmt(Ast* ast) noexcept {
     if (ast->stmt_count < ast->stmt_cap) return Status::Ok;
     U32 cap = next_cap(ast->stmt_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->stmt_op), 1, ast->stmt_cap, cap) != Status::Ok) return Status::Full;
@@ -132,7 +133,7 @@ static Status ensure_stmt(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-static Status ensure_arg(AstState* ast) noexcept {
+static Status ensure_arg(Ast* ast) noexcept {
     if (ast->arg_count < ast->arg_cap) return Status::Ok;
     U32 cap = next_cap(ast->arg_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->arg_expr), sizeof(U32), ast->arg_cap, cap) != Status::Ok) return Status::Full;
@@ -141,13 +142,13 @@ static Status ensure_arg(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-AstExprId ast_add_local(AstState* ast, SymId name) noexcept {
+AstExprId ast_add_local(Ast* ast, SymId name) noexcept {
     AstExprId id = ast_add_expr(ast, ExprOp::Local, 0);
     if (!ast_expr_none(id)) ast->expr_name[AstStore::expr(id)] = name;
     return id;
 }
 
-AstExprId ast_add_expr(AstState* ast, ExprOp op, I64 payload) noexcept {
+AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept {
     if (ensure_expr(ast) != Status::Ok) return AstExprId{};
     U32 id = ast->expr_count++;
     ast->expr_op[id] = static_cast<U8>(op);
@@ -164,7 +165,7 @@ AstExprId ast_add_expr(AstState* ast, ExprOp op, I64 payload) noexcept {
     return AstStore::make_expr(id);
 }
 
-AstStmtId ast_add_stmt(AstState* ast, AstStmtOp op) noexcept {
+AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
     if (ensure_stmt(ast) != Status::Ok) return AstStmtId{};
     U32 id = ast->stmt_count++;
     ast->stmt_op[id] = static_cast<U8>(op);
@@ -182,7 +183,7 @@ AstStmtId ast_add_stmt(AstState* ast, AstStmtOp op) noexcept {
     return AstStore::make_stmt(id);
 }
 
-Status ast_add_arg(AstState* ast, AstExprId expr, SymId pred) noexcept {
+Status ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept {
     if (ensure_arg(ast) != Status::Ok) return Status::Full;
     ast->arg_expr[ast->arg_count] = AstStore::expr(expr);
     ast->arg_pred[ast->arg_count] = pred;
@@ -190,13 +191,13 @@ Status ast_add_arg(AstState* ast, AstExprId expr, SymId pred) noexcept {
     return Status::Ok;
 }
 
-static Bool expr_is_literal(const AstState* ast, U32 expr) noexcept {
+static Bool expr_is_literal(const Ast* ast, U32 expr) noexcept {
     if (expr >= ast->expr_count) return false;
     U8 op = ast->expr_op[expr];
     return op == static_cast<U8>(ExprOp::Int) || op == static_cast<U8>(ExprOp::Float);
 }
 
-static Bool fit_literal(AstState* ast, U32 expr, U8 want) noexcept {
+static Bool fit_literal(Ast* ast, U32 expr, U8 want) noexcept {
     if (!expr_is_literal(ast, expr)) return false;
     if (ast->expr_type[expr] == want && ast_literal_fits(ast->expr_payload[expr], ast->expr_type[expr], want)) return true;
     if (!ast_literal_fits(ast->expr_payload[expr], ast->expr_type[expr], want)) return false;
@@ -218,7 +219,7 @@ static Bool expr_is_num_tree(U8 op) noexcept {
     return op == static_cast<U8>(ExprOp::Add) || op == static_cast<U8>(ExprOp::Sub) || op == static_cast<U8>(ExprOp::Mul) || op == static_cast<U8>(ExprOp::Div) || op == static_cast<U8>(ExprOp::Mod) || op == static_cast<U8>(ExprOp::Shl) || op == static_cast<U8>(ExprOp::Shr) || op == static_cast<U8>(ExprOp::BitAnd) || op == static_cast<U8>(ExprOp::BitXor) || op == static_cast<U8>(ExprOp::BitOr);
 }
 
-static Bool fit_expr(AstState* ast, U32 expr, U8 want, U32 depth) noexcept {
+static Bool fit_expr(Ast* ast, U32 expr, U8 want, U32 depth) noexcept {
     if (expr >= ast->expr_count || depth > ast->expr_count) return false;
     if (expr_is_literal(ast, expr)) return fit_literal(ast, expr, want);
     U8 op = ast->expr_op[expr];
@@ -278,7 +279,7 @@ static Bool name_get_class(const NameTab* tab, SymId name, U32* cls) noexcept {
     return false;
 }
 
-static Bool slot_instance_ok(AstState* ast, U32 slot, U32 instance, const NameTab* tab, ParseError* error) noexcept {
+static Bool slot_instance_ok(Ast* ast, U32 slot, U32 instance, const NameTab* tab, ParseError* error) noexcept {
     if (slot >= ast->slot_count) {
         ast_error(error, "unknown sprite variable");
         return false;
@@ -301,7 +302,7 @@ static Bool slot_instance_ok(AstState* ast, U32 slot, U32 instance, const NameTa
     return true;
 }
 
-static Status type_expr(AstState* ast, U32 expr, const NameTab* tab, ParseError* error) noexcept {
+static Status type_expr(Ast* ast, U32 expr, const NameTab* tab, ParseError* error) noexcept {
     U32* stack = static_cast<U32*>(arena_alloc(ast->arena, sizeof(U32) * (ast->expr_count + 1u), 4));
     U8* seen = static_cast<U8*>(arena_alloc(ast->arena, ast->expr_count + 1u, 1));
     if (stack == nullptr || seen == nullptr) return Status::Full;
@@ -437,7 +438,7 @@ static Status type_expr(AstState* ast, U32 expr, const NameTab* tab, ParseError*
     return Status::Ok;
 }
 
-static U32 unit_stmt_end(const AstState* ast, U32 entry) noexcept {
+static U32 unit_stmt_end(const Ast* ast, U32 entry) noexcept {
     U32 end = ast->stmt_count;
     
     for (U32 r = 0; r < ast->routine_count; ++r) {
@@ -451,7 +452,7 @@ static U32 unit_stmt_end(const AstState* ast, U32 entry) noexcept {
     return end;
 }
 
-static Bool find_label(const AstState* ast, U32 entry, SymId name) noexcept {
+static Bool find_label(const Ast* ast, U32 entry, SymId name) noexcept {
     if (entry == id_none()) return false;
     U32 end = unit_stmt_end(ast, entry);
     for (U32 i = entry; i < end; ++i) {
@@ -460,7 +461,7 @@ static Bool find_label(const AstState* ast, U32 entry, SymId name) noexcept {
     return false;
 }
 
-static U32 find_label_stmt(const AstState* ast, U32 entry, SymId name) noexcept {
+static U32 find_label_stmt(const Ast* ast, U32 entry, SymId name) noexcept {
     if (entry == id_none()) return id_none();
     U32 end = unit_stmt_end(ast, entry);
     for (U32 i = entry; i < end; ++i) {
@@ -477,8 +478,10 @@ static Bool push_stmt(U32* stack, U32* sp, U32 cap, U8* seen, U32 stmt, U32 stmt
     return true;
 }
 
-Status ast_typecheck(AstState* ast, ParseError* error) noexcept {
-    if (ast == nullptr || ast->syms == nullptr) return Status::BadArg;
+Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = &st->ast;
+    if (ast->syms == nullptr) return Status::BadArg;
     
     for (U32 unit = 0; unit < ast->routine_count + ast->sprite_count; ++unit) {
         Bool sprite = unit >= ast->routine_count;
@@ -730,7 +733,7 @@ Status ast_typecheck(AstState* ast, ParseError* error) noexcept {
     return Status::Ok;
 }
 
-static Status ensure_routines(AstState* ast) noexcept {
+static Status ensure_routines(Ast* ast) noexcept {
     if (ast->routine_count < ast->routine_cap) return Status::Ok;
     U32 cap = next_cap(ast->routine_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->routine_name), sizeof(SymId), ast->routine_cap, cap) != Status::Ok) return Status::Full;
@@ -742,7 +745,7 @@ static Status ensure_routines(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-AstRoutineId ast_add_routine(AstState* ast, SymId name) noexcept {
+AstRoutineId ast_add_routine(Ast* ast, SymId name) noexcept {
     if (ensure_routines(ast) != Status::Ok) return AstRoutineId{};
     U32 id = ast->routine_count++;
     ast->routine_name[id] = name;
@@ -753,7 +756,7 @@ AstRoutineId ast_add_routine(AstState* ast, SymId name) noexcept {
     return AstStore::make_routine(id);
 }
 
-static Status ensure_sprites(AstState* ast) noexcept {
+static Status ensure_sprites(Ast* ast) noexcept {
     if (ast->sprite_count < ast->sprite_cap) return Status::Ok;
     U32 cap = next_cap(ast->sprite_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->sprite_name), sizeof(SymId), ast->sprite_cap, cap) != Status::Ok) return Status::Full;
@@ -768,7 +771,7 @@ static Status ensure_sprites(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-AstSpriteId ast_add_sprite(AstState* ast, SymId name) noexcept {
+AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept {
     if (ensure_sprites(ast) != Status::Ok) return AstSpriteId{};
     U32 id = ast->sprite_count++;
     ast->sprite_name[id] = name;
@@ -782,7 +785,7 @@ AstSpriteId ast_add_sprite(AstState* ast, SymId name) noexcept {
     return AstStore::make_sprite(id);
 }
 
-static Status ensure_classes(AstState* ast) noexcept {
+static Status ensure_classes(Ast* ast) noexcept {
     if (ast->class_count < ast->class_cap) return Status::Ok;
     U32 cap = next_cap(ast->class_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->class_name), sizeof(SymId), ast->class_cap, cap) != Status::Ok) return Status::Full;
@@ -791,7 +794,7 @@ static Status ensure_classes(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-AstClassId ast_add_class(AstState* ast, SymId name) noexcept {
+AstClassId ast_add_class(Ast* ast, SymId name) noexcept {
     if (ensure_classes(ast) != Status::Ok) return AstClassId{};
     U32 id = ast->class_count++;
     ast->class_name[id] = name;
@@ -799,7 +802,7 @@ AstClassId ast_add_class(AstState* ast, SymId name) noexcept {
     return AstStore::make_class(id);
 }
 
-static Status ensure_bufs(AstState* ast) noexcept {
+static Status ensure_bufs(Ast* ast) noexcept {
     if (ast->buf_count < ast->buf_cap) return Status::Ok;
     U32 cap = next_cap(ast->buf_cap);
     if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->buf_name), sizeof(SymId), ast->buf_cap, cap) != Status::Ok) return Status::Full;
@@ -810,7 +813,7 @@ static Status ensure_bufs(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-AstBufId ast_add_buf(AstState* ast, SymId name) noexcept {
+AstBufId ast_add_buf(Ast* ast, SymId name) noexcept {
     if (ensure_bufs(ast) != Status::Ok) return AstBufId{};
     U32 id = ast->buf_count++;
     ast->buf_name[id] = name;
@@ -820,7 +823,7 @@ AstBufId ast_add_buf(AstState* ast, SymId name) noexcept {
     return AstStore::make_buf(id);
 }
 
-Status ast_add_param(AstState* ast, SymId name) noexcept {
+Status ast_add_param(Ast* ast, SymId name) noexcept {
     if (ast->param_count == ast->param_cap) {
         U32 cap = next_cap(ast->param_cap);
         if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->param_name), sizeof(SymId), ast->param_cap, cap) != Status::Ok) return Status::Full;
@@ -839,7 +842,7 @@ Status ast_add_param(AstState* ast, SymId name) noexcept {
     return Status::Ok;
 }
 
-Status ast_add_slot(AstState* ast, SymId sprite, SymId var_name) noexcept {
+Status ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
     if (ast->slot_count == ast->slot_cap) {
         U32 cap = next_cap(ast->slot_cap);
         if (grow_bytes(ast->arena, reinterpret_cast<Void**>(&ast->slot_sprite), sizeof(U32), ast->slot_cap, cap) != Status::Ok) return Status::Full;
@@ -866,7 +869,7 @@ Status ast_add_slot(AstState* ast, SymId sprite, SymId var_name) noexcept {
     return Status::Ok;
 }
 
-Status ast_layout_classes(AstState* ast) noexcept {
+Status ast_layout_classes(Ast* ast) noexcept {
     if (ast == nullptr) return Status::BadArg;
     for (U32 c = 0; c < ast->class_count; ++c) ast->class_slot_count[c] = 0;
     for (U32 i = 0; i < ast->slot_count; ++i) {
@@ -881,35 +884,35 @@ Status ast_layout_classes(AstState* ast) noexcept {
     return Status::Ok;
 }
 
-AstRoutineId ast_find_routine(const AstState* ast, SymId name) noexcept {
+AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->routine_count; ++i) {
         if (ast->routine_name[i] == name) return AstStore::make_routine(i);
     }
     return AstRoutineId{};
 }
 
-AstSpriteId ast_find_sprite(const AstState* ast, SymId name) noexcept {
+AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->sprite_count; ++i) {
         if (ast->sprite_name[i] == name) return AstStore::make_sprite(i);
     }
     return AstSpriteId{};
 }
 
-AstClassId ast_find_class(const AstState* ast, SymId name) noexcept {
+AstClassId ast_find_class(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->class_count; ++i) {
         if (ast->class_name[i] == name) return AstStore::make_class(i);
     }
     return AstClassId{};
 }
 
-AstBufId ast_find_buf(const AstState* ast, SymId name) noexcept {
+AstBufId ast_find_buf(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->buf_count; ++i) {
         if (ast->buf_name[i] == name) return AstStore::make_buf(i);
     }
     return AstBufId{};
 }
 
-AstSlotId ast_find_slot(const AstState* ast, SymId sprite_name, SymId var_name) noexcept {
+AstSlotId ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexcept {
     for (U32 i = 0; i < ast->slot_count; ++i) {
         if (ast->slot_name[i] != var_name) continue;
         U32 owner = ast->slot_sprite[i];

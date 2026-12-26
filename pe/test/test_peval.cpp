@@ -18,7 +18,7 @@ TEST(Peval, StaticProgramResidualHaltsConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
     pe::arc_close(&state);
 }
@@ -38,14 +38,14 @@ TEST(Peval, DynamicMainArgResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{8, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 9);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -68,7 +68,7 @@ TEST(Peval, StaticLoopUnrollsToConstant) {
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
     pe::arc_close(&state);
 }
@@ -89,14 +89,14 @@ TEST(Peval, DynamicLoopResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::id_none();
+    dyn.atom = pe::IrAtomId{};
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{3, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 1);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -117,19 +117,19 @@ TEST(Peval, DynamicRoutineBranchResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::id_none();
+    dyn.atom = pe::IrAtomId{};
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value zero[1] = {{0, 0}};
     pe::Value two[1] = {{2, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, zero, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, zero, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, zero, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, zero, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 1);
     EXPECT_EQ(specialized.data, interpreted.data);
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, two, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, two, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, two, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, two, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 2);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -159,7 +159,7 @@ TEST(Peval, ResidualPrintKeepsSpriteVariableOwner) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     ASSERT_NE(printer.buf, nullptr);
     EXPECT_NE(std::strstr(printer.buf, "var int main.n;"), nullptr);
     EXPECT_NE(std::strstr(printer.buf, "var int loop.v;"), nullptr);
@@ -196,7 +196,7 @@ TEST(Peval, ResidualSpriteNamesStayUnique) {
     }
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
     EXPECT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
@@ -225,8 +225,8 @@ TEST(Peval, FrameDoesNotBakeCreationSlots) {
     pe::Value args[1] = {{8, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 8);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -246,8 +246,8 @@ TEST(Peval, FrameDoesNotBakeCreationArguments) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, nullptr, 0, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, nullptr, 0, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 8);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -264,8 +264,8 @@ TEST(Peval, StaticBindSurvivesFrameEntry) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::id_none());
+    pe::IrSlotId slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 5;
@@ -275,8 +275,8 @@ TEST(Peval, StaticBindSurvivesFrameEntry) {
     ASSERT_EQ(pe::arc_specialize(&state, &bind, 1, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run_slots(&state.program, &state.arena, nullptr, 0, &bind, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(&state, &state.program, nullptr, 0, &bind, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 5);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -304,7 +304,7 @@ TEST(Peval, PrintedResidualSharesSpecializedSlots) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     ASSERT_NE(printer.buf, nullptr);
     EXPECT_NE(std::strstr(printer.buf, "var int loop.v"), nullptr);
     pe::ArcState reprinted{};
@@ -313,8 +313,8 @@ TEST(Peval, PrintedResidualSharesSpecializedSlots) {
     pe::Value args[1] = {{2, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&reprinted.program, &reprinted.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&reprinted, &reprinted.program, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, specialized.data);
     pe::arc_close(&reprinted);
     pe::arc_close(&state);
@@ -331,8 +331,8 @@ TEST(Peval, PrintedResidualKeepsFrameSlotBind) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::id_none());
+    pe::IrSlotId slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 5;
@@ -342,12 +342,12 @@ TEST(Peval, PrintedResidualKeepsFrameSlotBind) {
     ASSERT_EQ(pe::arc_specialize(&state, &bind, 1, nullptr, 0, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
     ASSERT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(&reprinted.program, &reprinted.arena, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&reprinted, &reprinted.program, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
     pe::arc_close(&reprinted);
     pe::arc_close(&state);
@@ -375,15 +375,15 @@ TEST(Peval, PrintedResidualKeepsSlotAcrossSpecialization) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Printer printer{};
     printer.arena = &state.arena;
-    ASSERT_EQ(pe::print_program(&residual, &printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(&state, &residual, &printer), pe::Status::Ok);
     pe::ArcState reprinted{};
     ASSERT_EQ(pe::arc_open(&reprinted), pe::Status::Ok);
     ASSERT_EQ(pe::arc_load(&reprinted, printer.buf, printer.len), pe::Status::Ok) << reprinted.error.message;
     pe::Value args[1] = {{2, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&reprinted.program, &reprinted.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&reprinted, &reprinted.program, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 1);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&reprinted);
@@ -402,8 +402,8 @@ TEST(Peval, SpecializeKeepsVarInitializer) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, nullptr, 0, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, nullptr, 0, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 7);
     EXPECT_EQ(specialized.data, 7);
     pe::arc_close(&state);
@@ -430,8 +430,8 @@ TEST(Peval, FrameReentryKeepsSpriteSlot) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, nullptr, 0, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, nullptr, 0, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 5);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -452,8 +452,8 @@ TEST(Peval, AllocResidualMatchesInterpreter) {
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, nullptr, 0, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, nullptr, 0, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 6);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -471,8 +471,8 @@ TEST(Peval, FreshAllocIgnoresMainFrameBind) {
                       "  halt worker.n;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
-    pe::U32 slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1)).idx;
-    ASSERT_NE(slot, pe::id_none());
+    pe::IrSlotId slot = pe::program_find_slot(&state.program, pe::sym_find(&state.syms, "worker", 6), pe::sym_find(&state.syms, "n", 1));
+    ASSERT_FALSE(pe::ir_slot_none(slot));
     pe::Bind bind{};
     bind.slot = slot;
     bind.value = 8;
@@ -482,8 +482,8 @@ TEST(Peval, FreshAllocIgnoresMainFrameBind) {
     ASSERT_EQ(pe::arc_specialize(&state, &bind, 1, nullptr, 0, &residual), pe::Status::Ok);
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run_slots(&state.program, &state.arena, nullptr, 0, &bind, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, nullptr, 0, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(&state, &state.program, nullptr, 0, &bind, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, nullptr, 0, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 2);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -513,12 +513,12 @@ TEST(Peval, BranchRestoresFrameClass) {
     pe::Value one[1] = {{1, 0}};
     pe::Value interpreted{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, zero, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, zero, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, zero, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, zero, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 4);
     EXPECT_EQ(specialized.data, interpreted.data);
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, one, 1, &interpreted), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, one, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, one, 1, &interpreted), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, one, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(interpreted.data, 1);
     EXPECT_EQ(specialized.data, interpreted.data);
     pe::arc_close(&state);
@@ -544,14 +544,14 @@ TEST(Peval, SharedCallsDoNotIgnoreBufferWrites) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{9, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 9);
     EXPECT_EQ(specialized.data, source.data);
     pe::arc_close(&state);
@@ -576,14 +576,14 @@ TEST(Peval, ResidualizedUnfoldDoesNotShareRolledBackCall) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok) << state.error.message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4)).idx;
+    dyn.atom = pe::program_add_local(&state.program, pe::sym_intern(&state.syms, "$dyn", 4));
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, &dyn, 1, &residual), pe::Status::Ok);
     pe::Value args[1] = {{3, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(&state.program, &state.arena, args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(&residual, &state.arena, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &state.program, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(&state, &residual, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 3);
     EXPECT_EQ(specialized.data, source.data);
     pe::arc_close(&state);
@@ -596,7 +596,7 @@ TEST(Peval, ResidualMainRemainsSprite) {
     ASSERT_EQ(pe::arc_load(&state, src, pe::cstr_len(src)), pe::Status::Ok);
     pe::Program residual{};
     ASSERT_EQ(pe::arc_specialize(&state, nullptr, 0, nullptr, 0, &residual), pe::Status::Ok);
-    EXPECT_NE(residual.main_sprite, pe::id_none());
-    EXPECT_LT(residual.main_sprite, residual.sprite_count);
+    EXPECT_FALSE(pe::ir_sprite_none(pe::ir_main_sprite(&residual)));
+    EXPECT_TRUE(pe::ir_sprite_live(&residual, pe::ir_main_sprite(&residual)));
     pe::arc_close(&state);
 }
