@@ -16,20 +16,6 @@ struct AbsVal {
     I64 payload;
 };
 
-struct SpecKey {
-    IrSpriteId sprite;
-    U32 hash;
-    U32 slot_mask_words;
-    IdMap static_mask;
-    IdMap static_slot;
-    IdMap static_slot_kind;
-    U32 extra_count;
-    U8* extra_static;
-    I64* extra_value;
-    U8* extra_kind;
-    IrSpriteId residual_sprite;
-};
-
 Status pe_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept;
 Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept;
 

@@ -1,4 +1,5 @@
 #include "pe/mem.hpp"
+#include "mem_store.hpp"
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -71,6 +72,28 @@ static Chunk* chunk_create(Size bytes) noexcept {
     return chunk;
 }
 
+Arena* arena_open(Size chunk_bytes) noexcept {
+    Size page = page_bytes();
+    Size cap = align_up_size(sizeof(Arena), page);
+    void* p = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return nullptr;
+    Arena* arena = static_cast<Arena*>(p);
+    mem_set(arena, 0, sizeof(Arena));
+    if (arena_create(arena, chunk_bytes) != Status::Ok) {
+        munmap(p, cap);
+        return nullptr;
+    }
+    return arena;
+}
+
+Void arena_close(Arena* arena) noexcept {
+    if (arena == nullptr) return;
+    arena_destroy(arena);
+    Size page = page_bytes();
+    Size cap = align_up_size(sizeof(Arena), page);
+    munmap(arena, cap);
+}
+
 Status arena_create(Arena* arena, Size chunk_bytes) noexcept {
     if (arena == nullptr) return Status::BadArg;
     if (chunk_bytes < 4096) chunk_bytes = 4096;
@@ -123,6 +146,14 @@ Char* arena_dup(Arena* arena, const Char* src, U32 len) noexcept {
     for (U32 i = 0; i < len; ++i) out[i] = src[i];
     out[len] = 0;
     return out;
+}
+
+Table* table_alloc(Arena* arena) noexcept {
+    if (arena == nullptr) return nullptr;
+    Table* table = static_cast<Table*>(arena_alloc(arena, sizeof(Table), alignof(Table)));
+    if (table == nullptr) return nullptr;
+    mem_set(table, 0, sizeof(Table));
+    return table;
 }
 
 Status table_init(Table* table, Arena* arena, U32 elem_size, U32 page_elems) noexcept {

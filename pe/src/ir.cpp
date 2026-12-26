@@ -411,25 +411,25 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
         if (!ir_sprite_none(program_find_sprite(program, ir_buf_name(program, b)))) return Status::BadArg;
     }
 
-    IrStmtList routine_jobs{};
-    IrStmtList sprite_jobs{};
-    if (ir_stmt_list_init(&routine_jobs, program) != Status::Ok || ir_stmt_list_init(&sprite_jobs, program) != Status::Ok) return Status::Full;
+    IrStmtList* routine_jobs = ir_stmt_list_alloc(program_arena(program));
+    IrStmtList* sprite_jobs = ir_stmt_list_alloc(program_arena(program));
+    if (ir_stmt_list_init(routine_jobs, program) != Status::Ok || ir_stmt_list_init(sprite_jobs, program) != Status::Ok) return Status::Full;
 
-    IdBitSet seen{};
-    IrStmtList stack{};
-    if (ir_stmt_bits_init(&seen, program) != Status::Ok || ir_stmt_list_init(&stack, program) != Status::Ok) return Status::Full;
+    IdBitSet* seen = id_bitset_alloc(program_arena(program));
+    IrStmtList* stack = ir_stmt_list_alloc(program_arena(program));
+    if (ir_stmt_bits_init(seen, program) != Status::Ok || ir_stmt_list_init(stack, program) != Status::Ok) return Status::Full;
 
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
-        id_bitset_clear(&seen);
-        ir_stmt_list_clear(&stack);
-        if (ir_stmt_list_push(&stack, ir_routine_entry(program, r)) != Status::Ok) return Status::Full;
+        id_bitset_clear(seen);
+        ir_stmt_list_clear(stack);
+        if (ir_stmt_list_push(stack, ir_routine_entry(program, r)) != Status::Ok) return Status::Full;
         Bool saw_return = false;
-        while (!ir_stmt_list_empty(&stack)) {
-            IrStmtId pc = ir_stmt_list_pop(&stack);
+        while (!ir_stmt_list_empty(stack)) {
+            IrStmtId pc = ir_stmt_list_pop(stack);
             if (!ir_stmt_live(program, pc)) return Status::BadArg;
-            if (ir_stmt_bits_marked(&seen, pc)) continue;
-            ir_stmt_bits_mark(&seen, pc);
-            if (ir_stmt_list_push(&routine_jobs, pc) != Status::Ok) return Status::Full;
+            if (ir_stmt_bits_marked(seen, pc)) continue;
+            ir_stmt_bits_mark(seen, pc);
+            if (ir_stmt_list_push(routine_jobs, pc) != Status::Ok) return Status::Full;
             U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Return)) saw_return = true;
             if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Frame) || op == static_cast<U8>(StmtOp::Alloc)) return Status::BadArg;
@@ -440,13 +440,13 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
             }
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
                 if (ir_stmt_none(ir_stmt_b_stmt(program, pc)) || ir_stmt_none(ir_stmt_c_stmt(program, pc))) return Status::BadArg;
-                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
-                if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Jmp)) {
                 if (!ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) return Status::BadArg;
-                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
-                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             } else if (!stmt_is_term(op) && op != static_cast<U8>(StmtOp::Return)) {
                 return Status::BadArg;
             }
@@ -455,16 +455,16 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
     }
 
     for (IrSpriteId s = ir_sprite_first(program); !ir_sprite_none(s); s = ir_next_sprite(program, s)) {
-        id_bitset_clear(&seen);
-        ir_stmt_list_clear(&stack);
-        if (ir_stmt_list_push(&stack, ir_sprite_entry(program, s)) != Status::Ok) return Status::Full;
+        id_bitset_clear(seen);
+        ir_stmt_list_clear(stack);
+        if (ir_stmt_list_push(stack, ir_sprite_entry(program, s)) != Status::Ok) return Status::Full;
         Bool saw_exit = false;
-        while (!ir_stmt_list_empty(&stack)) {
-            IrStmtId pc = ir_stmt_list_pop(&stack);
+        while (!ir_stmt_list_empty(stack)) {
+            IrStmtId pc = ir_stmt_list_pop(stack);
             if (!ir_stmt_live(program, pc)) return Status::BadArg;
-            if (ir_stmt_bits_marked(&seen, pc)) continue;
-            ir_stmt_bits_mark(&seen, pc);
-            if (ir_stmt_list_push(&sprite_jobs, pc) != Status::Ok) return Status::Full;
+            if (ir_stmt_bits_marked(seen, pc)) continue;
+            ir_stmt_bits_mark(seen, pc);
+            if (ir_stmt_list_push(sprite_jobs, pc) != Status::Ok) return Status::Full;
             U8 op = ir_stmt_op(program, pc);
             if (op == static_cast<U8>(StmtOp::Return)) return Status::BadArg;
             if (op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Halt)) saw_exit = true;
@@ -487,13 +487,13 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
             }
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Br)) {
                 if (ir_stmt_none(ir_stmt_b_stmt(program, pc)) || ir_stmt_none(ir_stmt_c_stmt(program, pc))) return Status::BadArg;
-                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
-                if (ir_stmt_list_push(&stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(StmtOp::Jmp)) {
                 if (!ir_stmt_live(program, ir_stmt_b_stmt(program, pc))) return Status::BadArg;
-                if (ir_stmt_list_push(&stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
             } else if (!ir_stmt_none(ir_stmt_next(program, pc))) {
-                if (ir_stmt_list_push(&stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_list_push(stack, ir_stmt_next(program, pc)) != Status::Ok) return Status::Full;
             } else if (op != static_cast<U8>(StmtOp::Tail) && op != static_cast<U8>(StmtOp::TailFrame) && op != static_cast<U8>(StmtOp::Halt) && op != static_cast<U8>(StmtOp::If) && op != static_cast<U8>(StmtOp::Jmp) && op != static_cast<U8>(StmtOp::Br)) {
                 return Status::BadArg;
             }

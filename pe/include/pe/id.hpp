@@ -5,30 +5,17 @@
 
 namespace pe {
 
-struct IdBitSet {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[24];
-};
+struct IdBitSet;
+struct IdMap;
+struct AstExprList;
+struct AstStmtList;
+struct IrStmtList;
 
-struct IdMap {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[24];
-};
-
-struct AstExprList {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[24];
-};
-
-struct AstStmtList {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[24];
-};
-
-struct IrStmtList {
-private:
-    alignas(8) [[maybe_unused]] U8 opaque_[24];
-};
+IdBitSet* id_bitset_alloc(Arena* arena) noexcept;
+IdMap* id_map_alloc(Arena* arena) noexcept;
+AstExprList* ast_expr_list_alloc(Arena* arena) noexcept;
+AstStmtList* ast_stmt_list_alloc(Arena* arena) noexcept;
+IrStmtList* ir_stmt_list_alloc(Arena* arena) noexcept;
 
 Bool id_bitset_ready(const IdBitSet* set) noexcept;
 Void id_bitset_clear(IdBitSet* set) noexcept;

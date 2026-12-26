@@ -3,6 +3,12 @@
 
 namespace pe {
 
+struct SymCol {
+    const SymTab* tab;
+    U8* bytes;
+    U32 count;
+};
+
 struct SymTab {
     Arena* arena;
     Char* buf;

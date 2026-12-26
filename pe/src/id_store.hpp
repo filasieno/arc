@@ -6,50 +6,39 @@
 
 namespace pe {
 
-struct IdBitSetLayout {
+struct IdBitSet {
     Arena* arena;
     U64* words;
     U32 nwords;
 };
 
-struct IdMapLayout {
+struct IdMap {
     Arena* arena;
     Void* values;
     U32 elem_size;
     U32 cap;
 };
 
-struct AstExprListLayout {
+struct AstExprList {
     Arena* arena;
     AstExprId* ids;
     U32 count;
     U32 cap;
 };
 
-struct AstStmtListLayout {
+struct AstStmtList {
     Arena* arena;
     AstStmtId* ids;
     U32 count;
     U32 cap;
 };
 
-struct IrStmtListLayout {
+struct IrStmtList {
     Arena* arena;
     IrStmtId* ids;
     U32 count;
     U32 cap;
 };
-
-inline IdBitSetLayout* bitstore(IdBitSet* set) noexcept { return reinterpret_cast<IdBitSetLayout*>(set); }
-inline const IdBitSetLayout* bitstore(const IdBitSet* set) noexcept { return reinterpret_cast<const IdBitSetLayout*>(set); }
-inline IdMapLayout* mapstore(IdMap* map) noexcept { return reinterpret_cast<IdMapLayout*>(map); }
-inline const IdMapLayout* mapstore(const IdMap* map) noexcept { return reinterpret_cast<const IdMapLayout*>(map); }
-inline AstExprListLayout* exprlist(AstExprList* list) noexcept { return reinterpret_cast<AstExprListLayout*>(list); }
-inline const AstExprListLayout* exprlist(const AstExprList* list) noexcept { return reinterpret_cast<const AstExprListLayout*>(list); }
-inline AstStmtListLayout* stmtlist(AstStmtList* list) noexcept { return reinterpret_cast<AstStmtListLayout*>(list); }
-inline const AstStmtListLayout* stmtlist(const AstStmtList* list) noexcept { return reinterpret_cast<const AstStmtListLayout*>(list); }
-inline IrStmtListLayout* irstmtlist(IrStmtList* list) noexcept { return reinterpret_cast<IrStmtListLayout*>(list); }
-inline const IrStmtListLayout* irstmtlist(const IrStmtList* list) noexcept { return reinterpret_cast<const IrStmtListLayout*>(list); }
 
 Status id_bitset_init(IdBitSet* set, Arena* arena, U32 bits) noexcept;
 Status id_map_init(IdMap* map, Arena* arena, U32 elem_size, U32 cap) noexcept;

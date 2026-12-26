@@ -281,12 +281,12 @@ TEST(BtaOp, TailFrameStatic) {
 }
 
 TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 20), pe::Status::Ok);
-    pe::Program* program = pe::program_alloc(&arena);
-    pe::SymTab* syms = pe::sym_alloc(&arena);
-    ASSERT_EQ(pe::sym_init(syms, &arena), pe::Status::Ok);
-    ASSERT_EQ(pe::program_init(program, &arena, syms), pe::Status::Ok);
+    pe::Arena* arena = pe::arena_open(1u << 20);
+    ASSERT_NE(arena, nullptr);
+    pe::Program* program = pe::program_alloc(arena);
+    pe::SymTab* syms = pe::sym_alloc(arena);
+    ASSERT_EQ(pe::sym_init(syms, arena), pe::Status::Ok);
+    ASSERT_EQ(pe::program_init(program, arena, syms), pe::Status::Ok);
     pe::SymId cls_name = pe::sym_intern(syms, "stream", 6);
     pe::IrClassId cls = pe::program_add_class(program, cls_name);
     ASSERT_FALSE(pe::ir_class_none(cls));
@@ -321,7 +321,7 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
     pe::program_assign(program, pe::arc_program(state));
     EXPECT_TRUE(pe::stmt_has_flag(pe::ir_stmt_flags(program, frame_stmt), pe::FlagStatic));
     pe::arc_close(state);
-    pe::arena_destroy(&arena);
+    pe::arena_close(arena);
 }
 
 TEST(BtaOp, AllocStatic) {

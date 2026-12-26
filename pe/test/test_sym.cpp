@@ -8,10 +8,10 @@
 #include <gtest/gtest.h>
 
 TEST(Sym, InternIdentityAndPrefixLayout) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::SymTab* tab = pe::sym_alloc(&arena);
-    ASSERT_EQ(pe::sym_init(tab, &arena), pe::Status::Ok);
+    pe::Arena* arena = pe::arena_open(1u << 16);
+    ASSERT_NE(arena, nullptr);
+    pe::SymTab* tab = pe::sym_alloc(arena);
+    ASSERT_EQ(pe::sym_init(tab, arena), pe::Status::Ok);
     pe::SymId a = pe::sym_intern(tab, "alpha", 5);
     pe::SymId b = pe::sym_intern(tab, "alpha", 5);
     pe::SymId c = pe::sym_intern(tab, "beta", 4);
@@ -23,14 +23,14 @@ TEST(Sym, InternIdentityAndPrefixLayout) {
     EXPECT_TRUE(pe::sym_eq(pe::sym_first(tab), a));
     EXPECT_TRUE(pe::sym_eq(pe::sym_next(tab, a), c));
     EXPECT_TRUE(pe::sym_eq(pe::sym_find(tab, "beta", 4), c));
-    pe::arena_destroy(&arena);
+    pe::arena_close(arena);
 }
 
 TEST(Sym, HashmapGrowthKeepsOffsets) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 20), pe::Status::Ok);
-    pe::SymTab* tab = pe::sym_alloc(&arena);
-    ASSERT_EQ(pe::sym_init(tab, &arena), pe::Status::Ok);
+    pe::Arena* arena = pe::arena_open(1u << 20);
+    ASSERT_NE(arena, nullptr);
+    pe::SymTab* tab = pe::sym_alloc(arena);
+    ASSERT_EQ(pe::sym_init(tab, arena), pe::Status::Ok);
     pe::SymId first{};
     pe::U32 n = 0;
     for (pe::U32 i = 0; i < 64; ++i) {
@@ -48,7 +48,7 @@ TEST(Sym, HashmapGrowthKeepsOffsets) {
     pe::U32 seen = 0;
     for (pe::SymId id = pe::sym_first(tab); !pe::sym_none(id); id = pe::sym_next(tab, id)) ++seen;
     EXPECT_EQ(seen, n);
-    pe::arena_destroy(&arena);
+    pe::arena_close(arena);
 }
 
 TEST(AstIr, TypecheckWithoutIrThenGen) {

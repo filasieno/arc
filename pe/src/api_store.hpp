@@ -1,5 +1,6 @@
 #pragma once
 #include "pe/api.hpp"
+#include "mem_store.hpp"
 #include "ast_store.hpp"
 #include "cesk_store.hpp"
 #include "env_store.hpp"
@@ -25,7 +26,7 @@ struct ArcState {
     Program residual;
     Cesk cesk;
     Printer printer;
-    U8* name_bt;
+    SymCol* name_bt;
     U8* slot_div;
     U8* stmt_div;
     U8* param_div;

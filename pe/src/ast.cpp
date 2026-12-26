@@ -305,25 +305,25 @@ static Bool slot_instance_ok(Ast* ast, AstSlotId slot, AstExprId instance, const
 }
 
 static Status type_expr(Ast* ast, AstExprId expr, const NameTab* tab, ParseError* error) noexcept {
-    AstExprList stack{};
-    IdBitSet seen{};
-    if (ast_expr_list_init(&stack, ast) != Status::Ok || ast_expr_bits_init(&seen, ast) != Status::Ok) return Status::Full;
-    if (!ast_expr_none(expr) && ast_expr_list_push(&stack, expr) != Status::Ok) return Status::Full;
-    while (!ast_expr_list_empty(&stack)) {
-        AstExprId at = ast_expr_list_peek(&stack);
+    AstExprList* stack = ast_expr_list_alloc(ast->arena);
+    IdBitSet* seen = id_bitset_alloc(ast->arena);
+    if (ast_expr_list_init(stack, ast) != Status::Ok || ast_expr_bits_init(seen, ast) != Status::Ok) return Status::Full;
+    if (!ast_expr_none(expr) && ast_expr_list_push(stack, expr) != Status::Ok) return Status::Full;
+    while (!ast_expr_list_empty(stack)) {
+        AstExprId at = ast_expr_list_peek(stack);
         if (!ast_expr_live(ast, at)) {
             ast_error(error, "unknown value");
             return Status::Parse;
         }
         U8 op = ast_expr_op(ast, at);
-        if ((expr_is_bin(op) || expr_is_unary(op) || expr_is_cast(op) || expr_is_sizeof(op) || expr_is_comma(op) || op == static_cast<U8>(ExprOp::Select) || op == static_cast<U8>(ExprOp::Slot)) && !ast_expr_bits_marked(&seen, at)) {
-            ast_expr_bits_mark(&seen, at);
-            if (ast_expr_live(ast, ast_expr_a(ast, at)) && ast_expr_list_push(&stack, ast_expr_a(ast, at)) != Status::Ok) return Status::Full;
-            if (ast_expr_live(ast, ast_expr_b(ast, at)) && ast_expr_list_push(&stack, ast_expr_b(ast, at)) != Status::Ok) return Status::Full;
-            if (op == static_cast<U8>(ExprOp::Select) && ast_expr_live(ast, ast_expr_select_alt(ast, at)) && ast_expr_list_push(&stack, ast_expr_select_alt(ast, at)) != Status::Ok) return Status::Full;
+        if ((expr_is_bin(op) || expr_is_unary(op) || expr_is_cast(op) || expr_is_sizeof(op) || expr_is_comma(op) || op == static_cast<U8>(ExprOp::Select) || op == static_cast<U8>(ExprOp::Slot)) && !ast_expr_bits_marked(seen, at)) {
+            ast_expr_bits_mark(seen, at);
+            if (ast_expr_live(ast, ast_expr_a(ast, at)) && ast_expr_list_push(stack, ast_expr_a(ast, at)) != Status::Ok) return Status::Full;
+            if (ast_expr_live(ast, ast_expr_b(ast, at)) && ast_expr_list_push(stack, ast_expr_b(ast, at)) != Status::Ok) return Status::Full;
+            if (op == static_cast<U8>(ExprOp::Select) && ast_expr_live(ast, ast_expr_select_alt(ast, at)) && ast_expr_list_push(stack, ast_expr_select_alt(ast, at)) != Status::Ok) return Status::Full;
             continue;
         }
-        ast_expr_list_pop(&stack);
+        ast_expr_list_pop(stack);
         if (op == static_cast<U8>(ExprOp::Buf)) {
             if (!ast_buf_live(ast, ast_expr_buf(ast, at))) {
                 ast_error(error, "unknown buffer");
@@ -486,12 +486,12 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
             tab.cls[tab.count] = ast_param_type(ast, p) == static_cast<U8>(AstType::Frame) ? ast_param_class(ast, p) : AstClassId{};
             tab.count += 1;
         }
-        IdBitSet unit_seen{};
-        AstStmtList unit_stack{};
-        if (ast_stmt_bits_init(&unit_seen, ast) != Status::Ok || ast_stmt_list_init(&unit_stack, ast) != Status::Ok) return Status::Full;
-        if (push_stmt(ast, &unit_stack, &unit_seen, entry) != Status::Ok) return Status::Full;
-        while (!ast_stmt_list_empty(&unit_stack)) {
-            AstStmtId s = ast_stmt_list_pop(&unit_stack);
+        IdBitSet* unit_seen = id_bitset_alloc(ast->arena);
+        AstStmtList* unit_stack = ast_stmt_list_alloc(ast->arena);
+        if (ast_stmt_bits_init(unit_seen, ast) != Status::Ok || ast_stmt_list_init(unit_stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, unit_stack, unit_seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(unit_stack)) {
+            AstStmtId s = ast_stmt_list_pop(unit_stack);
             if (!ast_stmt_live(ast, s)) continue;
             U8 sop = ast_stmt_op(ast, s);
             if (!sym_none(ast_stmt_dst(ast, s)) && sop != static_cast<U8>(AstStmtOp::Label) && sop != static_cast<U8>(AstStmtOp::Store)) {
@@ -505,22 +505,22 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                 tab.count += 1;
             }
             if (sop == static_cast<U8>(AstStmtOp::If)) {
-                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_b_stmt(ast, s)) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_c_stmt(ast, s)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, ast_stmt_b_stmt(ast, s)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, ast_stmt_c_stmt(ast, s)) != Status::Ok) return Status::Full;
             } else if (sop == static_cast<U8>(AstStmtOp::Jmp)) {
-                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, s))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, s))) != Status::Ok) return Status::Full;
             } else if (sop == static_cast<U8>(AstStmtOp::Br)) {
-                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, s))) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, s))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, s))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, s))) != Status::Ok) return Status::Full;
             }
-            if (!ast_stmt_none(ast_stmt_next(ast, s)) && push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_next(ast, s)) != Status::Ok) return Status::Full;
+            if (!ast_stmt_none(ast_stmt_next(ast, s)) && push_stmt(ast, unit_stack, unit_seen, ast_stmt_next(ast, s)) != Status::Ok) return Status::Full;
         }
-        IdBitSet seen{};
-        AstStmtList stack{};
-        if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
-        if (push_stmt(ast, &stack, &seen, entry) != Status::Ok) return Status::Full;
-        while (!ast_stmt_list_empty(&stack)) {
-            AstStmtId pc = ast_stmt_list_pop(&stack);
+        IdBitSet* seen = id_bitset_alloc(ast->arena);
+        AstStmtList* stack = ast_stmt_list_alloc(ast->arena);
+        if (ast_stmt_bits_init(seen, ast) != Status::Ok || ast_stmt_list_init(stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, stack, seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(stack)) {
+            AstStmtId pc = ast_stmt_list_pop(stack);
             if (!ast_stmt_live(ast, pc)) continue;
             U8 op = ast_stmt_op(ast, pc);
             if (op == static_cast<U8>(AstStmtOp::Let) || op == static_cast<U8>(AstStmtOp::Store) || op == static_cast<U8>(AstStmtOp::Halt) || op == static_cast<U8>(AstStmtOp::Return) || op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br) || op == static_cast<U8>(AstStmtOp::TailFrame) || op == static_cast<U8>(AstStmtOp::BufAlloc) || op == static_cast<U8>(AstStmtOp::BufRealloc)) {
@@ -673,15 +673,15 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                 }
             }
             if (op == static_cast<U8>(AstStmtOp::If)) {
-                if (push_stmt(ast, &stack, &seen, ast_stmt_b_stmt(ast, pc)) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &stack, &seen, ast_stmt_c_stmt(ast, pc)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, ast_stmt_b_stmt(ast, pc)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, ast_stmt_c_stmt(ast, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(AstStmtOp::Jmp)) {
-                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(AstStmtOp::Br)) {
-                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, pc))) != Status::Ok) return Status::Full;
             }
-            if (!ast_stmt_none(ast_stmt_next(ast, pc)) && push_stmt(ast, &stack, &seen, ast_stmt_next(ast, pc)) != Status::Ok) return Status::Full;
+            if (!ast_stmt_none(ast_stmt_next(ast, pc)) && push_stmt(ast, stack, seen, ast_stmt_next(ast, pc)) != Status::Ok) return Status::Full;
         }
     }
 
@@ -700,12 +700,12 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
             tab.cls[tab.count] = ast_param_type(ast, p) == static_cast<U8>(AstType::Frame) ? ast_param_class(ast, p) : AstClassId{};
             tab.count += 1;
         }
-        IdBitSet unit_seen{};
-        AstStmtList unit_stack{};
-        if (ast_stmt_bits_init(&unit_seen, ast) != Status::Ok || ast_stmt_list_init(&unit_stack, ast) != Status::Ok) return Status::Full;
-        if (push_stmt(ast, &unit_stack, &unit_seen, entry) != Status::Ok) return Status::Full;
-        while (!ast_stmt_list_empty(&unit_stack)) {
-            AstStmtId stmt = ast_stmt_list_pop(&unit_stack);
+        IdBitSet* unit_seen = id_bitset_alloc(ast->arena);
+        AstStmtList* unit_stack = ast_stmt_list_alloc(ast->arena);
+        if (ast_stmt_bits_init(unit_seen, ast) != Status::Ok || ast_stmt_list_init(unit_stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, unit_stack, unit_seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(unit_stack)) {
+            AstStmtId stmt = ast_stmt_list_pop(unit_stack);
             if (!ast_stmt_live(ast, stmt)) continue;
             U8 sop = ast_stmt_op(ast, stmt);
             if (!sym_none(ast_stmt_dst(ast, stmt)) && sop != static_cast<U8>(AstStmtOp::Label) && sop != static_cast<U8>(AstStmtOp::Store)) {
@@ -719,22 +719,22 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                 tab.count += 1;
             }
             if (sop == static_cast<U8>(AstStmtOp::If)) {
-                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_b_stmt(ast, stmt)) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_c_stmt(ast, stmt)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, ast_stmt_b_stmt(ast, stmt)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, ast_stmt_c_stmt(ast, stmt)) != Status::Ok) return Status::Full;
             } else if (sop == static_cast<U8>(AstStmtOp::Jmp)) {
-                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, stmt))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, stmt))) != Status::Ok) return Status::Full;
             } else if (sop == static_cast<U8>(AstStmtOp::Br)) {
-                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, stmt))) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &unit_stack, &unit_seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, stmt))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, stmt))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, unit_stack, unit_seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, stmt))) != Status::Ok) return Status::Full;
             }
-            if (!ast_stmt_none(ast_stmt_next(ast, stmt)) && push_stmt(ast, &unit_stack, &unit_seen, ast_stmt_next(ast, stmt)) != Status::Ok) return Status::Full;
+            if (!ast_stmt_none(ast_stmt_next(ast, stmt)) && push_stmt(ast, unit_stack, unit_seen, ast_stmt_next(ast, stmt)) != Status::Ok) return Status::Full;
         }
-        IdBitSet seen{};
-        AstStmtList stack{};
-        if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
-        if (push_stmt(ast, &stack, &seen, entry) != Status::Ok) return Status::Full;
-        while (!ast_stmt_list_empty(&stack)) {
-            AstStmtId pc = ast_stmt_list_pop(&stack);
+        IdBitSet* seen = id_bitset_alloc(ast->arena);
+        AstStmtList* stack = ast_stmt_list_alloc(ast->arena);
+        if (ast_stmt_bits_init(seen, ast) != Status::Ok || ast_stmt_list_init(stack, ast) != Status::Ok) return Status::Full;
+        if (push_stmt(ast, stack, seen, entry) != Status::Ok) return Status::Full;
+        while (!ast_stmt_list_empty(stack)) {
+            AstStmtId pc = ast_stmt_list_pop(stack);
             if (!ast_stmt_live(ast, pc)) continue;
             U8 op = ast_stmt_op(ast, pc);
             if (op == static_cast<U8>(AstStmtOp::Let) || op == static_cast<U8>(AstStmtOp::Store) || op == static_cast<U8>(AstStmtOp::Halt) || op == static_cast<U8>(AstStmtOp::Return) || op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br) || op == static_cast<U8>(AstStmtOp::TailFrame) || op == static_cast<U8>(AstStmtOp::BufAlloc) || op == static_cast<U8>(AstStmtOp::BufRealloc)) {
@@ -887,15 +887,15 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                 }
             }
             if (op == static_cast<U8>(AstStmtOp::If)) {
-                if (push_stmt(ast, &stack, &seen, ast_stmt_b_stmt(ast, pc)) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &stack, &seen, ast_stmt_c_stmt(ast, pc)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, ast_stmt_b_stmt(ast, pc)) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, ast_stmt_c_stmt(ast, pc)) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(AstStmtOp::Jmp)) {
-                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
             } else if (op == static_cast<U8>(AstStmtOp::Br)) {
-                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
-                if (push_stmt(ast, &stack, &seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, find_label_stmt(ast, entry, ast_stmt_sym(ast, pc))) != Status::Ok) return Status::Full;
+                if (push_stmt(ast, stack, seen, find_label_stmt(ast, entry, ast_stmt_dst(ast, pc))) != Status::Ok) return Status::Full;
             }
-            if (!ast_stmt_none(ast_stmt_next(ast, pc)) && push_stmt(ast, &stack, &seen, ast_stmt_next(ast, pc)) != Status::Ok) return Status::Full;
+            if (!ast_stmt_none(ast_stmt_next(ast, pc)) && push_stmt(ast, stack, seen, ast_stmt_next(ast, pc)) != Status::Ok) return Status::Full;
         }
     }
 

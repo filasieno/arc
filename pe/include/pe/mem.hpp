@@ -4,33 +4,17 @@
 
 namespace pe {
 
-struct Chunk {
-    U8* ptr;
-    Size cap;
-    Size used;
-    Chunk* next;
-};
+struct Arena;
+struct Table;
 
-struct Arena {
-    Chunk* head;
-    Chunk* current;
-};
-
-struct Table {
-    Arena* arena;
-    U8** pages;
-    U32 page_count;
-    U32 page_cap;
-    U32 elem_size;
-    U32 page_elems;
-    U32 count;
-};
-
+Arena* arena_open(Size chunk_bytes) noexcept;
+Void arena_close(Arena* arena) noexcept;
 Status arena_create(Arena* arena, Size chunk_bytes) noexcept;
 Void arena_destroy(Arena* arena) noexcept;
 Void* arena_alloc(Arena* arena, Size bytes, Size align) noexcept;
 Char* arena_dup(Arena* arena, const Char* src, U32 len) noexcept;
 
+Table* table_alloc(Arena* arena) noexcept;
 Status table_init(Table* table, Arena* arena, U32 elem_size, U32 page_elems) noexcept;
 Void* table_at(Table* table, U32 index) noexcept;
 Status table_push(Table* table, const Void* elem) noexcept;
