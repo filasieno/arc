@@ -243,6 +243,24 @@ TEST(EcsVar, RejectsOverflowingEnumShift) {
     EXPECT_EQ(pe::var_set_enum(&vars, id, 0xffffffffu, TestBits::One), pe::Status::BadArg);
 }
 
+TEST(EcsVar, ReusesFreeSlotWhenGrowCannotExpand) {
+    EcsFix fix;
+    pe::VarEntity vars{};
+    ASSERT_EQ(pe::var_init(&vars, &fix.arena), pe::Status::Ok);
+    pe::Id first = pe::var_alloc(&vars);
+    pe::Id second = pe::var_alloc(&vars);
+    ASSERT_FALSE(pe::is_invalid(first));
+    ASSERT_FALSE(pe::is_invalid(second));
+    ASSERT_EQ(pe::var_free(&vars, first), pe::Status::Ok);
+    vars.ids.count = 8388608u;
+    vars.ids.cap = 8388608u;
+    vars.cap = 8388608u;
+    pe::Id reused = pe::var_alloc(&vars);
+    EXPECT_FALSE(pe::is_invalid(reused));
+    EXPECT_EQ(pe::id_index(reused), pe::id_index(first));
+    EXPECT_TRUE(pe::var_live(&vars, reused));
+}
+
 TEST(EcsVar, FreeClearsRecord) {
     EcsFix fix;
     pe::VarEntity vars{};

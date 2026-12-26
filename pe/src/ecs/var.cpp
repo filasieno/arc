@@ -39,7 +39,7 @@ Status var_grow(VarEntity* entity, U32 new_cap) noexcept {
 
 Id var_alloc(VarEntity* entity) noexcept {
     if (entity == nullptr) return Id{};
-    if (entity->ids.count >= entity->cap) {
+    if (entity->ids.free == id_index_none() && entity->ids.count >= entity->cap) {
         if (var_grow(entity, entity_next_cap(entity->cap)) != Status::Ok) return Id{};
     }
     Id id = entity_alloc(&entity->ids);
