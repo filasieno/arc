@@ -1,0 +1,41 @@
+{
+  "name": "Multiple lines",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "ABCDE\nFGHIJ\nKLMNO\n"
+    },
+    {
+      "op": "lineCount",
+      "id": 1,
+      "expect": {
+        "ok": true,
+        "lineCount": 4
+      }
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 3,
+      "character": 0,
+      "expect": {
+        "ok": true,
+        "offset": 18
+      }
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 18,
+      "expect": {
+        "ok": true,
+        "line": 3,
+        "character": 0
+      }
+    }
+  ]
+}

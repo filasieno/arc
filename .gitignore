@@ -4,6 +4,9 @@ result
 result-*
 result-dev
 pe/src/*.o
+textdoc/build
+textdoc/oracle/node_modules
+textdoc/src/*.o
 
 # dots
 .config.mk

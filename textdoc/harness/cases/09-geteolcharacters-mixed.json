@@ -1,0 +1,40 @@
+{
+  "name": "getEOLCharacters mixed",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "ABCDE\nFGHIJ\r\nKLMNO\rPQRST"
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 0,
+      "expect": {
+        "ok": true,
+        "eol": "\n"
+      }
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 1,
+      "expect": {
+        "ok": true,
+        "eol": "\r\n"
+      }
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 2,
+      "expect": {
+        "ok": true,
+        "eol": "\r"
+      }
+    }
+  ]
+}

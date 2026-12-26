@@ -1,0 +1,8 @@
+{
+  "name": "textdoc-oracle",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "vscode-languageserver-textdocument": "1.0.16"
+  }
+}
