@@ -193,7 +193,7 @@ static void fill_line_starts(Store* store, Record* rec) {
             else i += 1;
             rec->line_starts[rec->line_count++] = (U32)i;
         } else {
-            i += utf8_seq_len(rec->data[i]);
+            i += utf8_is_wtf8_surrogate(rec->data, i, rec->bytes) ? 3 : utf8_seq_len(rec->data[i]);
         }
     }
 }
@@ -333,7 +333,7 @@ static U32 piece_lf(const U8* s, U32 start, U32 end) {
             if (s[i] == '\r' && i + 1 < end && s[i + 1] == '\n') i += 2;
             else i += 1;
         } else {
-            i += utf8_seq_len(s[i]);
+            i += utf8_is_wtf8_surrogate(s, i, end) ? 3 : utf8_seq_len(s[i]);
         }
     }
     return lf;
@@ -616,7 +616,7 @@ static void scan_piece_lines(Store* store, const Piece* pieces, U32 piece_count,
                 lc++;
             } else {
                 U32 w = utf8_unit_width(rec->data, i, end);
-                U32 len = utf8_seq_len(c);
+                U32 len = utf8_is_wtf8_surrogate(rec->data, i, end) ? 3 : utf8_seq_len(c);
                 if (i + len > end) len = 1;
                 content += w;
                 units += w;
@@ -1121,44 +1121,15 @@ bool store_change_range(ArcState* state, TextDocId id, Version version, Range ra
     }
     U8* decoded = (U8*)arena_alloc(store->arena, bytes * 3 + 4, 1);
     U64 ins = utf8_decode_replace(text, bytes, decoded, bytes * 3 + 4);
-    U64 new_bytes = ver->bytes; // recomputed after piece build
-    (void)new_bytes;
-    U32 cap = (U32)(ver->bytes + ins + ver->line_count + 16);
-    Piece* pieces = (Piece*)arena_alloc(store->arena, sizeof(Piece) * cap, 8);
-    Piece* split = (Piece*)arena_alloc(store->arena, sizeof(Piece) * (cap + 4), 8);
-    U32 count = load_pieces(store, ver, pieces);
-    count = split_pieces_at(store, pieces, count, (U64)start_u, split);
-    count = split_pieces_at(store, split, count, (U64)end_u, pieces);
-    Piece* next = (Piece*)arena_alloc(store->arena, sizeof(Piece) * (count + 8), 8);
-    U32 n = 0;
-    U64 seen = 0;
-    for (U32 i = 0; i < count; i++) {
-        if (seen + pieces[i].unit_len <= (U64)start_u || seen >= (U64)end_u) next[n++] = pieces[i];
-        seen += pieces[i].unit_len;
-    }
-    if (ins > 0) {
-        RecordId rec = alloc_record(store, decoded, ins, version);
-        Piece inserted = make_piece(store, rec, 0, (U32)ins);
-        Piece* with = (Piece*)arena_alloc(store->arena, sizeof(Piece) * (n + 2), 8);
-        U32 w = 0;
-        U64 acc = 0;
-        U8 placed = 0;
-        for (U32 i = 0; i < n; i++) {
-            if (!placed && acc >= (U64)start_u) {
-                with[w++] = inserted;
-                placed = 1;
-            }
-            with[w++] = next[i];
-            acc += next[i].unit_len;
-        }
-        if (!placed) with[w++] = inserted;
-        next = with;
-        n = w;
-    }
+    U8* cur = (U8*)arena_alloc(temp_arena(store), ver->bytes + 1, 1);
+    U64 cur_bytes = materialize_ver(store, ver, cur, ver->bytes + 1);
+    U64 out_cap = (ver->units + utf16_units(decoded, ins) + 2) * 3 + 4;
+    U8* next = (U8*)arena_alloc(store->arena, out_cap, 1);
+    U64 next_bytes = utf16_replace_wtf8(cur, cur_bytes, (U64)start_u, (U64)end_u, decoded, ins, next, out_cap);
     add_report(store, EditReport{range, (U64)(end_u - start_u), utf16_units(decoded, ins), 0});
     NodeId old_piece = ver->form == DocForm::Tree ? ver->piece_root : NodeId{0};
     NodeId old_line = ver->form == DocForm::Tree ? ver->line_root : NodeId{0};
-    return publish_pieces(store, doc, version, next, n, old_piece, old_line, ver->form == DocForm::Tree);
+    return publish_text(store, doc, version, next, next_bytes, old_piece, old_line, ver->form == DocForm::Tree);
 }
 
 bool store_close(ArcState* state, TextDocId id) {
@@ -1207,12 +1178,7 @@ U64 store_get_text_range(ArcState* state, TextDocId id, Range range, U8* out, U6
         start_u = end_u;
         end_u = tmp;
     }
-    U64 start_b = utf16_to_byte(cur, cur_bytes, (U64)start_u);
-    U64 end_b = utf16_to_byte(cur, cur_bytes, (U64)end_u);
-    U64 n = end_b - start_b;
-    if (n > cap) n = cap;
-    memcpy(out, cur + start_b, n);
-    return n;
+    return utf16_encode_wtf8(cur, cur_bytes, (U64)start_u, (U64)end_u, out, cap);
 }
 
 Position store_position_at(ArcState* state, TextDocId id, I64 offset) {
@@ -1509,7 +1475,7 @@ bool store_stats(ArcState* state, TextDocId id, StoreStats* stats) {
             }
         } else {
             U32 w = utf8_unit_width(text, i, n);
-            U32 len = utf8_seq_len(text[i]);
+            U32 len = utf8_is_wtf8_surrogate(text, i, n) ? 3 : utf8_seq_len(text[i]);
             if (i + len > n) len = 1;
             content += w;
             i += len;

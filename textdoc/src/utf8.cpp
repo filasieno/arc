@@ -91,10 +91,19 @@ U64 utf16_units(const U8* s, U64 n) {
             len = 2;
             cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
         }
+        if (c == 0xED && i + 2 < n && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF) {
+            units += 1;
+            i += 3;
+            continue;
+        }
         units += (cp >= 0x10000) ? 2 : 1;
         i += len;
     }
     return units;
+}
+
+U8 utf8_is_wtf8_surrogate(const U8* s, U64 i, U64 n) {
+    return i + 2 < n && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && (s[i + 2] & 0xC0) == 0x80;
 }
 
 U32 utf8_seq_len(U8 c) {
@@ -108,6 +117,7 @@ U32 utf8_unit_width(const U8* s, U64 i, U64 n) {
     if (i >= n) return 0;
     U32 len = utf8_seq_len(s[i]);
     if (i + len > n) len = 1;
+    if (utf8_is_wtf8_surrogate(s, i, n)) return 1;
     return len == 4 ? 2 : 1;
 }
 
@@ -148,12 +158,86 @@ U64 utf16_to_byte(const U8* s, U64 n, U64 units) {
             len = 2;
             cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
         }
-        U32 add = (cp >= 0x10000) ? 2 : 1;
+        U32 add = 1;
+        if (utf8_is_wtf8_surrogate(s, i, n)) len = 3;
+        else if (cp >= 0x10000) add = 2;
         if (seen + add > units) return i;
         seen += add;
         i += len;
     }
     return i;
+}
+
+static U32 read_cp(const U8* s, U64 i, U64 n, U32* len) {
+    U8 c = s[i];
+    if (utf8_is_wtf8_surrogate(s, i, n)) {
+        *len = 3;
+        return 0xD800 + (((s[i + 1] & 0x3F) - 0x20) << 6) + (s[i + 2] & 0x3F);
+    }
+    *len = utf8_seq_len(c);
+    if (i + *len > n) {
+        *len = 1;
+        return c;
+    }
+    if (*len == 1) return c;
+    if (*len == 2) return ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
+    if (*len == 3) return ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+    return ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
+}
+
+static U64 write_unit(U32 unit, U8* out, U64 cap, U64 o) {
+    if (unit < 0x80) {
+        if (o + 1 > cap) return o;
+        out[o++] = (U8)unit;
+    } else if (unit < 0x800) {
+        if (o + 2 > cap) return o;
+        out[o++] = (U8)(0xC0 | (unit >> 6));
+        out[o++] = (U8)(0x80 | (unit & 0x3F));
+    } else if (unit >= 0xD800 && unit <= 0xDFFF) {
+        if (o + 3 > cap) return o;
+        out[o++] = 0xED;
+        out[o++] = (U8)(0x80 | ((unit >> 6) & 0x3F));
+        out[o++] = (U8)(0x80 | (unit & 0x3F));
+    } else {
+        if (o + 3 > cap) return o;
+        out[o++] = (U8)(0xE0 | (unit >> 12));
+        out[o++] = (U8)(0x80 | ((unit >> 6) & 0x3F));
+        out[o++] = (U8)(0x80 | (unit & 0x3F));
+    }
+    return o;
+}
+
+static U64 append_units_range(const U8* s, U64 n, U64 start_unit, U64 end_unit, U8* out, U64 cap, U64 o) {
+    U64 seen = 0;
+    U64 i = 0;
+    while (i < n && seen < end_unit) {
+        U32 len = 1;
+        U32 cp = read_cp(s, i, n, &len);
+        if (cp >= 0x10000) {
+            U32 hi = 0xD800 + ((cp - 0x10000) >> 10);
+            U32 lo = 0xDC00 + ((cp - 0x10000) & 0x3FF);
+            if (seen >= start_unit && seen < end_unit) o = write_unit(hi, out, cap, o);
+            seen++;
+            if (seen >= start_unit && seen < end_unit) o = write_unit(lo, out, cap, o);
+            seen++;
+        } else {
+            if (seen >= start_unit && seen < end_unit) o = write_unit(cp, out, cap, o);
+            seen++;
+        }
+        i += len;
+    }
+    return o;
+}
+
+U64 utf16_encode_wtf8(const U8* s, U64 n, U64 start_unit, U64 end_unit, U8* out, U64 cap) {
+    return append_units_range(s, n, start_unit, end_unit, out, cap, 0);
+}
+
+U64 utf16_replace_wtf8(const U8* s, U64 n, U64 start_unit, U64 end_unit, const U8* ins, U64 ins_n, U8* out, U64 cap) {
+    U64 o = append_units_range(s, n, 0, start_unit, out, cap, 0);
+    for (U64 i = 0; i < ins_n && o < cap; i++) out[o++] = ins[i];
+    U64 total = utf16_units(s, n);
+    return append_units_range(s, n, end_unit, total, out, cap, o);
 }
 
 }
