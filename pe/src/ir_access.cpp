@@ -298,5 +298,6 @@ Void program_mark_slots_indexed(Program* program) noexcept { if (program != null
 Bool program_slots_indexed(const Program* program) noexcept { return program != nullptr && program->slots_indexed != 0; }
 SymTab* program_syms(const Program* program) noexcept { return program == nullptr ? nullptr : program->syms; }
 Arena* program_arena(const Program* program) noexcept { return program == nullptr ? nullptr : program->arena; }
+U8* program_stmt_bt_col(Program* program) noexcept { return program == nullptr ? nullptr : program->stmt_bt; }
 
 } // namespace pe

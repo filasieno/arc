@@ -104,8 +104,8 @@ static U8 ir_kind(U8 ast_kind) noexcept {
 
 
 static SymId intern_text(Program* program, const Char* text, U32 len) noexcept {
-    if (program == nullptr || program->syms == nullptr) return SymId{0xffffffffu};
-    return sym_intern(program->syms, text, len);
+    if (program == nullptr || program_syms(program) == nullptr) return SymId{0xffffffffu};
+    return sym_intern(program_syms(program), text, len);
 }
 
 static Void type_error(ParseError* error, const Char* msg) noexcept {
@@ -134,9 +134,9 @@ static SymId fresh_named(Program* program, Char a, Char b, U32* seq) noexcept {
             n /= 10u;
         }
         while (t != 0) buf[p++] = tmp[--t];
-        U32 mark = program->syms == nullptr ? 0 : program->syms->sym_count;
+        U32 mark = program_syms(program) == nullptr ? 0 : program_syms(program)->sym_count;
         SymId id = intern_text(program, buf, p);
-        if (!sym_none(id) && program->syms != nullptr && program->syms->sym_count > mark) return id;
+        if (!sym_none(id) && program_syms(program) != nullptr && program_syms(program)->sym_count > mark) return id;
     }
 }
 
@@ -159,11 +159,11 @@ static IrAtomId atom_map_get(const IrAtomId* map, AstExprId expr) noexcept {
 static Void atom_map_set(IrAtomId* map, AstExprId expr, IrAtomId atom) noexcept { ast_expr_store(map, sizeof(IrAtomId), expr, &atom); }
 
 static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId* head, IrStmtId* tail, U32* seq) noexcept {
-    AstExprId* stack = static_cast<AstExprId*>(arena_alloc(ast->arena, sizeof(AstExprId) * (ast->expr_count + 1u), 4));
-    IrAtomId* atom = static_cast<IrAtomId*>(arena_alloc(ast->arena, sizeof(IrAtomId) * (ast->expr_count + 1u), 4));
-    U8* seen = static_cast<U8*>(arena_alloc(ast->arena, ast->expr_count + 1u, 1));
+    AstExprId* stack = static_cast<AstExprId*>(arena_alloc(ast_arena(ast), sizeof(AstExprId) * (ast_expr_count(ast) + 1u), 4));
+    IrAtomId* atom = static_cast<IrAtomId*>(arena_alloc(ast_arena(ast), sizeof(IrAtomId) * (ast_expr_count(ast) + 1u), 4));
+    U8* seen = static_cast<U8*>(arena_alloc(ast_arena(ast), ast_expr_count(ast) + 1u, 1));
     if (stack == nullptr || atom == nullptr || seen == nullptr) return IrAtomId{};
-    mem_set(seen, 0, ast->expr_count);
+    mem_set(seen, 0, ast_expr_count(ast));
     for (AstExprId e = ast_expr_first(ast); !ast_expr_none(e); e = ast_next_expr(ast, e)) atom_map_set(atom, e, IrAtomId{});
     U32 sp = 0;
     stack[sp++] = expr;
@@ -334,8 +334,8 @@ static Void stmt_map_set(IrStmtId* map, AstStmtId stmt, IrStmtId ir) noexcept { 
 
 static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
     if (ast == nullptr || program == nullptr) return Status::BadArg;
-    IrStmtId* map = static_cast<IrStmtId*>(arena_alloc(ast->arena, sizeof(IrStmtId) * (ast->stmt_count + 1u), 4));
-    IrStmtId* body = static_cast<IrStmtId*>(arena_alloc(ast->arena, sizeof(IrStmtId) * (ast->stmt_count + 1u), 4));
+    IrStmtId* map = static_cast<IrStmtId*>(arena_alloc(ast_arena(ast), sizeof(IrStmtId) * (ast_stmt_count(ast) + 1u), 4));
+    IrStmtId* body = static_cast<IrStmtId*>(arena_alloc(ast_arena(ast), sizeof(IrStmtId) * (ast_stmt_count(ast) + 1u), 4));
     if (map == nullptr || body == nullptr) return Status::Full;
     U32 seq = 0;
     for (AstStmtId i = ast_stmt_first(ast); !ast_stmt_none(i); i = ast_next_stmt(ast, i)) {
@@ -404,10 +404,10 @@ static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
 }
 
 static IrStmtId find_unit_label(const Program* program, IrStmtId entry, SymId name) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program->arena, sizeof(IrStmtId) * (program->stmt_count + 1u), 4));
+    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     if (seen == nullptr || stack == nullptr) return IrStmtId{};
-    mem_set(seen, 0, program->stmt_count);
+    mem_set(seen, 0, ir_stmt_count(program));
     U32 sp = 0;
     if (!ir_stmt_none(entry)) stack[sp++] = entry;
     IrStmtId found = IrStmtId{};
@@ -423,16 +423,16 @@ static IrStmtId find_unit_label(const Program* program, IrStmtId entry, SymId na
         if (op == static_cast<U8>(StmtOp::If)) {
             IrStmtId then_pc = ir_stmt_b_stmt(program, pc);
             IrStmtId else_pc = ir_stmt_c_stmt(program, pc);
-            if (ir_stmt_live(program, then_pc) && !ir_stmt_marked(seen, then_pc) && sp < program->stmt_count + 1u) stack[sp++] = then_pc;
-            if (ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < program->stmt_count + 1u) stack[sp++] = else_pc;
+            if (ir_stmt_live(program, then_pc) && !ir_stmt_marked(seen, then_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = then_pc;
+            if (ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = else_pc;
         } else if ((op == static_cast<U8>(StmtOp::Br) || op == static_cast<U8>(StmtOp::Jmp)) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && ir_stmt_op(program, ir_stmt_b_stmt(program, pc)) == static_cast<U8>(StmtOp::Label)) {
             IrStmtId then_pc = ir_stmt_b_stmt(program, pc);
-            if (!ir_stmt_marked(seen, then_pc) && sp < program->stmt_count + 1u) stack[sp++] = then_pc;
+            if (!ir_stmt_marked(seen, then_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = then_pc;
             IrStmtId else_pc = ir_stmt_c_stmt(program, pc);
-            if (op == static_cast<U8>(StmtOp::Br) && ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < program->stmt_count + 1u) stack[sp++] = else_pc;
+            if (op == static_cast<U8>(StmtOp::Br) && ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = else_pc;
         }
         IrStmtId next = ir_stmt_next(program, pc);
-        if (!ir_stmt_none(next) && ir_stmt_live(program, next) && !ir_stmt_marked(seen, next) && sp < program->stmt_count + 1u) stack[sp++] = next;
+        if (!ir_stmt_none(next) && ir_stmt_live(program, next) && !ir_stmt_marked(seen, next) && sp < ir_stmt_count(program) + 1u) stack[sp++] = next;
     }
     return found;
 }
@@ -484,10 +484,10 @@ static Status resolve_calls(Program* program, ParseError* error) noexcept {
 }
 
 static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* error) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program->arena, sizeof(IrStmtId) * (program->stmt_count + 1u), 4));
+    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     if (seen == nullptr || stack == nullptr) return Status::Full;
-    mem_set(seen, 0, program->stmt_count);
+    mem_set(seen, 0, ir_stmt_count(program));
     U32 sp = 0;
     if (!ir_stmt_none(entry)) stack[sp++] = entry;
     while (sp != 0) {
@@ -505,7 +505,7 @@ static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* 
                 return Status::Parse;
             }
             ir_set_stmt_b_stmt(program, pc, target);
-            if (ir_stmt_live(program, target) && !ir_stmt_marked(seen, target) && sp < program->stmt_count + 1u) stack[sp++] = target;
+            if (ir_stmt_live(program, target) && !ir_stmt_marked(seen, target) && sp < ir_stmt_count(program) + 1u) stack[sp++] = target;
         } else if (op == static_cast<U8>(StmtOp::Br)) {
             IrStmtId then_pc = IrStmtId{};
             IrStmtId else_pc = IrStmtId{};
@@ -526,8 +526,8 @@ static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* 
             }
             ir_set_stmt_b_stmt(program, pc, then_pc);
             ir_set_stmt_c_stmt(program, pc, else_pc);
-            if (ir_stmt_live(program, then_pc) && !ir_stmt_marked(seen, then_pc) && sp < program->stmt_count + 1u) stack[sp++] = then_pc;
-            if (ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < program->stmt_count + 1u) stack[sp++] = else_pc;
+            if (ir_stmt_live(program, then_pc) && !ir_stmt_marked(seen, then_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = then_pc;
+            if (ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = else_pc;
         } else if (op == static_cast<U8>(StmtOp::Phi)) {
             for (IrArgId at = ir_stmt_arg_first(program, pc); !ir_arg_none(at); at = ir_stmt_arg_next(program, pc, at)) {
                 SymId pred_name = ir_arg_pred_name(program, at);
@@ -535,7 +535,7 @@ static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* 
                 if (!sym_none(pred_name)) {
                     pred = find_unit_label(program, entry, pred_name);
                     if (ir_stmt_none(pred)) {
-                        if (program->syms == nullptr || !sym_is(program->syms, pred_name, "entry", 5)) {
+                        if (program_syms(program) == nullptr || !sym_is(program_syms(program), pred_name, "entry", 5)) {
                             type_error(error, "unknown phi predecessor");
                             return Status::Parse;
                         }
@@ -547,11 +547,11 @@ static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* 
         if (op == static_cast<U8>(StmtOp::If)) {
             IrStmtId then_pc = ir_stmt_b_stmt(program, pc);
             IrStmtId else_pc = ir_stmt_c_stmt(program, pc);
-            if (ir_stmt_live(program, then_pc) && !ir_stmt_marked(seen, then_pc) && sp < program->stmt_count + 1u) stack[sp++] = then_pc;
-            if (ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < program->stmt_count + 1u) stack[sp++] = else_pc;
+            if (ir_stmt_live(program, then_pc) && !ir_stmt_marked(seen, then_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = then_pc;
+            if (ir_stmt_live(program, else_pc) && !ir_stmt_marked(seen, else_pc) && sp < ir_stmt_count(program) + 1u) stack[sp++] = else_pc;
         }
         IrStmtId next = ir_stmt_next(program, pc);
-        if (!ir_stmt_none(next) && ir_stmt_live(program, next) && !ir_stmt_marked(seen, next) && sp < program->stmt_count + 1u) {
+        if (!ir_stmt_none(next) && ir_stmt_live(program, next) && !ir_stmt_marked(seen, next) && sp < ir_stmt_count(program) + 1u) {
             stack[sp++] = next;
         }
     }
@@ -583,9 +583,9 @@ struct TypeEnv {
 static Status type_env_bind(Program* program, TypeEnv* env, SymId name, U8 type) noexcept {
     if (env->count == env->cap) {
         U32 cap = env->cap == 0 ? 8u : env->cap * 2u;
-        SymId* names = static_cast<SymId*>(arena_alloc(program->arena, sizeof(SymId) * cap, 4));
-        U8* types = static_cast<U8*>(arena_alloc(program->arena, cap, 1));
-        IrClassId* classes = static_cast<IrClassId*>(arena_alloc(program->arena, sizeof(IrClassId) * cap, 4));
+        SymId* names = static_cast<SymId*>(arena_alloc(program_arena(program), sizeof(SymId) * cap, 4));
+        U8* types = static_cast<U8*>(arena_alloc(program_arena(program), cap, 1));
+        IrClassId* classes = static_cast<IrClassId*>(arena_alloc(program_arena(program), sizeof(IrClassId) * cap, 4));
         if (names == nullptr || types == nullptr || classes == nullptr) return Status::Full;
         for (U32 i = 0; i < env->count; ++i) {
             names[i] = env->name[i];
@@ -705,7 +705,7 @@ static IrStmtId local_definition(const Program* program, SymId name) noexcept {
 }
 
 static Bool fit_atom(Program* program, const TypeEnv* env, IrAtomId atom, U8 want, U32 depth) noexcept {
-    if (depth > program->stmt_count) return false;
+    if (depth > ir_stmt_count(program)) return false;
     if (atom_assignable(program, env, atom, want)) {
         coerce_literal(program, atom, want);
         return true;
@@ -1069,10 +1069,10 @@ static Status typecheck_one(Program* program, IrStmtId pc, const TypeEnv* env, U
 }
 
 static Status bind_unit_defs(Program* program, IrStmtId entry, TypeEnv* env) noexcept {
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program->arena, sizeof(IrStmtId) * (program->stmt_count + 1u), 4));
+    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
     if (seen == nullptr || stack == nullptr) return Status::Full;
-    mem_set(seen, 0, program->stmt_count);
+    mem_set(seen, 0, ir_stmt_count(program));
     U32 sp = 0;
     if (!ir_stmt_none(entry)) stack[sp++] = entry;
     while (sp != 0) {
@@ -1100,17 +1100,17 @@ static Status bind_unit_defs(Program* program, IrStmtId entry, TypeEnv* env) noe
 }
 
 static Status typecheck_chain(Program* program, IrStmtId pc, const TypeEnv* env, U8 result, ParseError* error) noexcept {
-    IrStmtId* stack_pc = static_cast<IrStmtId*>(arena_alloc(program->arena, sizeof(IrStmtId) * (program->stmt_count + 1u), 4));
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, program->stmt_count + 1u, 1));
+    IrStmtId* stack_pc = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
+    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
     if (stack_pc == nullptr || seen == nullptr) return Status::Full;
-    mem_set(seen, 0, program->stmt_count);
+    mem_set(seen, 0, ir_stmt_count(program));
     U32 sp = 0;
     if (!ir_stmt_none(pc)) stack_pc[sp++] = pc;
     while (sp != 0) {
         --sp;
         IrStmtId at = stack_pc[sp];
         U32 guard = 0;
-        while (!ir_stmt_none(at) && guard++ < program->stmt_count + 1u) {
+        while (!ir_stmt_none(at) && guard++ < ir_stmt_count(program) + 1u) {
             if (!ir_stmt_live(program, at)) {
                 type_error(error, "unknown statement");
                 return Status::Parse;
@@ -1123,7 +1123,7 @@ static Status typecheck_chain(Program* program, IrStmtId pc, const TypeEnv* env,
             Status st = typecheck_one(program, at, env, result, error, &next_a, &next_b, &stop);
             if (st != Status::Ok) return st;
             if (!ir_stmt_none(next_b)) {
-                if (sp >= program->stmt_count) return Status::Full;
+                if (sp >= ir_stmt_count(program)) return Status::Full;
                 stack_pc[sp++] = next_b;
             }
             at = next_a;
@@ -1208,7 +1208,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
     if (ast_slots_indexed(ast)) program_mark_slots_indexed(program);
     ir_set_main_sprite(program, program_find_sprite(program, ast_sprite_name(ast, ast_main_sprite(ast))));
     if (ir_sprite_none(ir_main_sprite(program))) {
-        AstSpriteId main = ast_find_sprite(ast, ast->syms == nullptr ? SymId{0xffffffffu} : sym_find(ast->syms, "main", 4));
+        AstSpriteId main = ast_find_sprite(ast, ast_syms(ast) == nullptr ? SymId{0xffffffffu} : sym_find(ast_syms(ast), "main", 4));
         ir_set_main_sprite(program, program_find_sprite(program, ast_sprite_name(ast, main)));
     }
     return Status::Ok;

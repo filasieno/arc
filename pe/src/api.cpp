@@ -17,7 +17,7 @@ Status arc_open(ArcState* st) noexcept {
     if (sym_init(&st->residual_syms, &st->arena) != Status::Ok) return Status::Full;
     if (scope_init(&st->scopes, &st->arena) != Status::Ok) return Status::Full;
     if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
-    st->ast.names = &st->scopes;
+    ast_set_names(&st->ast, &st->scopes);
     return program_init(&st->program, &st->arena, &st->syms);
 }
 
@@ -38,7 +38,7 @@ Status arc_load(ArcState* st, const Char* src, U32 len) noexcept {
     if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
     if (scope_init(&st->scopes, &st->arena) != Status::Ok) return Status::Full;
     if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
-    st->ast.names = &st->scopes;
+    ast_set_names(&st->ast, &st->scopes);
     if (program_init(&st->program, &st->arena, &st->syms) != Status::Ok) return Status::Full;
     return parse_program(st, copy, flat);
 }

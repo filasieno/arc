@@ -242,4 +242,12 @@ Void ast_expr_map_set(IdMap* map, AstExprId id, const Void* value) noexcept { id
 Void ast_expr_map_get(const IdMap* map, AstExprId id, Void* value) noexcept { id_map_get_raw(map, AstStore::expr(id), value); }
 AstStmtId ast_unit_stmt_first(const Ast* ast, AstStmtId begin) noexcept { return ast_stmt_live(ast, begin) ? begin : AstStmtId{}; }
 AstStmtId ast_unit_stmt_next(const Ast* ast, AstStmtId id) noexcept { return ast_next_stmt(ast, id); }
+Arena* ast_arena(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->arena; }
+SymTab* ast_syms(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->syms; }
+ScopeGraph* ast_names(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->names; }
+Void ast_set_names(Ast* ast, ScopeGraph* names) noexcept { if (ast != nullptr) ast->names = names; }
+U32 ast_stmt_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->stmt_count; }
+U32 ast_expr_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->expr_count; }
+U32 ast_routine_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->routine_count; }
+U32 ast_sprite_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->sprite_count; }
 } // namespace pe

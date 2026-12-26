@@ -567,5 +567,6 @@ Void program_mark_slots_indexed(Program* program) noexcept;
 Bool program_slots_indexed(const Program* program) noexcept;
 SymTab* program_syms(const Program* program) noexcept;
 Arena* program_arena(const Program* program) noexcept;
+U8* program_stmt_bt_col(Program* program) noexcept;
 
 } // namespace pe

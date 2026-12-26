@@ -507,5 +507,13 @@ Void ast_expr_map_set(struct IdMap* map, AstExprId id, const Void* value) noexce
 Void ast_expr_map_get(const struct IdMap* map, AstExprId id, Void* value) noexcept;
 AstStmtId ast_unit_stmt_first(const Ast* ast, AstStmtId begin) noexcept;
 AstStmtId ast_unit_stmt_next(const Ast* ast, AstStmtId id) noexcept;
+Arena* ast_arena(const Ast* ast) noexcept;
+SymTab* ast_syms(const Ast* ast) noexcept;
+ScopeGraph* ast_names(const Ast* ast) noexcept;
+Void ast_set_names(Ast* ast, ScopeGraph* names) noexcept;
+U32 ast_stmt_count(const Ast* ast) noexcept;
+U32 ast_expr_count(const Ast* ast) noexcept;
+U32 ast_routine_count(const Ast* ast) noexcept;
+U32 ast_sprite_count(const Ast* ast) noexcept;
 
 } // namespace pe

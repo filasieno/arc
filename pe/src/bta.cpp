@@ -573,7 +573,7 @@ static Status analyze_unit(Program* program, U32 entry, U32 param_begin, U32 par
         }
         if (routine_bt[routine] != static_cast<U8>(result)) routine_bt[routine] = static_cast<U8>(result);
     }
-    Status lifted = lift_dynamic_joins(program, entry, name_bt, program->stmt_bt);
+    Status lifted = lift_dynamic_joins(program, entry, name_bt, program_stmt_bt_col(program));
     if (lifted != Status::Ok) return lifted;
     return check_static_demands(program, name_bt, slot_bt, unit_reach, error);
 }
@@ -1268,9 +1268,9 @@ static Status program_bta_tables(Program* program, ParseError* error) noexcept {
             }
         }
     }
-    Status finite = mark_finite_and_dead(program, reachable, name_bt, program->stmt_bt);
+    Status finite = mark_finite_and_dead(program, reachable, name_bt, program_stmt_bt_col(program));
     if (finite != Status::Ok) return finite;
-    Status growing = mark_growing_params(program, seen_sprite, param_eff, name_bt, program->stmt_bt);
+    Status growing = mark_growing_params(program, seen_sprite, param_eff, name_bt, program_stmt_bt_col(program));
     if (growing != Status::Ok) return growing;
     for (U32 s = 0; s < ir_sprite_count(program); ++s) {
         if (!seen_sprite[s]) continue;
@@ -1331,14 +1331,14 @@ static Status program_bta_tables(Program* program, ParseError* error) noexcept {
             }
         }
     }
-    Status cong = congruent_division(program, reachable, name_bt, slot_bt, program->stmt_bt, error);
+    Status cong = congruent_division(program, reachable, name_bt, slot_bt, program_stmt_bt_col(program), error);
     if (cong != Status::Ok) return cong;
-    stamp_stmt_flags(program, program->stmt_bt);
-    stamp_call_flags(program, program->stmt_bt, name_bt);
-    cong = congruent_division(program, reachable, name_bt, slot_bt, program->stmt_bt, error);
+    stamp_stmt_flags(program, program_stmt_bt_col(program));
+    stamp_call_flags(program, program_stmt_bt_col(program), name_bt);
+    cong = congruent_division(program, reachable, name_bt, slot_bt, program_stmt_bt_col(program), error);
     if (cong != Status::Ok) return cong;
-    stamp_stmt_flags(program, program->stmt_bt);
-    stamp_call_flags(program, program->stmt_bt, name_bt);
+    stamp_stmt_flags(program, program_stmt_bt_col(program));
+    stamp_call_flags(program, program_stmt_bt_col(program), name_bt);
     return check_static_demands(program, name_bt, slot_bt, reachable, error);
 }
 

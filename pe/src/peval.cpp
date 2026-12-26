@@ -317,20 +317,20 @@ static IrArgId pe_arg_at(const Program* program, IrStmtId stmt, U32 index) noexc
 }
 
 static SymId dst_intern(Program* dst, const Char* text, U32 len) noexcept {
-    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return SymId{0xffffffffu};
-    return sym_intern(dst->syms, text, len);
+    if (dst == nullptr || program_syms(dst) == nullptr || text == nullptr) return SymId{0xffffffffu};
+    return sym_intern(program_syms(dst), text, len);
 }
 
 static SymId dst_find(const Program* dst, const Char* text, U32 len) noexcept {
-    if (dst == nullptr || dst->syms == nullptr || text == nullptr) return SymId{0xffffffffu};
-    return sym_find(dst->syms, text, len);
+    if (dst == nullptr || program_syms(dst) == nullptr || text == nullptr) return SymId{0xffffffffu};
+    return sym_find(program_syms(dst), text, len);
 }
 
 static SymId dst_intern_src(Pe* pe, SymId src_name) noexcept {
     const Program* src = pe->src;
-    if (src == nullptr || src->syms == nullptr || sym_none(src_name)) return SymId{0xffffffffu};
-    if (sym_index(src->syms, src_name) == id_none()) return SymId{0xffffffffu};
-    return dst_intern(pe->dst, sym_text(src->syms, src_name), sym_len(src->syms, src_name));
+    if (src == nullptr || program_syms(src) == nullptr || sym_none(src_name)) return SymId{0xffffffffu};
+    if (sym_index(program_syms(src), src_name) == id_none()) return SymId{0xffffffffu};
+    return dst_intern(pe->dst, sym_text(program_syms(src), src_name), sym_len(program_syms(src), src_name));
 }
 
 static SymId fresh_tmp(Pe* pe) noexcept {
@@ -2686,10 +2686,10 @@ static Void pe_pred_inc(U32* pred, IrStmtId id) noexcept {
 
 static Status compress_residual(Program* program) noexcept {
     if (program == nullptr) return Status::BadArg;
-    U8* seen = static_cast<U8*>(arena_alloc(program->arena, ir_stmt_count(program) + 1u, 1));
-    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program->arena, sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
-    U32* pred = static_cast<U32*>(arena_alloc(program->arena, sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
-    U8* phi_named = static_cast<U8*>(arena_alloc(program->arena, ir_stmt_count(program) + 1u, 1));
+    U8* seen = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
+    IrStmtId* stack = static_cast<IrStmtId*>(arena_alloc(program_arena(program), sizeof(IrStmtId) * (ir_stmt_count(program) + 1u), 4));
+    U32* pred = static_cast<U32*>(arena_alloc(program_arena(program), sizeof(U32) * (ir_stmt_count(program) + 1u), 4));
+    U8* phi_named = static_cast<U8*>(arena_alloc(program_arena(program), ir_stmt_count(program) + 1u, 1));
     if (seen == nullptr || stack == nullptr || pred == nullptr || phi_named == nullptr) return Status::Full;
     for (IrRoutineId routine = ir_routine_first(program); !ir_routine_none(routine); routine = ir_next_routine(program, routine)) {
         IrStmtId entry = ir_routine_entry(program, routine);
