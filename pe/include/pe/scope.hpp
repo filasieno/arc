@@ -105,5 +105,22 @@ inline UseId use_id(U32 idx) noexcept { return UseId{idx}; }
 inline EdgeId edge_id(U32 idx) noexcept { return EdgeId{idx}; }
 inline UnitId unit_id(U32 idx) noexcept { return UnitId{idx}; }
 inline DefTarget def_target(U32 idx) noexcept { return DefTarget{idx}; }
+inline DefTarget def_target_stmt(AstStmtId id) noexcept { return DefTarget{id.idx}; }
+inline DefTarget def_target_param(AstParamId id) noexcept { return DefTarget{id.idx}; }
+inline DefTarget def_target_slot(AstSlotId id) noexcept { return DefTarget{id.idx}; }
+inline DefTarget def_target_class(AstClassId id) noexcept { return DefTarget{id.idx}; }
+inline DefTarget def_target_routine(AstRoutineId id) noexcept { return DefTarget{id.idx}; }
+inline DefTarget def_target_sprite(AstSpriteId id) noexcept { return DefTarget{id.idx}; }
+inline DefTarget def_target_buf(AstBufId id) noexcept { return DefTarget{id.idx}; }
+inline AstStmtId def_target_as_stmt(DefTarget t) noexcept { return AstStmtId{t.idx}; }
+inline AstParamId def_target_as_param(DefTarget t) noexcept { return AstParamId{t.idx}; }
+inline AstSlotId def_target_as_slot(DefTarget t) noexcept { return AstSlotId{t.idx}; }
+inline AstClassId def_target_as_class(DefTarget t) noexcept { return AstClassId{t.idx}; }
+inline UnitId unit_from_routine(AstRoutineId id) noexcept { return UnitId{id.idx}; }
+inline UnitId unit_from_sprite(AstSpriteId id) noexcept { return UnitId{id.idx}; }
+inline AstRoutineId unit_as_routine(UnitId id) noexcept { return AstRoutineId{id.idx}; }
+inline AstSpriteId unit_as_sprite(UnitId id) noexcept { return AstSpriteId{id.idx}; }
+inline Bool scope_live(const ScopeGraph* graph, ScopeId id) noexcept { return graph != nullptr && id.idx < graph->scope_count; }
+inline Bool def_live(const ScopeGraph* graph, DefId id) noexcept { return graph != nullptr && id.idx < graph->decl_count; }
 
 } // namespace pe
