@@ -3,13 +3,18 @@
 
 namespace pe {
 
-struct EnvStore {
-    static U32 root(EnvRoot id) noexcept { return id.idx; }
-    static U32 key(EnvKey id) noexcept { return id.bits; }
-    static U32 addr(StoreAddr id) noexcept { return id.idx; }
-    static EnvRoot make_root(U32 v) noexcept { return EnvRoot(v); }
-    static EnvKey make_key(U32 v) noexcept { return EnvKey(v); }
-    static StoreAddr make_addr(U32 v) noexcept { return StoreAddr(v); }
-};
+U32 env_root_idx(EnvRoot id) noexcept;
+U32 env_key_bits(EnvKey id) noexcept;
+U32 store_addr_idx(StoreAddr id) noexcept;
+EnvRoot env_root_from_idx(U32 idx) noexcept;
+EnvKey env_key_from_bits(U32 bits) noexcept;
+StoreAddr store_addr_from_idx(U32 idx) noexcept;
+
+inline U32 env_root_idx(EnvRoot id) noexcept { return id.idx; }
+inline U32 env_key_bits(EnvKey id) noexcept { return id.bits; }
+inline U32 store_addr_idx(StoreAddr id) noexcept { return id.idx; }
+inline EnvRoot env_root_from_idx(U32 idx) noexcept { return EnvRoot(idx); }
+inline EnvKey env_key_from_bits(U32 bits) noexcept { return EnvKey(bits); }
+inline StoreAddr store_addr_from_idx(U32 idx) noexcept { return StoreAddr(idx); }
 
 } // namespace pe

@@ -9,7 +9,8 @@ struct SymId {
 private:
     U32 off;
     constexpr explicit SymId(U32 v) : off(v) {}
-    friend struct SymStore;
+    friend U32 sym_off(SymId id) noexcept;
+    friend SymId sym_make(U32 off) noexcept;
 public:
     constexpr SymId() : off(id_none()) {}
 };

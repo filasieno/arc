@@ -311,44 +311,44 @@ static Status piece_flatten_text_raw(const PieceTable* table, U32 root, Char* ou
     return Status::Ok;
 }
 
-U32 piece_length(const PieceTable* table, PieceRoot root) noexcept { return piece_length_raw(table, PieceStore::root(root)); }
-Status piece_get(const PieceTable* table, PieceRoot root, PieceAddr addr, Cell* out) noexcept { return piece_get_raw(table, PieceStore::root(root), PieceStore::addr(addr), out); }
+U32 piece_length(const PieceTable* table, PieceRoot root) noexcept { return piece_length_raw(table, piece_root_idx(root)); }
+Status piece_get(const PieceTable* table, PieceRoot root, PieceAddr addr, Cell* out) noexcept { return piece_get_raw(table, piece_root_idx(root), piece_addr_idx(addr), out); }
 Status piece_set(PieceTable* table, PieceRoot root, PieceAddr addr, Cell value, PieceRoot* next_root) noexcept {
     U32 next = id_none();
-    Status st = piece_set_raw(table, PieceStore::root(root), PieceStore::addr(addr), value, &next);
-    if (st == Status::Ok && next_root != nullptr) *next_root = PieceStore::make_root(next);
+    Status st = piece_set_raw(table, piece_root_idx(root), piece_addr_idx(addr), value, &next);
+    if (st == Status::Ok && next_root != nullptr) *next_root = piece_root_from_idx(next);
     return st;
 }
 Status piece_push(PieceTable* table, PieceRoot root, Cell value, PieceRoot* next_root, PieceAddr* addr) noexcept {
     U32 next = id_none();
     U32 at = 0;
-    Status st = piece_push_raw(table, PieceStore::root(root), value, &next, &at);
-    if (st == Status::Ok && next_root != nullptr) *next_root = PieceStore::make_root(next);
-    if (st == Status::Ok && addr != nullptr) *addr = PieceStore::make_addr(at);
+    Status st = piece_push_raw(table, piece_root_idx(root), value, &next, &at);
+    if (st == Status::Ok && next_root != nullptr) *next_root = piece_root_from_idx(next);
+    if (st == Status::Ok && addr != nullptr) *addr = piece_addr_from_idx(at);
     return st;
 }
 Status piece_rebuild(PieceTable* table, const Cell* cells, U32 count, PieceRoot* root) noexcept {
     U32 next = id_none();
     Status st = piece_rebuild_raw(table, cells, count, &next);
-    if (st == Status::Ok && root != nullptr) *root = PieceStore::make_root(next);
+    if (st == Status::Ok && root != nullptr) *root = piece_root_from_idx(next);
     return st;
 }
 Status piece_append_text(PieceTable* table, PieceRoot root, const Char* text, U32 len, PieceRoot* next_root) noexcept {
     U32 next = id_none();
-    Status st = piece_append_text_raw(table, PieceStore::root(root), text, len, &next);
-    if (st == Status::Ok && next_root != nullptr) *next_root = PieceStore::make_root(next);
+    Status st = piece_append_text_raw(table, piece_root_idx(root), text, len, &next);
+    if (st == Status::Ok && next_root != nullptr) *next_root = piece_root_from_idx(next);
     return st;
 }
-Status piece_flatten_text(const PieceTable* table, PieceRoot root, Char* out, U32 cap, U32* len) noexcept { return piece_flatten_text_raw(table, PieceStore::root(root), out, cap, len); }
-Bool piece_root_none(PieceRoot id) noexcept { return PieceStore::root(id) == id_none(); }
-Bool piece_addr_none(PieceAddr id) noexcept { return PieceStore::addr(id) == id_none(); }
-PieceRoot piece_table_root(const PieceTable* table) noexcept { return table == nullptr ? PieceRoot{} : PieceStore::make_root(table->root); }
-PieceAddr piece_addr(U32 idx) noexcept { return PieceStore::make_addr(idx); }
-PieceAddr piece_addr_add(PieceAddr addr, U32 n) noexcept { return PieceStore::make_addr(PieceStore::addr(addr) + n); }
-U32 piece_addr_get(PieceAddr addr) noexcept { return PieceStore::addr(addr); }
-Bool operator==(PieceRoot a, PieceRoot b) noexcept { return PieceStore::root(a) == PieceStore::root(b); }
-Bool operator!=(PieceRoot a, PieceRoot b) noexcept { return PieceStore::root(a) != PieceStore::root(b); }
-Bool operator==(PieceAddr a, PieceAddr b) noexcept { return PieceStore::addr(a) == PieceStore::addr(b); }
-Bool operator!=(PieceAddr a, PieceAddr b) noexcept { return PieceStore::addr(a) != PieceStore::addr(b); }
+Status piece_flatten_text(const PieceTable* table, PieceRoot root, Char* out, U32 cap, U32* len) noexcept { return piece_flatten_text_raw(table, piece_root_idx(root), out, cap, len); }
+Bool piece_root_none(PieceRoot id) noexcept { return piece_root_idx(id) == id_none(); }
+Bool piece_addr_none(PieceAddr id) noexcept { return piece_addr_idx(id) == id_none(); }
+PieceRoot piece_table_root(const PieceTable* table) noexcept { return table == nullptr ? PieceRoot{} : piece_root_from_idx(table->root); }
+PieceAddr piece_addr(U32 idx) noexcept { return piece_addr_from_idx(idx); }
+PieceAddr piece_addr_add(PieceAddr addr, U32 n) noexcept { return piece_addr_from_idx(piece_addr_idx(addr) + n); }
+U32 piece_addr_get(PieceAddr addr) noexcept { return piece_addr_idx(addr); }
+Bool operator==(PieceRoot a, PieceRoot b) noexcept { return piece_root_idx(a) == piece_root_idx(b); }
+Bool operator!=(PieceRoot a, PieceRoot b) noexcept { return piece_root_idx(a) != piece_root_idx(b); }
+Bool operator==(PieceAddr a, PieceAddr b) noexcept { return piece_addr_idx(a) == piece_addr_idx(b); }
+Bool operator!=(PieceAddr a, PieceAddr b) noexcept { return piece_addr_idx(a) != piece_addr_idx(b); }
 
 } // namespace pe

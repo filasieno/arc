@@ -3,19 +3,30 @@
 
 namespace pe {
 
-struct ScopeStore {
-    static U32 scope(ScopeId id) noexcept { return id.idx; }
-    static U32 def(DefId id) noexcept { return id.idx; }
-    static U32 use(UseId id) noexcept { return id.idx; }
-    static U32 edge(EdgeId id) noexcept { return id.idx; }
-    static U32 unit(UnitId id) noexcept { return id.idx; }
-    static U32 target(DefTarget id) noexcept { return id.idx; }
-    static ScopeId make_scope(U32 v) noexcept { return ScopeId(v); }
-    static DefId make_def(U32 v) noexcept { return DefId(v); }
-    static UseId make_use(U32 v) noexcept { return UseId(v); }
-    static EdgeId make_edge(U32 v) noexcept { return EdgeId(v); }
-    static UnitId make_unit(U32 v) noexcept { return UnitId(v); }
-    static DefTarget make_target(U32 v) noexcept { return DefTarget(v); }
-};
+U32 scope_idx(ScopeId id) noexcept;
+U32 def_idx(DefId id) noexcept;
+U32 use_idx(UseId id) noexcept;
+U32 edge_idx(EdgeId id) noexcept;
+U32 unit_idx(UnitId id) noexcept;
+U32 target_idx(DefTarget id) noexcept;
+ScopeId scope_from_idx(U32 idx) noexcept;
+DefId def_from_idx(U32 idx) noexcept;
+UseId use_from_idx(U32 idx) noexcept;
+EdgeId edge_from_idx(U32 idx) noexcept;
+UnitId unit_from_idx(U32 idx) noexcept;
+DefTarget target_from_idx(U32 idx) noexcept;
+
+inline U32 scope_idx(ScopeId id) noexcept { return id.idx; }
+inline U32 def_idx(DefId id) noexcept { return id.idx; }
+inline U32 use_idx(UseId id) noexcept { return id.idx; }
+inline U32 edge_idx(EdgeId id) noexcept { return id.idx; }
+inline U32 unit_idx(UnitId id) noexcept { return id.idx; }
+inline U32 target_idx(DefTarget id) noexcept { return id.idx; }
+inline ScopeId scope_from_idx(U32 idx) noexcept { return ScopeId(idx); }
+inline DefId def_from_idx(U32 idx) noexcept { return DefId(idx); }
+inline UseId use_from_idx(U32 idx) noexcept { return UseId(idx); }
+inline EdgeId edge_from_idx(U32 idx) noexcept { return EdgeId(idx); }
+inline UnitId unit_from_idx(U32 idx) noexcept { return UnitId(idx); }
+inline DefTarget target_from_idx(U32 idx) noexcept { return DefTarget(idx); }
 
 } // namespace pe

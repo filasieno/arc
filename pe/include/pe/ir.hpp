@@ -110,7 +110,8 @@ struct IrAtomId {
 private:
     U32 idx;
     constexpr explicit IrAtomId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_atom_idx(IrAtomId id) noexcept;
+    friend IrAtomId ir_atom_from_idx(U32 idx) noexcept;
 public:
     constexpr IrAtomId() : idx(id_none()) {}
 };
@@ -119,7 +120,8 @@ struct IrStmtId {
 private:
     U32 idx;
     constexpr explicit IrStmtId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_stmt_idx(IrStmtId id) noexcept;
+    friend IrStmtId ir_stmt_from_idx(U32 idx) noexcept;
 public:
     constexpr IrStmtId() : idx(id_none()) {}
 };
@@ -128,7 +130,8 @@ struct IrRoutineId {
 private:
     U32 idx;
     constexpr explicit IrRoutineId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_routine_idx(IrRoutineId id) noexcept;
+    friend IrRoutineId ir_routine_from_idx(U32 idx) noexcept;
 public:
     constexpr IrRoutineId() : idx(id_none()) {}
 };
@@ -137,7 +140,8 @@ struct IrSpriteId {
 private:
     U32 idx;
     constexpr explicit IrSpriteId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_sprite_idx(IrSpriteId id) noexcept;
+    friend IrSpriteId ir_sprite_from_idx(U32 idx) noexcept;
 public:
     constexpr IrSpriteId() : idx(id_none()) {}
 };
@@ -146,7 +150,8 @@ struct IrClassId {
 private:
     U32 idx;
     constexpr explicit IrClassId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_class_idx(IrClassId id) noexcept;
+    friend IrClassId ir_class_from_idx(U32 idx) noexcept;
 public:
     constexpr IrClassId() : idx(id_none()) {}
 };
@@ -155,7 +160,8 @@ struct IrBufId {
 private:
     U32 idx;
     constexpr explicit IrBufId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_buf_idx(IrBufId id) noexcept;
+    friend IrBufId ir_buf_from_idx(U32 idx) noexcept;
 public:
     constexpr IrBufId() : idx(id_none()) {}
 };
@@ -164,7 +170,8 @@ struct IrParamId {
 private:
     U32 idx;
     constexpr explicit IrParamId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_param_idx(IrParamId id) noexcept;
+    friend IrParamId ir_param_from_idx(U32 idx) noexcept;
 public:
     constexpr IrParamId() : idx(id_none()) {}
 };
@@ -173,7 +180,8 @@ struct IrSlotId {
 private:
     U32 idx;
     constexpr explicit IrSlotId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_slot_idx(IrSlotId id) noexcept;
+    friend IrSlotId ir_slot_from_idx(U32 idx) noexcept;
 public:
     constexpr IrSlotId() : idx(id_none()) {}
 };
@@ -182,7 +190,8 @@ struct IrArgId {
 private:
     U32 idx;
     constexpr explicit IrArgId(U32 v) : idx(v) {}
-    friend struct IrStore;
+    friend U32 ir_arg_idx(IrArgId id) noexcept;
+    friend IrArgId ir_arg_from_idx(U32 idx) noexcept;
 public:
     constexpr IrArgId() : idx(id_none()) {}
 };

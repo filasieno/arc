@@ -89,25 +89,25 @@ static Status ensure_refs(ScopeGraph* graph) noexcept {
 
 static ScopeId add_scope(ScopeGraph* graph, ScopeId parent, ScopeKind kind, UnitId unit) noexcept {
     if (ensure_scopes(graph) != Status::Ok) return ScopeId{};
-    ScopeId id = ScopeStore::make_scope(graph->scope_count++);
-    graph->scope_parent[ScopeStore::scope(id)] = parent;
-    graph->scope_kind[ScopeStore::scope(id)] = static_cast<U8>(kind);
-    graph->scope_unit[ScopeStore::scope(id)] = unit;
-    graph->scope_decl[ScopeStore::scope(id)] = DefId{};
+    ScopeId id = scope_from_idx(graph->scope_count++);
+    graph->scope_parent[scope_idx(id)] = parent;
+    graph->scope_kind[scope_idx(id)] = static_cast<U8>(kind);
+    graph->scope_unit[scope_idx(id)] = unit;
+    graph->scope_decl[scope_idx(id)] = DefId{};
     if (!scope_none(parent)) {
         if (ensure_edges(graph) != Status::Ok) return ScopeId{};
-        EdgeId edge = ScopeStore::make_edge(graph->edge_count++);
-        graph->edge_from[ScopeStore::edge(edge)] = id;
-        graph->edge_to[ScopeStore::edge(edge)] = parent;
-        graph->edge_label[ScopeStore::edge(edge)] = static_cast<U8>(EdgeLabel::Parent);
+        EdgeId edge = edge_from_idx(graph->edge_count++);
+        graph->edge_from[edge_idx(edge)] = id;
+        graph->edge_to[edge_idx(edge)] = parent;
+        graph->edge_label[edge_idx(edge)] = static_cast<U8>(EdgeLabel::Parent);
     }
     return id;
 }
 
 static DefId scope_decl_in(const ScopeGraph* graph, ScopeId scope, SymId name, U8 ns) noexcept {
     if (!scope_live(graph, scope)) return DefId{};
-    for (DefId decl = graph->scope_decl[ScopeStore::scope(scope)]; !def_none(decl); decl = graph->decl_next[ScopeStore::def(decl)]) {
-        if (graph->decl_name[ScopeStore::def(decl)] == name && graph->decl_ns[ScopeStore::def(decl)] == ns) return decl;
+    for (DefId decl = graph->scope_decl[scope_idx(scope)]; !def_none(decl); decl = graph->decl_next[def_idx(decl)]) {
+        if (graph->decl_name[def_idx(decl)] == name && graph->decl_ns[def_idx(decl)] == ns) return decl;
     }
     return DefId{};
 }
@@ -116,25 +116,25 @@ static DefId add_decl(ScopeGraph* graph, ScopeId scope, SymId name, NameNs ns, D
     DefId existing = scope_decl_in(graph, scope, name, static_cast<U8>(ns));
     if (!def_none(existing)) return existing;
     if (ensure_decls(graph) != Status::Ok) return DefId{};
-    DefId id = ScopeStore::make_def(graph->decl_count++);
-    graph->decl_scope[ScopeStore::def(id)] = scope;
-    graph->decl_name[ScopeStore::def(id)] = name;
-    graph->decl_ns[ScopeStore::def(id)] = static_cast<U8>(ns);
-    graph->decl_kind[ScopeStore::def(id)] = static_cast<U8>(kind);
-    graph->decl_type[ScopeStore::def(id)] = type;
-    graph->decl_target[ScopeStore::def(id)] = target;
-    graph->decl_next[ScopeStore::def(id)] = graph->scope_decl[ScopeStore::scope(scope)];
-    graph->scope_decl[ScopeStore::scope(scope)] = id;
+    DefId id = def_from_idx(graph->decl_count++);
+    graph->decl_scope[def_idx(id)] = scope;
+    graph->decl_name[def_idx(id)] = name;
+    graph->decl_ns[def_idx(id)] = static_cast<U8>(ns);
+    graph->decl_kind[def_idx(id)] = static_cast<U8>(kind);
+    graph->decl_type[def_idx(id)] = type;
+    graph->decl_target[def_idx(id)] = target;
+    graph->decl_next[def_idx(id)] = graph->scope_decl[scope_idx(scope)];
+    graph->scope_decl[scope_idx(scope)] = id;
     return id;
 }
 
 static Status add_ref(ScopeGraph* graph, ScopeId scope, SymId name, NameNs ns) noexcept {
     if (ensure_refs(graph) != Status::Ok) return Status::Full;
-    UseId id = ScopeStore::make_use(graph->ref_count++);
-    graph->ref_scope[ScopeStore::use(id)] = scope;
-    graph->ref_name[ScopeStore::use(id)] = name;
-    graph->ref_ns[ScopeStore::use(id)] = static_cast<U8>(ns);
-    graph->ref_decl[ScopeStore::use(id)] = DefId{};
+    UseId id = use_from_idx(graph->ref_count++);
+    graph->ref_scope[use_idx(id)] = scope;
+    graph->ref_name[use_idx(id)] = name;
+    graph->ref_ns[use_idx(id)] = static_cast<U8>(ns);
+    graph->ref_decl[use_idx(id)] = DefId{};
     return Status::Ok;
 }
 

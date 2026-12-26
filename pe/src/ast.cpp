@@ -144,7 +144,7 @@ static Status ensure_arg(Ast* ast) noexcept {
 
 AstExprId ast_add_local(Ast* ast, SymId name) noexcept {
     AstExprId id = ast_add_expr(ast, ExprOp::Local, 0);
-    if (!ast_expr_none(id)) ast->expr_name[AstStore::expr(id)] = name;
+    if (!ast_expr_none(id)) ast->expr_name[ast_expr_idx(id)] = name;
     return id;
 }
 
@@ -162,7 +162,7 @@ AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept {
     else ast->expr_kind[id] = static_cast<U8>(AstValKind::Int);
     if (op == ExprOp::Bool) ast->expr_type[id] = static_cast<U8>(AstType::Bool);
     if (op == ExprOp::Float) ast->expr_type[id] = static_cast<U8>(AstType::F64);
-    return AstStore::make_expr(id);
+    return ast_expr_from_idx(id);
 }
 
 AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
@@ -180,16 +180,16 @@ AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
     ast->stmt_arg_count[id] = 0;
     ast->stmt_type[id] = static_cast<U8>(AstType::Int);
     ast->stmt_bt[id] = static_cast<U8>(AstBindTime::Infer);
-    return AstStore::make_stmt(id);
+    return ast_stmt_from_idx(id);
 }
 
 AstArgId ast_add_arg(Ast* ast, AstExprId expr, SymId pred) noexcept {
     if (ast == nullptr || ensure_arg(ast) != Status::Ok) return AstArgId{};
     U32 id = ast->arg_count;
-    ast->arg_expr[id] = AstStore::expr(expr);
+    ast->arg_expr[id] = ast_expr_idx(expr);
     ast->arg_pred[id] = pred;
     ast->arg_count += 1;
-    return AstStore::make_arg(id);
+    return ast_arg_from_idx(id);
 }
 
 static Bool expr_is_literal(const Ast* ast, U32 expr) noexcept {
@@ -522,7 +522,7 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                 tab.cls[tab.count] = id_none();
                 if (ast->stmt_type[s] == static_cast<U8>(AstType::Frame) && !sym_none(ast->stmt_sym[s])) {
                     AstClassId cls = ast_find_class(ast, ast->stmt_sym[s]);
-                    if (!ast_class_none(cls)) tab.cls[tab.count] = AstStore::cls(cls);
+                    if (!ast_class_none(cls)) tab.cls[tab.count] = ast_class_idx(cls);
                 }
                 tab.count += 1;
             }
@@ -603,18 +603,18 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                     return Status::Parse;
                 }
                 AstRoutineId routine = ast_find_routine(ast, ast->stmt_sym[pc]);
-                if (ast_routine_none(routine) || ast->stmt_arg_count[pc] != ast->routine_param_count[AstStore::routine(routine)]) {
+                if (ast_routine_none(routine) || ast->stmt_arg_count[pc] != ast->routine_param_count[ast_routine_idx(routine)]) {
                     ast_error(error, "routine call does not match its arguments");
                     return Status::Parse;
                 }
                 for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                    U8 want = ast->param_type[ast->routine_param_begin[AstStore::routine(routine)] + a];
+                    U8 want = ast->param_type[ast->routine_param_begin[ast_routine_idx(routine)] + a];
                     if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], want, 0)) {
                         ast_error(error, "argument type does not match");
                         return Status::Parse;
                     }
                 }
-                if (ast->stmt_type[pc] != ast->routine_result[AstStore::routine(routine)]) {
+                if (ast->stmt_type[pc] != ast->routine_result[ast_routine_idx(routine)]) {
                     ast_error(error, "routine result does not match the local type");
                     return Status::Parse;
                 }
@@ -633,12 +633,12 @@ Status ast_typecheck(ArcState* st, ParseError* error) noexcept {
                         ast_error(error, "sprite call does not match its arguments");
                         return Status::Parse;
                     }
-                } else if (ast->stmt_arg_count[pc] != ast->sprite_param_count[AstStore::sprite(callee)]) {
+                } else if (ast->stmt_arg_count[pc] != ast->sprite_param_count[ast_sprite_idx(callee)]) {
                     ast_error(error, "sprite call does not match its arguments");
                     return Status::Parse;
                 } else {
                     for (U32 a = 0; a < ast->stmt_arg_count[pc]; ++a) {
-                        U8 want = ast->param_type[ast->sprite_param_begin[AstStore::sprite(callee)] + a];
+                        U8 want = ast->param_type[ast->sprite_param_begin[ast_sprite_idx(callee)] + a];
                         if (!fit_expr(ast, ast->arg_expr[ast->stmt_arg_begin[pc] + a], want, 0)) {
                             ast_error(error, "argument type does not match");
                             return Status::Parse;
@@ -754,7 +754,7 @@ AstRoutineId ast_add_routine(Ast* ast, SymId name) noexcept {
     ast->routine_param_count[id] = 0;
     ast->routine_entry[id] = id_none();
     ast->routine_result[id] = static_cast<U8>(AstType::Int);
-    return AstStore::make_routine(id);
+    return ast_routine_from_idx(id);
 }
 
 static Status ensure_sprites(Ast* ast) noexcept {
@@ -783,7 +783,7 @@ AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept {
     ast->sprite_entry[id] = id_none();
     ast->sprite_class[id] = id_none();
     ast->sprite_class_name[id] = SymId{};
-    return AstStore::make_sprite(id);
+    return ast_sprite_from_idx(id);
 }
 
 static Status ensure_classes(Ast* ast) noexcept {
@@ -800,7 +800,7 @@ AstClassId ast_add_class(Ast* ast, SymId name) noexcept {
     U32 id = ast->class_count++;
     ast->class_name[id] = name;
     ast->class_slot_count[id] = 0;
-    return AstStore::make_class(id);
+    return ast_class_from_idx(id);
 }
 
 static Status ensure_bufs(Ast* ast) noexcept {
@@ -821,7 +821,7 @@ AstBufId ast_add_buf(Ast* ast, SymId name) noexcept {
     ast->buf_bt[id] = static_cast<U8>(AstBindTime::Infer);
     ast->buf_kind[id] = static_cast<U8>(AstBufKind::Explicit);
     ast->buf_size[id] = 0;
-    return AstStore::make_buf(id);
+    return ast_buf_from_idx(id);
 }
 
 AstParamId ast_add_param(Ast* ast, SymId name) noexcept {
@@ -842,7 +842,7 @@ AstParamId ast_add_param(Ast* ast, SymId name) noexcept {
     ast->param_class_name[id] = SymId{};
     ast->param_bt[id] = static_cast<U8>(AstBindTime::Infer);
     ast->param_count += 1;
-    return AstStore::make_param(id);
+    return ast_param_from_idx(id);
 }
 
 AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
@@ -871,7 +871,7 @@ AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
     ast->slot_init_kind[ast->slot_count] = static_cast<U8>(AstValKind::Int);
     U32 id = ast->slot_count;
     ast->slot_count += 1;
-    return AstStore::make_slot(id);
+    return ast_slot_from_idx(id);
 }
 
 Status ast_layout_classes(Ast* ast) noexcept {
@@ -891,28 +891,28 @@ Status ast_layout_classes(Ast* ast) noexcept {
 
 AstRoutineId ast_find_routine(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->routine_count; ++i) {
-        if (ast->routine_name[i] == name) return AstStore::make_routine(i);
+        if (ast->routine_name[i] == name) return ast_routine_from_idx(i);
     }
     return AstRoutineId{};
 }
 
 AstSpriteId ast_find_sprite(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->sprite_count; ++i) {
-        if (ast->sprite_name[i] == name) return AstStore::make_sprite(i);
+        if (ast->sprite_name[i] == name) return ast_sprite_from_idx(i);
     }
     return AstSpriteId{};
 }
 
 AstClassId ast_find_class(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->class_count; ++i) {
-        if (ast->class_name[i] == name) return AstStore::make_class(i);
+        if (ast->class_name[i] == name) return ast_class_from_idx(i);
     }
     return AstClassId{};
 }
 
 AstBufId ast_find_buf(const Ast* ast, SymId name) noexcept {
     for (U32 i = 0; i < ast->buf_count; ++i) {
-        if (ast->buf_name[i] == name) return AstStore::make_buf(i);
+        if (ast->buf_name[i] == name) return ast_buf_from_idx(i);
     }
     return AstBufId{};
 }
@@ -922,9 +922,9 @@ AstSlotId ast_find_slot(const Ast* ast, SymId sprite_name, SymId var_name) noexc
         if (ast->slot_name[i] != var_name) continue;
         U32 owner = ast->slot_sprite[i];
         if (ast->slots_indexed) {
-            if (owner < ast->sprite_count && ast->sprite_name[owner] == sprite_name) return AstStore::make_slot(i);
+            if (owner < ast->sprite_count && ast->sprite_name[owner] == sprite_name) return ast_slot_from_idx(i);
         } else if (sym_eq(ast->slot_owner_name[i], sprite_name)) {
-            return AstStore::make_slot(i);
+            return ast_slot_from_idx(i);
         }
     }
     return AstSlotId{};

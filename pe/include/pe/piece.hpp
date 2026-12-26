@@ -6,13 +6,12 @@ namespace pe {
 
 enum class PieceBuf : U8 { Orig = 0, Add = 1 };
 
-struct PieceStore;
-
 struct PieceRoot {
 private:
     U32 idx;
     constexpr explicit PieceRoot(U32 v) : idx(v) {}
-    friend struct PieceStore;
+    friend U32 piece_root_idx(PieceRoot id) noexcept;
+    friend PieceRoot piece_root_from_idx(U32 idx) noexcept;
 public:
     constexpr PieceRoot() : idx(id_none()) {}
 };
@@ -21,7 +20,8 @@ struct PieceAddr {
 private:
     U32 idx;
     constexpr explicit PieceAddr(U32 v) : idx(v) {}
-    friend struct PieceStore;
+    friend U32 piece_addr_idx(PieceAddr id) noexcept;
+    friend PieceAddr piece_addr_from_idx(U32 idx) noexcept;
 public:
     constexpr PieceAddr() : idx(id_none()) {}
 };

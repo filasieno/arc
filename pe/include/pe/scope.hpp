@@ -18,8 +18,8 @@ struct ScopeId {
 private:
     U32 idx;
     constexpr explicit ScopeId(U32 v) : idx(v) {}
-    friend struct ScopeStore;
-    friend struct AstStore;
+    friend U32 scope_idx(ScopeId id) noexcept;
+    friend ScopeId scope_from_idx(U32 idx) noexcept;
 public:
     constexpr ScopeId() : idx(id_none()) {}
 };
@@ -28,8 +28,8 @@ struct DefId {
 private:
     U32 idx;
     constexpr explicit DefId(U32 v) : idx(v) {}
-    friend struct ScopeStore;
-    friend struct AstStore;
+    friend U32 def_idx(DefId id) noexcept;
+    friend DefId def_from_idx(U32 idx) noexcept;
 public:
     constexpr DefId() : idx(id_none()) {}
 };
@@ -38,8 +38,8 @@ struct UseId {
 private:
     U32 idx;
     constexpr explicit UseId(U32 v) : idx(v) {}
-    friend struct ScopeStore;
-    friend struct AstStore;
+    friend U32 use_idx(UseId id) noexcept;
+    friend UseId use_from_idx(U32 idx) noexcept;
 public:
     constexpr UseId() : idx(id_none()) {}
 };
@@ -48,8 +48,8 @@ struct EdgeId {
 private:
     U32 idx;
     constexpr explicit EdgeId(U32 v) : idx(v) {}
-    friend struct ScopeStore;
-    friend struct AstStore;
+    friend U32 edge_idx(EdgeId id) noexcept;
+    friend EdgeId edge_from_idx(U32 idx) noexcept;
 public:
     constexpr EdgeId() : idx(id_none()) {}
 };
@@ -58,8 +58,8 @@ struct UnitId {
 private:
     U32 idx;
     constexpr explicit UnitId(U32 v) : idx(v) {}
-    friend struct ScopeStore;
-    friend struct AstStore;
+    friend U32 unit_idx(UnitId id) noexcept;
+    friend UnitId unit_from_idx(U32 idx) noexcept;
 public:
     constexpr UnitId() : idx(id_none()) {}
 };
@@ -68,8 +68,8 @@ struct DefTarget {
 private:
     U32 idx;
     constexpr explicit DefTarget(U32 v) : idx(v) {}
-    friend struct ScopeStore;
-    friend struct AstStore;
+    friend U32 target_idx(DefTarget id) noexcept;
+    friend DefTarget target_from_idx(U32 idx) noexcept;
 public:
     constexpr DefTarget() : idx(id_none()) {}
 };

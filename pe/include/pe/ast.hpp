@@ -15,7 +15,8 @@ struct AstExprId {
 private:
     U32 idx;
     constexpr explicit AstExprId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_expr_idx(AstExprId id) noexcept;
+    friend AstExprId ast_expr_from_idx(U32 idx) noexcept;
 public:
     constexpr AstExprId() : idx(id_none()) {}
 };
@@ -24,7 +25,8 @@ struct AstStmtId {
 private:
     U32 idx;
     constexpr explicit AstStmtId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_stmt_idx(AstStmtId id) noexcept;
+    friend AstStmtId ast_stmt_from_idx(U32 idx) noexcept;
 public:
     constexpr AstStmtId() : idx(id_none()) {}
 };
@@ -33,7 +35,8 @@ struct AstRoutineId {
 private:
     U32 idx;
     constexpr explicit AstRoutineId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_routine_idx(AstRoutineId id) noexcept;
+    friend AstRoutineId ast_routine_from_idx(U32 idx) noexcept;
 public:
     constexpr AstRoutineId() : idx(id_none()) {}
 };
@@ -42,7 +45,8 @@ struct AstSpriteId {
 private:
     U32 idx;
     constexpr explicit AstSpriteId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_sprite_idx(AstSpriteId id) noexcept;
+    friend AstSpriteId ast_sprite_from_idx(U32 idx) noexcept;
 public:
     constexpr AstSpriteId() : idx(id_none()) {}
 };
@@ -51,7 +55,8 @@ struct AstClassId {
 private:
     U32 idx;
     constexpr explicit AstClassId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_class_idx(AstClassId id) noexcept;
+    friend AstClassId ast_class_from_idx(U32 idx) noexcept;
 public:
     constexpr AstClassId() : idx(id_none()) {}
 };
@@ -60,7 +65,8 @@ struct AstBufId {
 private:
     U32 idx;
     constexpr explicit AstBufId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_buf_idx(AstBufId id) noexcept;
+    friend AstBufId ast_buf_from_idx(U32 idx) noexcept;
 public:
     constexpr AstBufId() : idx(id_none()) {}
 };
@@ -69,7 +75,8 @@ struct AstParamId {
 private:
     U32 idx;
     constexpr explicit AstParamId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_param_idx(AstParamId id) noexcept;
+    friend AstParamId ast_param_from_idx(U32 idx) noexcept;
 public:
     constexpr AstParamId() : idx(id_none()) {}
 };
@@ -78,7 +85,8 @@ struct AstSlotId {
 private:
     U32 idx;
     constexpr explicit AstSlotId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_slot_idx(AstSlotId id) noexcept;
+    friend AstSlotId ast_slot_from_idx(U32 idx) noexcept;
 public:
     constexpr AstSlotId() : idx(id_none()) {}
 };
@@ -87,7 +95,8 @@ struct AstArgId {
 private:
     U32 idx;
     constexpr explicit AstArgId(U32 v) : idx(v) {}
-    friend struct AstStore;
+    friend U32 ast_arg_idx(AstArgId id) noexcept;
+    friend AstArgId ast_arg_from_idx(U32 idx) noexcept;
 public:
     constexpr AstArgId() : idx(id_none()) {}
 };

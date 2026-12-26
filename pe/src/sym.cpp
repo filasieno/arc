@@ -32,17 +32,17 @@ static U32 load_u32(const Char* buf, U32 off) noexcept {
 
 static Void store_u32(Char* buf, U32 off, U32 v) noexcept { mem_copy(buf + off, &v, 4); }
 
-Bool operator==(SymId a, SymId b) noexcept { return SymStore::off(a) == SymStore::off(b); }
+Bool operator==(SymId a, SymId b) noexcept { return sym_off(a) == sym_off(b); }
 
-Bool operator!=(SymId a, SymId b) noexcept { return SymStore::off(a) != SymStore::off(b); }
+Bool operator!=(SymId a, SymId b) noexcept { return sym_off(a) != sym_off(b); }
 
 Bool sym_eq(SymId a, SymId b) noexcept { return a == b; }
 
-Bool sym_none(SymId id) noexcept { return SymStore::off(id) == id_none(); }
+Bool sym_none(SymId id) noexcept { return sym_off(id) == id_none(); }
 
-SymId sym_from_off(U32 off) noexcept { return SymStore::make(off); }
+SymId sym_from_off(U32 off) noexcept { return sym_make(off); }
 
-U32 name_key(SymId id) noexcept { return SymStore::off(id); }
+U32 name_key(SymId id) noexcept { return sym_off(id); }
 
 Status sym_init(SymTab* tab, Arena* arena) noexcept {
     if (tab == nullptr || arena == nullptr) return Status::BadArg;
@@ -109,20 +109,20 @@ static Status map_grow(SymTab* tab) noexcept {
         U32 slot = hash & mask;
         while (tab->map[slot] != id_none()) slot = (slot + 1u) & mask;
         tab->map[slot] = dense;
-        store_u32(tab->buf, SymStore::off(tab->id[dense]) - tab->prefix, slot);
+        store_u32(tab->buf, sym_off(tab->id[dense]) - tab->prefix, slot);
         tab->map_count += 1;
     }
     return Status::Ok;
 }
 
 const Char* sym_text(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || SymStore::off(id) == id_none() || SymStore::off(id) < tab->prefix || SymStore::off(id) >= tab->buf_len) return "";
-    return tab->buf + SymStore::off(id);
+    if (tab == nullptr || sym_off(id) == id_none() || sym_off(id) < tab->prefix || sym_off(id) >= tab->buf_len) return "";
+    return tab->buf + sym_off(id);
 }
 
 U32 sym_len(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || SymStore::off(id) == id_none() || SymStore::off(id) < tab->prefix || SymStore::off(id) >= tab->buf_len) return 0;
-    return load_u32(tab->buf, SymStore::off(id) - 4u);
+    if (tab == nullptr || sym_off(id) == id_none() || sym_off(id) < tab->prefix || sym_off(id) >= tab->buf_len) return 0;
+    return load_u32(tab->buf, sym_off(id) - 4u);
 }
 
 Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept {
@@ -131,11 +131,11 @@ Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept {
 }
 
 U32 sym_index(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || SymStore::off(id) == id_none() || SymStore::off(id) < tab->prefix || SymStore::off(id) >= tab->buf_len) return id_none();
-    U32 slot = load_u32(tab->buf, SymStore::off(id) - tab->prefix);
+    if (tab == nullptr || sym_off(id) == id_none() || sym_off(id) < tab->prefix || sym_off(id) >= tab->buf_len) return id_none();
+    U32 slot = load_u32(tab->buf, sym_off(id) - tab->prefix);
     if (slot >= tab->map_cap) return id_none();
     U32 dense = tab->map[slot];
-    if (dense >= tab->sym_count || SymStore::off(tab->id[dense]) != SymStore::off(id)) return id_none();
+    if (dense >= tab->sym_count || sym_off(tab->id[dense]) != sym_off(id)) return id_none();
     return dense;
 }
 
@@ -167,7 +167,7 @@ SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept {
     mem_copy(tab->buf + rec + tab->prefix, text, len);
     tab->buf_len += tab->prefix + len;
     U32 dense = tab->sym_count++;
-    tab->id[dense] = SymStore::make(rec + tab->prefix);
+    tab->id[dense] = sym_make(rec + tab->prefix);
     tab->id_hash[dense] = hash;
     tab->map[slot] = dense;
     tab->map_count += 1;

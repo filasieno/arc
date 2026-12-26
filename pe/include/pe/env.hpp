@@ -6,13 +6,13 @@ namespace pe {
 
 struct SymId;
 struct IrSlotId;
-struct EnvStore;
 
 struct EnvRoot {
 private:
     U32 idx;
     constexpr explicit EnvRoot(U32 v) : idx(v) {}
-    friend struct EnvStore;
+    friend U32 env_root_idx(EnvRoot id) noexcept;
+    friend EnvRoot env_root_from_idx(U32 idx) noexcept;
 public:
     constexpr EnvRoot() : idx(id_none()) {}
 };
@@ -21,7 +21,8 @@ struct EnvKey {
 private:
     U32 bits;
     constexpr explicit EnvKey(U32 v) : bits(v) {}
-    friend struct EnvStore;
+    friend U32 env_key_bits(EnvKey id) noexcept;
+    friend EnvKey env_key_from_bits(U32 bits) noexcept;
 public:
     constexpr EnvKey() : bits(0) {}
 };
@@ -30,7 +31,8 @@ struct StoreAddr {
 private:
     U32 idx;
     constexpr explicit StoreAddr(U32 v) : idx(v) {}
-    friend struct EnvStore;
+    friend U32 store_addr_idx(StoreAddr id) noexcept;
+    friend StoreAddr store_addr_from_idx(U32 idx) noexcept;
 public:
     constexpr StoreAddr() : idx(id_none()) {}
 };
