@@ -110,7 +110,7 @@ struct MachineExt {
     EnvRoot* env_stack;
     U32 env_stack_cap;
     U32 kont_peak;
-    U32* buf_desc;
+    IdMap buf_desc;
     U32 buf_desc_n;
 };
 
@@ -345,13 +345,13 @@ static Cell remap_frame_cell(const U32* old_base, const U32* new_base, U32 n, Ce
 static U32 buf_desc_at(const Cesk* m, IrBufId buf) noexcept {
     U32 desc = id_none();
     const MachineExt* ext = ext_of(const_cast<Cesk*>(m));
-    if (ext->buf_desc != nullptr) ir_buf_load(ext->buf_desc, sizeof(U32), buf, &desc);
+    if (id_map_ready(&ext->buf_desc)) ir_buf_map_get(&ext->buf_desc, buf, &desc);
     return desc;
 }
 
 static Void set_buf_desc(Cesk* m, IrBufId buf, U32 desc) noexcept {
     MachineExt* ext = ext_of(m);
-    if (ext->buf_desc != nullptr) ir_buf_store(ext->buf_desc, sizeof(U32), buf, &desc);
+    if (id_map_ready(&ext->buf_desc)) ir_buf_map_set(&ext->buf_desc, buf, &desc);
 }
 
 static Status compact_store(Cesk* m) noexcept {
@@ -1364,8 +1364,7 @@ static Status buf_touch(Cesk* m, IrBufId buf) noexcept {
 static Status init_buffers(Cesk* m) noexcept {
     MachineExt* ext = ext_of(m);
     ext->buf_desc_n = ir_buf_count(m->program);
-    ext->buf_desc = static_cast<U32*>(arena_alloc(m->arena, sizeof(U32) * (ext->buf_desc_n + 1u), 4));
-    if (ext->buf_desc == nullptr) return Status::Full;
+    if (ir_buf_map_init(&ext->buf_desc, m->program, sizeof(U32)) != Status::Ok) return Status::Full;
     for (IrBufId buf = ir_buf_first(m->program); !ir_buf_none(buf); buf = ir_next_buf(m->program, buf)) {
         U32 desc = m->store_count;
         Value base{-1, static_cast<U8>(ValKind::BufDesc)};

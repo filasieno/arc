@@ -40,8 +40,6 @@ Bool ir_buf_live(const Program* program, IrBufId id) noexcept { return program !
 Bool ir_param_live(const Program* program, IrParamId id) noexcept { return program != nullptr && ir_param_idx(id) < program->param_count; }
 Bool ir_slot_live(const Program* program, IrSlotId id) noexcept { return program != nullptr && ir_slot_idx(id) < program->slot_count; }
 Bool ir_arg_live(const Program* program, IrArgId id) noexcept { return program != nullptr && ir_arg_idx(id) < program->arg_count; }
-IrParamId ir_last_param(const Program* program) noexcept { return program == nullptr || program->param_count == 0 ? IrParamId{} : ir_param_from_idx(program->param_count - 1u); }
-IrSlotId ir_last_slot(const Program* program) noexcept { return program == nullptr || program->slot_count == 0 ? IrSlotId{} : ir_slot_from_idx(program->slot_count - 1u); }
 U8 ir_atom_op(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_op[ir_atom_idx(id)] : 0; }
 U8 ir_atom_kind(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_kind[ir_atom_idx(id)] : 0; }
 I64 ir_atom_payload(const Program* program, IrAtomId id) noexcept { return ir_atom_live(program, id) ? program->atom_payload[ir_atom_idx(id)] : 0; }
@@ -162,12 +160,6 @@ Void ir_set_slot_type(Program* program, IrSlotId id, U8 type) noexcept { if (ir_
 Void ir_set_slot_bt(Program* program, IrSlotId id, U8 bt) noexcept { if (ir_slot_live(program, id)) program->slot_bt[ir_slot_idx(id)] = bt; }
 Void ir_set_slot_init_data(Program* program, IrSlotId id, I64 data) noexcept { if (ir_slot_live(program, id)) program->slot_init_data[ir_slot_idx(id)] = data; }
 Void ir_set_slot_init_kind(Program* program, IrSlotId id, U8 kind) noexcept { if (ir_slot_live(program, id)) program->slot_init_kind[ir_slot_idx(id)] = kind; }
-IrArgId ir_arg_end(const Program* program) noexcept { return program == nullptr ? IrArgId{} : ir_arg_from_idx(program->arg_count); }
-IrParamId ir_param_end(const Program* program) noexcept { return program == nullptr ? IrParamId{} : ir_param_from_idx(program->param_count); }
-Void ir_stmt_mark(U8* seen, IrStmtId id) noexcept { if (seen != nullptr && !ir_stmt_none(id)) seen[ir_stmt_idx(id)] = 1; }
-Bool ir_stmt_marked(const U8* seen, IrStmtId id) noexcept { return seen != nullptr && !ir_stmt_none(id) && seen[ir_stmt_idx(id)] != 0; }
-Void ir_atom_mark(U8* seen, IrAtomId id) noexcept { if (seen != nullptr && !ir_atom_none(id)) seen[ir_atom_idx(id)] = 1; }
-Bool ir_atom_marked(const U8* seen, IrAtomId id) noexcept { return seen != nullptr && !ir_atom_none(id) && seen[ir_atom_idx(id)] != 0; }
 
 IrAtomId ir_atom_first(const Program* program) noexcept { return program != nullptr && program->atom_count != 0 ? ir_atom_from_idx(0) : IrAtomId{}; }
 IrStmtId ir_stmt_first(const Program* program) noexcept { return program != nullptr && program->stmt_count != 0 ? ir_stmt_from_idx(0) : IrStmtId{}; }
@@ -212,9 +204,6 @@ IrArgId ir_stmt_arg_next(const Program* program, IrStmtId stmt, IrArgId id) noex
     return off < ir_stmt_arg_count(program, stmt) ? next : IrArgId{};
 }
 IrArgId ir_stmt_arg_second(const Program* program, IrStmtId stmt) noexcept { return ir_stmt_arg_next(program, stmt, ir_stmt_arg_first(program, stmt)); }
-IrParamId ir_param_cursor(const Program* program) noexcept { return program == nullptr ? IrParamId{} : ir_param_from_idx(program->param_count); }
-IrSlotId ir_slot_cursor(const Program* program) noexcept { return program == nullptr ? IrSlotId{} : ir_slot_from_idx(program->slot_count); }
-IrArgId ir_arg_cursor(const Program* program) noexcept { return program == nullptr ? IrArgId{} : ir_arg_from_idx(program->arg_count); }
 U32 ir_stmt_count(const Program* program) noexcept { return program == nullptr ? 0 : program->stmt_count; }
 U32 ir_atom_count(const Program* program) noexcept { return program == nullptr ? 0 : program->atom_count; }
 U32 ir_slot_count(const Program* program) noexcept { return program == nullptr ? 0 : program->slot_count; }
@@ -223,47 +212,8 @@ U32 ir_sprite_count(const Program* program) noexcept { return program == nullptr
 U32 ir_routine_count(const Program* program) noexcept { return program == nullptr ? 0 : program->routine_count; }
 U32 ir_class_count(const Program* program) noexcept { return program == nullptr ? 0 : program->class_count; }
 U32 ir_buf_count(const Program* program) noexcept { return program == nullptr ? 0 : program->buf_count; }
-
-static Void ir_store_at(Void* table, U32 bytes, U32 index, const Void* value) noexcept {
-    if (table == nullptr || value == nullptr || index == id_none()) return;
-    mem_copy(static_cast<U8*>(table) + static_cast<Size>(index) * bytes, value, bytes);
-}
-static Void ir_load_at(const Void* table, U32 bytes, U32 index, Void* value) noexcept {
-    if (table == nullptr || value == nullptr || index == id_none()) return;
-    mem_copy(value, static_cast<const U8*>(table) + static_cast<Size>(index) * bytes, bytes);
-}
-Void ir_stmt_store(Void* table, U32 bytes, IrStmtId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_stmt_idx(id), value); }
-Void ir_stmt_load(const Void* table, U32 bytes, IrStmtId id, Void* value) noexcept { ir_load_at(table, bytes, ir_stmt_idx(id), value); }
-Void ir_atom_store(Void* table, U32 bytes, IrAtomId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_atom_idx(id), value); }
-Void ir_atom_load(const Void* table, U32 bytes, IrAtomId id, Void* value) noexcept { ir_load_at(table, bytes, ir_atom_idx(id), value); }
-Void ir_slot_store(Void* table, U32 bytes, IrSlotId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_slot_idx(id), value); }
-Void ir_slot_load(const Void* table, U32 bytes, IrSlotId id, Void* value) noexcept { ir_load_at(table, bytes, ir_slot_idx(id), value); }
-Void ir_sprite_store(Void* table, U32 bytes, IrSpriteId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_sprite_idx(id), value); }
-Void ir_sprite_load(const Void* table, U32 bytes, IrSpriteId id, Void* value) noexcept { ir_load_at(table, bytes, ir_sprite_idx(id), value); }
-Void ir_routine_store(Void* table, U32 bytes, IrRoutineId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_routine_idx(id), value); }
-Void ir_routine_load(const Void* table, U32 bytes, IrRoutineId id, Void* value) noexcept { ir_load_at(table, bytes, ir_routine_idx(id), value); }
-Void ir_param_store(Void* table, U32 bytes, IrParamId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_param_idx(id), value); }
-Void ir_param_load(const Void* table, U32 bytes, IrParamId id, Void* value) noexcept { ir_load_at(table, bytes, ir_param_idx(id), value); }
-Void ir_buf_store(Void* table, U32 bytes, IrBufId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_buf_idx(id), value); }
-Void ir_buf_load(const Void* table, U32 bytes, IrBufId id, Void* value) noexcept { ir_load_at(table, bytes, ir_buf_idx(id), value); }
-Void ir_class_store(Void* table, U32 bytes, IrClassId id, const Void* value) noexcept { ir_store_at(table, bytes, ir_class_idx(id), value); }
-Void ir_class_load(const Void* table, U32 bytes, IrClassId id, Void* value) noexcept { ir_load_at(table, bytes, ir_class_idx(id), value); }
-U32 ir_slot_key(IrSlotId id) noexcept { return ir_slot_none(id) ? id_none() : 0x40000000u + ir_slot_idx(id); }
 I64 ir_class_word(IrClassId id) noexcept { return ir_class_none(id) ? static_cast<I64>(id_none()) : static_cast<I64>(ir_class_idx(id)); }
 IrClassId ir_class_from_word(I64 word) noexcept { return word < 0 ? IrClassId{} : ir_class_from_idx(static_cast<U32>(word)); }
-U8 ir_stmt_byte(const U8* table, IrStmtId id) noexcept { return table == nullptr || ir_stmt_none(id) ? 0 : table[ir_stmt_idx(id)]; }
-Void ir_stmt_set_byte(U8* table, IrStmtId id, U8 value) noexcept { if (table != nullptr && !ir_stmt_none(id)) table[ir_stmt_idx(id)] = value; }
-U8 ir_slot_byte(const U8* table, IrSlotId id) noexcept { return table == nullptr || ir_slot_none(id) ? 0 : table[ir_slot_idx(id)]; }
-U8 ir_param_byte(const U8* table, IrParamId id) noexcept { return table == nullptr || ir_param_none(id) ? 0 : table[ir_param_idx(id)]; }
-Void ir_slot_set_byte(U8* table, IrSlotId id, U8 value) noexcept { if (table != nullptr && !ir_slot_none(id)) table[ir_slot_idx(id)] = value; }
-Void ir_param_set_byte(U8* table, IrParamId id, U8 value) noexcept { if (table != nullptr && !ir_param_none(id)) table[ir_param_idx(id)] = value; }
-U8 ir_buf_byte(const U8* table, IrBufId id) noexcept { return table == nullptr || ir_buf_none(id) ? 0 : table[ir_buf_idx(id)]; }
-Void ir_buf_set_byte(U8* table, IrBufId id, U8 value) noexcept { if (table != nullptr && !ir_buf_none(id)) table[ir_buf_idx(id)] = value; }
-U8 ir_sprite_byte(const U8* table, IrSpriteId id) noexcept { return table == nullptr || ir_sprite_none(id) ? 0 : table[ir_sprite_idx(id)]; }
-Void ir_sprite_set_byte(U8* table, IrSpriteId id, U8 value) noexcept { if (table != nullptr && !ir_sprite_none(id)) table[ir_sprite_idx(id)] = value; }
-U8 ir_routine_byte(const U8* table, IrRoutineId id) noexcept { return table == nullptr || ir_routine_none(id) ? 0 : table[ir_routine_idx(id)]; }
-Void ir_routine_set_byte(U8* table, IrRoutineId id, U8 value) noexcept { if (table != nullptr && !ir_routine_none(id)) table[ir_routine_idx(id)] = value; }
-Void ir_trace_stmt(IrStmtId* trace, U32 at, IrStmtId id) noexcept { if (trace != nullptr) trace[at] = id; }
 Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept { return stmt_has_flag(ir_stmt_flags(program, id), bit); }
 IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept {
     for (IrParamId p = ir_sprite_param_first(program, sprite); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {

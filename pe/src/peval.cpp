@@ -1478,7 +1478,6 @@ static AbsVal emit_residual_call(Pe* pe, IrRoutineId routine, const AbsVal* args
     ir_set_stmt_dst(pe->dst, st, tmp);
     ir_set_stmt_c_routine(pe->dst, st, routine);
     ir_set_stmt_type(pe->dst, st, ir_routine_result(pe->src, routine));
-    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
     for (U32 a = 0; a < argc; ++a) program_add_arg(pe->dst, atoms[a]);
     ir_set_stmt_arg_count(pe->dst, st, argc);
     chain_append(pe, st);
@@ -2185,7 +2184,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
                 SymId dst_name = dst_intern_src(pe, ir_stmt_dst(pe->src, pc));
                 ir_set_stmt_dst(pe->dst, st, dst_name);
                 ir_set_stmt_type(pe->dst, st, ir_stmt_type(pe->src, pc));
-                ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
                 for (U32 a = 0; a < ir_stmt_arg_count(pe->src, pc); ++a) {
                     IrArgId at = pe_arg_at(pe->src, pc, a);
                     IrAtomId src_atom = ir_arg_atom(pe->src, at);
@@ -2292,7 +2290,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::Frame);
             ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, ir_stmt_dst(pe->src, pc)));
             ir_set_stmt_c_sprite(pe->dst, st, residual);
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             ir_set_stmt_arg_count(pe->dst, st, 0);
             chain_append(pe, st);
             IrAtomId atom = program_add_local(pe->dst, ir_stmt_dst(pe->dst, st));
@@ -2305,7 +2302,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             U32 argc = ir_stmt_arg_count(pe->src, pc);
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::TailFrame);
             ir_set_stmt_a_atom(pe->dst, st, residual_atom(pe, force_dyn(pe, target)));
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             for (U32 i = 0; i < argc; ++i) {
                 AbsVal arg = eval_src_atom(pe, ir_arg_atom(pe->src, pe_arg_at(pe->src, pc, i)));
                 program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, arg)));
@@ -2366,7 +2362,6 @@ static Void pe_sprite_step(Pe* pe, IrStmtId pc) {
             IrSpriteId residual = pe_reserve_sprite(pe, sprite, extras, argc);
             IrStmtId st = program_add_stmt(pe->dst, StmtOp::Tail);
             ir_set_stmt_c_sprite(pe->dst, st, residual);
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             U32 dst_argc = 0;
             for (U32 i = 0; i < argc; ++i) {
                 program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, extras[i])));
@@ -2476,7 +2471,6 @@ static Void kont_branch_join(Pe* pe, const PeKont* k) noexcept {
 static Void kont_tail_emit(Pe* pe, const PeKont* k) noexcept {
     IrStmtId st = program_add_stmt(pe->dst, StmtOp::Tail);
     ir_set_stmt_c_sprite(pe->dst, st, k->residual);
-    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
     U32 dst_argc = 0;
     for (U32 i = 0; i < k->extra_n; ++i) {
         program_add_arg(pe->dst, residual_atom(pe, force_dyn(pe, k->extras[i])));
@@ -2500,7 +2494,6 @@ static Void kont_frame_emit(Pe* pe, const PeKont* k) noexcept {
     IrStmtId st = program_add_stmt(pe->dst, StmtOp::Frame);
     ir_set_stmt_dst(pe->dst, st, dst_intern_src(pe, ir_stmt_dst(pe->src, k->frame_pc)));
     ir_set_stmt_c_sprite(pe->dst, st, k->residual);
-    ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
     ir_set_stmt_arg_count(pe->dst, st, 0);
     chain_append(pe, st);
     IrAtomId atom = program_add_local(pe->dst, ir_stmt_dst(pe->dst, st));
@@ -2725,7 +2718,6 @@ static Void copy_routine(Pe* pe, IrRoutineId routine) {
         }
         if (ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::Call)) {
             ir_set_stmt_c_routine(pe->dst, st, ir_stmt_c_routine(pe->src, pc));
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             for (IrArgId arg = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(pe->src, pc, arg)) program_add_arg(pe->dst, pe_mapped_atom(&amap, ir_arg_atom(pe->src, arg)));
             ir_set_stmt_arg_count(pe->dst, st, ir_stmt_arg_count(pe->src, pc));
             if (ir_stmt_list_push(&stack, ir_stmt_next(pe->src, pc)) != Status::Ok) {
@@ -2769,7 +2761,6 @@ static Void copy_routine(Pe* pe, IrRoutineId routine) {
             ir_set_stmt_c_buf(pe->dst, st, ir_stmt_c_buf(pe->src, pc));
         }
         if (ir_stmt_op(pe->src, pc) == static_cast<U8>(StmtOp::Phi)) {
-            ir_set_stmt_arg_begin(pe->dst, st, ir_arg_end(pe->dst));
             for (IrArgId arg = ir_stmt_arg_first(pe->src, pc); !ir_arg_none(arg); arg = ir_stmt_arg_next(pe->src, pc, arg)) {
                 IrStmtId pred = ir_arg_pred(pe->src, arg);
                 SymId pred_name = ir_stmt_none(pred) ? dst_intern(pe->dst, "entry", 5) : dst_intern_src(pe, ir_stmt_dst(pe->src, pred));

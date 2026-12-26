@@ -296,7 +296,6 @@ static IrAtomId lower_expr(Ast* ast, Program* program, AstExprId expr, IrStmtId*
             IrStmtId phi = program_add_stmt(program, StmtOp::Phi);
             ir_set_stmt_dst(program, phi, tmp);
             ir_set_stmt_type(program, phi, ir_type(ast_expr_type(ast, at)));
-            ir_set_stmt_arg_begin(program, phi, ir_arg_end(program));
             program_add_phi_pred(program, yes_atom, yes_exit);
             program_add_phi_pred(program, no_atom, no_exit);
             ir_set_stmt_arg_count(program, phi, 2);
@@ -356,7 +355,6 @@ static Status ir_lower(ArcState* st, Ast* ast, Program* program, ParseError* err
         }
         if (op == static_cast<U8>(AstStmtOp::AddrStore)) ir_set_stmt_c_atom(program, st, lower_expr(ast, program, ast_stmt_c_expr(ast, i), &head, &tail, &seq));
         if (op == static_cast<U8>(AstStmtOp::Call) || op == static_cast<U8>(AstStmtOp::Tail) || op == static_cast<U8>(AstStmtOp::TailFrame) || op == static_cast<U8>(AstStmtOp::Phi)) {
-            ir_set_stmt_arg_begin(program, st, ir_arg_end(program));
             for (AstArgId arg = ast_stmt_arg_first(ast, i); !ast_arg_none(arg); arg = ast_stmt_arg_next(ast, i, arg)) {
                 IrAtomId atom = lower_expr(ast, program, ast_arg_expr(ast, arg), &head, &tail, &seq);
                 if (op == static_cast<U8>(AstStmtOp::Phi)) program_add_phi_pred(program, atom, ast_arg_pred(ast, arg));

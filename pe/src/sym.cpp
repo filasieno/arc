@@ -41,10 +41,6 @@ Bool sym_eq(SymId a, SymId b) noexcept { return a == b; }
 
 Bool sym_none(SymId id) noexcept { return sym_off(id) == id_none(); }
 
-SymId sym_from_off(U32 off) noexcept { return sym_make(off); }
-
-U32 name_key(SymId id) noexcept { return sym_off(id); }
-
 SymTab* sym_alloc(Arena* arena) noexcept {
     if (arena == nullptr) return nullptr;
     return static_cast<SymTab*>(arena_alloc(arena, sizeof(SymTab), alignof(SymTab)));
@@ -136,7 +132,7 @@ Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept {
     return sym_len(tab, id) == len && mem_eq(sym_text(tab, id), len, text, len);
 }
 
-U32 sym_index(const SymTab* tab, SymId id) noexcept {
+static U32 sym_index(const SymTab* tab, SymId id) noexcept {
     if (tab == nullptr || sym_off(id) == id_none() || sym_off(id) < tab->prefix || sym_off(id) >= tab->buf_len) return id_none();
     U32 slot = load_u32(tab->buf, sym_off(id) - tab->prefix);
     if (slot >= tab->map_cap) return id_none();
