@@ -20,9 +20,9 @@ struct SpecKey {
     IrSpriteId sprite;
     U32 hash;
     U32 slot_mask_words;
-    U32* static_mask;
-    I64* static_slot;
-    U8* static_slot_kind;
+    IdMap static_mask;
+    IdMap static_slot;
+    IdMap static_slot_kind;
     U32 extra_count;
     U8* extra_static;
     I64* extra_value;
