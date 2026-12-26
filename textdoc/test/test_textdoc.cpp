@@ -1,3 +1,4 @@
+#include "textdoc/invariants.hpp"
 #include "textdoc/messages.hpp"
 #include "textdoc/state.hpp"
 #include "textdoc/store.hpp"
@@ -14,6 +15,12 @@ static void open_text(ArcState* state, const char* text) {
     store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, strlen(text), strlen(text));
 }
 
+static void check_invariants(ArcState* state) {
+    char err[128];
+    err[0] = 0;
+    EXPECT_TRUE(store_check_invariants(state, TextDocId{1}, err, 128)) << err;
+}
+
 TEST(TextDoc, EmptyContent) {
     ArcState* state = fresh();
     open_text(state, "");
@@ -23,6 +30,7 @@ TEST(TextDoc, EmptyContent) {
     EXPECT_EQ(p.line, 0);
     EXPECT_EQ(p.character, 0);
     EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Empty);
+    check_invariants(state);
     arc_state_destroy(state);
 }
 
@@ -343,5 +351,31 @@ TEST(TextDoc, AdaptivePageGrowsThenPromotes) {
     big[4999] = 0;
     store_change_full(state, TextDocId{1}, Version{1}, (const U8*)big, 4999);
     EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    check_invariants(state);
     arc_state_destroy(state);
+}
+
+TEST(TextDoc, InvariantsHoldForDataDrivenInputs) {
+    const char* inputs[] = {
+        "",
+        "Hello World",
+        "ABCDE\nFGHIJ\nKLMNO\n",
+        "\nABCDE",
+        "ABCDE\rFGHIJ",
+        "ABCDE\nFGHIJ",
+        "ABCDE\r\nFGHIJ",
+        "ABCDE\n\nFGHIJ",
+        "ABCDE\r\rFGHIJ",
+        "ABCDE\n\rFGHIJ",
+        "A\nB\rC\r\nD",
+        ("a\xF0\x90\x90\x80" "b"),
+    };
+    for (U32 i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++) {
+        ArcState* state = fresh();
+        open_text(state, inputs[i]);
+        check_invariants(state);
+        store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"next", 4);
+        check_invariants(state);
+        arc_state_destroy(state);
+    }
 }

@@ -249,6 +249,17 @@ static void handle(ArcState* state, Arena* scratch, JsonValue* req, U8* body, U3
         *body_len = n;
         return;
     }
+    if (strcmp(op, "invariants") == 0) {
+        char err[128];
+        err[0] = 0;
+        if (!store_check_invariants(state, id, err, 128)) {
+            fail(err[0] ? err : "invariant");
+            return;
+        }
+        append_str(body, &n, "{\"ok\":true}");
+        *body_len = n;
+        return;
+    }
     if (strcmp(op, "didSave") == 0) {
         DidSaveTextDocumentParams params{};
         params.text_document.id = id;

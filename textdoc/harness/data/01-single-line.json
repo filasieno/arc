@@ -1,0 +1,14 @@
+{
+  "name": "single line",
+  "input": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "Hello World"
+    }
+  ],
+  "dense": true
+}

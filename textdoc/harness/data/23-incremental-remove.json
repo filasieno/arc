@@ -1,0 +1,34 @@
+{
+  "name": "incremental remove",
+  "input": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "function abc() {\n  console.log(\"hello, world!\");\n}"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "text": "",
+          "range": {
+            "start": {
+              "line": 1,
+              "character": 15
+            },
+            "end": {
+              "line": 1,
+              "character": 28
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "dense": true
+}

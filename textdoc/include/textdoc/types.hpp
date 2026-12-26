@@ -94,4 +94,30 @@ struct EditReport {
     I64 line_feed_delta;
 };
 
+struct StoreStats {
+    Version version;
+    DocForm form;
+    U32 page_cap;
+    U64 bytes;
+    U64 units;
+    U64 line_count;
+    U64 lf_lf;
+    U64 lf_cr;
+    U64 lf_crlf;
+    U64 max_line_units;
+    U64 piece_count;
+    U64 piece_units;
+    U64 line_units;
+    U64 line_nodes;
+    PageId page;
+    Version page_version;
+    TextRootId piece_root;
+    TextRootId line_root;
+    U32 live_versions;
+    U32 record_count;
+    U32 live_records;
+    U32 segment_count;
+    U32 empty_segments;
+};
+
 }

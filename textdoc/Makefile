@@ -4,8 +4,8 @@ LDFLAGS ?= -luring
 GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 
-SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp src/store.cpp src/messages.cpp src/server.cpp
-LIB_SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp src/store.cpp src/messages.cpp
+SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp src/store.cpp src/messages.cpp src/invariants.cpp src/server.cpp
+LIB_SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp src/store.cpp src/messages.cpp src/invariants.cpp
 OBJS = $(SRCS:src/%.cpp=build/%.o)
 LIB_OBJS = $(LIB_SRCS:src/%.cpp=build/%.o)
 
@@ -33,6 +33,7 @@ test: all oracle-deps
 	node harness/client.mjs --server oracle
 	node harness/client.mjs --server textdoc
 	node harness/client.mjs --compare
+	node harness/data-driven.mjs
 
 clean:
 	rm -rf build

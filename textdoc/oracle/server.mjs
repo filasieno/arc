@@ -99,6 +99,7 @@ function handle(req) {
     return { ok: true };
   }
   if (op === 'didSave') return { ok: true };
+  if (op === 'invariants') return { ok: true };
   return { ok: false, error: 'unknown' };
 }
 
