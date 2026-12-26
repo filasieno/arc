@@ -2,6 +2,7 @@
 
 #include "pe/cesk.hpp"
 #include "pe/ir.hpp"
+#include "pe/piece.hpp"
 
 namespace pe {
 
@@ -14,6 +15,7 @@ struct AbsVal {
     U8 pad[3];
     IrAtomId atom;
     I64 payload;
+    PieceAddr addr;
 };
 
 struct SpecKey {

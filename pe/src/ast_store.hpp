@@ -1,6 +1,7 @@
 #pragma once
 #include "pe/ast.hpp"
 #include "pe/scope.hpp"
+#include "id_none.hpp"
 
 namespace pe {
 

@@ -16,7 +16,7 @@ private:
     friend U32 piece_root_idx(PieceRoot id) noexcept;
     friend PieceRoot piece_root_from_idx(U32 idx) noexcept;
 public:
-    constexpr PieceRoot() : idx(id_none()) {}
+    constexpr PieceRoot() : idx(0xffffffffu) {}
 };
 
 struct PieceAddr {
@@ -27,7 +27,7 @@ private:
     friend U32 piece_addr_idx(PieceAddr id) noexcept;
     friend PieceAddr piece_addr_from_idx(U32 idx) noexcept;
 public:
-    constexpr PieceAddr() : idx(id_none()) {}
+    constexpr PieceAddr() : idx(0xffffffffu) {}
 };
 
 struct Cell {
@@ -51,8 +51,9 @@ Bool piece_addr_none(PieceAddr id) noexcept;
 PieceRoot piece_table_root(const PieceTable* table) noexcept;
 PieceAddr piece_addr_begin() noexcept;
 PieceAddr piece_addr_add(PieceAddr addr, U32 n) noexcept;
-PieceAddr piece_addr_from_payload(I64 value) noexcept;
-I64 piece_addr_payload(PieceAddr addr) noexcept;
+PieceAddr piece_addr_next(PieceAddr addr) noexcept;
+Cell piece_addr_cell(PieceAddr addr, U8 kind) noexcept;
+Bool piece_cell_addr(Cell cell, PieceAddr* out) noexcept;
 Bool operator==(PieceRoot a, PieceRoot b) noexcept;
 Bool operator!=(PieceRoot a, PieceRoot b) noexcept;
 Bool operator==(PieceAddr a, PieceAddr b) noexcept;
