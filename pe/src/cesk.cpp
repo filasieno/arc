@@ -150,17 +150,19 @@ static Status env_bind(Cesk* m, SymId name, StoreAddr addr) noexcept { return en
 
 static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     Cell cell{v.data, v.kind};
-    U32 next = id_none();
-    Status st = piece_push(&ext_of(m)->store, m->store_root, cell, &next, addr);
+    PieceRoot next{};
+    PieceAddr at{};
+    Status st = piece_push(&ext_of(m)->store, m->store_root, cell, &next, &at);
     if (st != Status::Ok) return st;
     m->store_root = next;
     m->store_count = piece_length(&ext_of(m)->store, m->store_root);
+    if (addr != nullptr) *addr = piece_addr_get(at);
     return Status::Ok;
 }
 
 static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
     Cell cell{};
-    Status st = piece_get(&ext_of(m)->store, m->store_root, addr, &cell);
+    Status st = piece_get(&ext_of(m)->store, m->store_root, piece_addr(addr), &cell);
     if (st != Status::Ok) return st;
     out->data = cell.data;
     out->kind = cell.kind;
@@ -169,8 +171,8 @@ static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
 
 static Status store_write(Cesk* m, U32 addr, Value v) noexcept {
     Cell cell{v.data, v.kind};
-    U32 next = id_none();
-    Status st = piece_set(&ext_of(m)->store, m->store_root, addr, cell, &next);
+    PieceRoot next{};
+    Status st = piece_set(&ext_of(m)->store, m->store_root, piece_addr(addr), cell, &next);
     if (st != Status::Ok) return st;
     m->store_root = next;
     return Status::Ok;
@@ -373,7 +375,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 neu = next;
         for (U32 i = 0; i < span && base + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(&ext->store, m->store_root, base + i, &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(&ext->store, m->store_root, piece_addr(base + i), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = cell;
             ext->compact_map[base + i] = next;
             ++next;
@@ -430,7 +432,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 neu = next;
         for (U32 i = 0; i < len && base + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(&ext->store, m->store_root, base + i, &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(&ext->store, m->store_root, piece_addr(base + i), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
             ext->compact_map[base + i] = next;
             ++next;
@@ -443,13 +445,13 @@ static Status compact_store(Cesk* m) noexcept {
         U32 addr = ext->env_addrs[i];
         if (addr >= m->store_count || ext->compact_map[addr] != id_none()) continue;
         Cell cell{};
-        if (piece_get(&ext->store, m->store_root, addr, &cell) != Status::Ok) return Status::Runtime;
+        if (piece_get(&ext->store, m->store_root, piece_addr(addr), &cell) != Status::Ok) return Status::Runtime;
         ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
         ext->compact_map[addr] = next;
         ++next;
     }
     U32 old_count = m->store_count;
-    U32 root = id_none();
+    PieceRoot root{};
     if (piece_rebuild(&ext->store, ext->compact_cells, next, &root) != Status::Ok) return Status::Full;
     m->store_root = root;
     m->store_count = next;
@@ -818,7 +820,7 @@ static Void kernel_store(Cesk* m, const IrStmtId* jobs, U32 count) noexcept {
         Value v{};
         if (eval_atom(m, ir_stmt_a_atom(m->program, pc), &v) != Status::Ok) return;
         IrSlotId slot = ir_stmt_slot(m->program, pc);
-        SymId frame_name = SymId{0xffffffffu};
+        SymId frame_name = SymId{};
         IrAtomId b_atom = ir_stmt_b_atom(m->program, pc);
         if (ir_atom_live(m->program, b_atom) && ir_atom_op(m->program, b_atom) == static_cast<U8>(AtomOp::Local)) {
             frame_name = ir_atom_name(m->program, b_atom);
@@ -1583,7 +1585,7 @@ static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena*
     if (env_init(&ext->env, arena) != Status::Ok) return Status::Full;
     if (piece_init(&ext->store, arena) != Status::Ok) return Status::Full;
     m->env_root = env_root_none();
-    m->store_root = id_none();
+    m->store_root = PieceRoot{};
     IrSpriteId sprite_id = ir_main_sprite(program);
     if (!ir_sprite_live(program, sprite_id)) return Status::BadArg;
     Value main_frame{};

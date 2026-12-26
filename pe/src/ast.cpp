@@ -153,7 +153,7 @@ AstExprId ast_add_expr(Ast* ast, ExprOp op, I64 payload) noexcept {
     U32 id = ast->expr_count++;
     ast->expr_op[id] = static_cast<U8>(op);
     ast->expr_payload[id] = payload;
-    ast->expr_name[id] = SymId{0xffffffffu};
+    ast->expr_name[id] = SymId{};
     ast->expr_a[id] = id_none();
     ast->expr_b[id] = id_none();
     ast->expr_type[id] = static_cast<U8>(AstType::Int);
@@ -169,12 +169,12 @@ AstStmtId ast_add_stmt(Ast* ast, AstStmtOp op) noexcept {
     if (ensure_stmt(ast) != Status::Ok) return AstStmtId{};
     U32 id = ast->stmt_count++;
     ast->stmt_op[id] = static_cast<U8>(op);
-    ast->stmt_dst[id] = SymId{0xffffffffu};
+    ast->stmt_dst[id] = SymId{};
     ast->stmt_slot[id] = id_none();
     ast->stmt_a[id] = id_none();
     ast->stmt_b[id] = id_none();
     ast->stmt_c[id] = id_none();
-    ast->stmt_sym[id] = SymId{0xffffffffu};
+    ast->stmt_sym[id] = SymId{};
     ast->stmt_next[id] = id_none();
     ast->stmt_arg_begin[id] = 0;
     ast->stmt_arg_count[id] = 0;
@@ -782,7 +782,7 @@ AstSpriteId ast_add_sprite(Ast* ast, SymId name) noexcept {
     ast->sprite_slot_count[id] = 0;
     ast->sprite_entry[id] = id_none();
     ast->sprite_class[id] = id_none();
-    ast->sprite_class_name[id] = SymId{0xffffffffu};
+    ast->sprite_class_name[id] = SymId{};
     return AstStore::make_sprite(id);
 }
 
@@ -839,7 +839,7 @@ AstParamId ast_add_param(Ast* ast, SymId name) noexcept {
     ast->param_name[id] = name;
     ast->param_type[id] = static_cast<U8>(AstType::Int);
     ast->param_class[id] = id_none();
-    ast->param_class_name[id] = SymId{0xffffffffu};
+    ast->param_class_name[id] = SymId{};
     ast->param_bt[id] = static_cast<U8>(AstBindTime::Infer);
     ast->param_count += 1;
     return AstStore::make_param(id);

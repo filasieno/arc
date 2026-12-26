@@ -184,8 +184,8 @@ static Bool name_is_local_or_param(Parser* p, SymId name) noexcept {
 }
 
 static SymId sprite_frame_name(Parser* p) noexcept {
-    if (p->unit_kind != static_cast<U8>(AstUnitKind::Sprite) || !ast_sprite_live(p->ast, p->unit_sprite)) return SymId{0xffffffffu};
-    if (ast_sprite_param_count(p->ast, p->unit_sprite) == 0) return SymId{0xffffffffu};
+    if (p->unit_kind != static_cast<U8>(AstUnitKind::Sprite) || !ast_sprite_live(p->ast, p->unit_sprite)) return SymId{};
+    if (ast_sprite_param_count(p->ast, p->unit_sprite) == 0) return SymId{};
     return ast_param_name(p->ast, ast_sprite_param_begin(p->ast, p->unit_sprite));
 }
 
@@ -540,7 +540,7 @@ static U32 parse_args(Parser* p, AstStmtId stmt, Bool sprite_call) noexcept {
     if (p->tok != Tok::RParen) {
         for (;;) {
             AstExprId expr = parse_expr(p);
-            if (ast_arg_none(ast_add_arg(p->ast, expr, SymId{0xffffffffu}))) set_error(p, "out of memory");
+            if (ast_arg_none(ast_add_arg(p->ast, expr, SymId{}))) set_error(p, "out of memory");
             ++argc;
             if (p->tok == Tok::Comma) { lex(p); continue; }
             break;
@@ -655,7 +655,7 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
         if (!scalar_tok(p->tok)) { set_error(p, "variable must be typed"); return AstStmtId{}; }
         var_type = scalar_type_of(p->tok);
         lex(p);
-        SymId var = SymId{0xffffffffu};
+        SymId var = SymId{};
         if (p->tok != Tok::Ident) { set_error(p, "expected variable name"); return AstStmtId{}; }
         SymId first = intern_ident(p);
         lex(p);
@@ -687,7 +687,7 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
         lex(p);
         U8 local_bt = parse_bind_time(p);
         U8 local_type = static_cast<U8>(AstType::Int);
-        SymId frame_type_name = SymId{0xffffffffu};
+        SymId frame_type_name = SymId{};
         if (scalar_tok(p->tok)) { local_type = scalar_type_of(p->tok); lex(p); }
         else if (p->tok == Tok::Stream || p->tok == Tok::Ident) {
             frame_type_name = p->tok == Tok::Stream ? sym_intern(ast_syms(p->ast), "stream", 6) : intern_ident(p);
@@ -719,7 +719,7 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
         }
         if (p->tok == Tok::Alloc) {
             lex(p);
-            SymId class_name = p->tok == Tok::Stream ? sym_intern(ast_syms(p->ast), "stream", 6) : (p->tok == Tok::Ident ? intern_ident(p) : SymId{0xffffffffu});
+            SymId class_name = p->tok == Tok::Stream ? sym_intern(ast_syms(p->ast), "stream", 6) : (p->tok == Tok::Ident ? intern_ident(p) : SymId{});
             if (sym_none(class_name)) { set_error(p, "alloc must name a sprite class"); return AstStmtId{}; }
             lex(p);
             if (local_type != static_cast<U8>(AstType::Frame) || !sym_eq(frame_type_name, class_name)) { set_error(p, "alloc class must match the local type"); return AstStmtId{}; }
@@ -821,8 +821,8 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
     if (p->tok == Tok::Ident) {
         SymId first = intern_ident(p);
         lex(p);
-        SymId second = SymId{0xffffffffu};
-        SymId third = SymId{0xffffffffu};
+        SymId second = SymId{};
+        SymId third = SymId{};
         U32 dots = 0;
         if (p->tok == Tok::Dot) {
             lex(p);
@@ -841,7 +841,7 @@ static AstStmtId parse_stmt(Parser* p) noexcept {
         if (p->tok == Tok::LParen) { set_error(p, "sprite calls must use tail; routine calls must use let"); return AstStmtId{}; }
         expect(p, Tok::Eq, "expected =");
         SymId instance = sprite_frame_name(p);
-        SymId sprite = p->unit_kind == static_cast<U8>(AstUnitKind::Sprite) ? ast_sprite_name(p->ast, p->unit_sprite) : SymId{0xffffffffu};
+        SymId sprite = p->unit_kind == static_cast<U8>(AstUnitKind::Sprite) ? ast_sprite_name(p->ast, p->unit_sprite) : SymId{};
         SymId var = first;
         if (dots == 2) {
             instance = first;
@@ -982,13 +982,13 @@ static AstStmtId parse_body(Parser* p) noexcept {
 static Void parse_params(Parser* p, Bool sprite) noexcept {
     expect(p, Tok::LParen, "expected (");
     if (sprite) {
-        SymId class_name = SymId{0xffffffffu};
+        SymId class_name = SymId{};
         if (p->tok == Tok::Stream) class_name = sym_intern(ast_syms(p->ast), "stream", 6);
         else if (p->tok == Tok::Ident) class_name = intern_ident(p);
         else { set_error(p, "sprite must name one frame class"); return; }
         lex(p);
         ast_set_sprite_class_name(p->ast, p->unit_sprite, class_name);
-        SymId frame_name = SymId{0xffffffffu};
+        SymId frame_name = SymId{};
         if (p->tok == Tok::Stream) frame_name = sym_intern(ast_syms(p->ast), "stream", 6);
         else if (p->tok == Tok::Ident) frame_name = intern_ident(p);
         else { set_error(p, "sprite first argument must name an instance of its frame class"); return; }
@@ -1005,7 +1005,7 @@ static Void parse_params(Parser* p, Bool sprite) noexcept {
         for (;;) {
             U8 param_bt = parse_bind_time(p);
             U8 param_type = static_cast<U8>(AstType::Int);
-            SymId param_class = SymId{0xffffffffu};
+            SymId param_class = SymId{};
             if (scalar_tok(p->tok)) param_type = scalar_type_of(p->tok);
             else if (sprite && (p->tok == Tok::Stream || p->tok == Tok::Ident)) {
                 param_class = p->tok == Tok::Stream ? sym_intern(ast_syms(p->ast), "stream", 6) : intern_ident(p);
@@ -1075,7 +1075,7 @@ Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error)
             expect(&p, Tok::Semi, "expected ;");
         } else if (p.tok == Tok::Class) {
             lex(&p);
-            SymId name = SymId{0xffffffffu};
+            SymId name = SymId{};
             if (p.tok == Tok::Stream) name = sym_intern(ast_syms(p.ast), "stream", 6);
             else if (p.tok == Tok::Ident) name = intern_ident(&p);
             else { set_error(&p, "expected sprite class name"); break; }
@@ -1144,7 +1144,7 @@ Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError
     U32 pending_n = 0;
     PendingSlot* pending = static_cast<PendingSlot*>(arena_alloc(ast_arena(ast), sizeof(PendingSlot) * pending_cap, alignof(PendingSlot)));
     if (pending == nullptr) return Status::Full;
-    SymId current_sprite = SymId{0xffffffffu};
+    SymId current_sprite = SymId{};
     U32 depth = 0;
     while (p.tok != Tok::End && p.status == Status::Ok) {
         if (p.tok == Tok::Sprite && depth == 0) {
@@ -1164,7 +1164,7 @@ Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError
         }
         if (p.tok == Tok::RBrace) {
             if (depth > 0) --depth;
-            if (depth == 0) current_sprite = SymId{0xffffffffu};
+            if (depth == 0) current_sprite = SymId{};
             lex(&p);
             continue;
         }

@@ -1,6 +1,7 @@
 #include "pe/env.hpp"
 #include "pe/ir.hpp"
 #include "pe/sym.hpp"
+#include "env_store.hpp"
 
 namespace pe {
 
@@ -18,7 +19,7 @@ static Status env_grow(Env* env, U32 need) noexcept {
 
 static U32 env_height(const Env* env, EnvRoot root) noexcept {
     if (env_none(root)) return 0;
-    return env->nodes[root.idx].height;
+    return env->nodes[EnvStore::root(root)].height;
 }
 
 static U32 env_max(U32 a, U32 b) noexcept { return a > b ? a : b; }
@@ -37,43 +38,43 @@ static Status env_make(Env* env, EnvKey key, StoreAddr addr, EnvRoot left, EnvRo
 
 static I32 env_balance(const Env* env, EnvRoot root) noexcept {
     if (env_none(root)) return 0;
-    return static_cast<I32>(env_height(env, env->nodes[root.idx].left)) - static_cast<I32>(env_height(env, env->nodes[root.idx].right));
+    return static_cast<I32>(env_height(env, env->nodes[EnvStore::root(root)].left)) - static_cast<I32>(env_height(env, env->nodes[EnvStore::root(root)].right));
 }
 
 static Status env_rotate_right(Env* env, EnvRoot root, EnvRoot* out) noexcept {
-    EnvRoot left = env->nodes[root.idx].left;
-    EnvRoot new_right = EnvRoot{0xffffffffu};
-    if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, env->nodes[left.idx].right, env->nodes[root.idx].right, &new_right) != Status::Ok) return Status::Full;
-    return env_make(env, env->nodes[left.idx].key, env->nodes[left.idx].addr, env->nodes[left.idx].left, new_right, out);
+    EnvRoot left = env->nodes[EnvStore::root(root)].left;
+    EnvRoot new_right = EnvRoot{};
+    if (env_make(env, env->nodes[EnvStore::root(root)].key, env->nodes[EnvStore::root(root)].addr, env->nodes[EnvStore::root(left)].right, env->nodes[EnvStore::root(root)].right, &new_right) != Status::Ok) return Status::Full;
+    return env_make(env, env->nodes[EnvStore::root(left)].key, env->nodes[EnvStore::root(left)].addr, env->nodes[EnvStore::root(left)].left, new_right, out);
 }
 
 static Status env_rotate_left(Env* env, EnvRoot root, EnvRoot* out) noexcept {
-    EnvRoot right = env->nodes[root.idx].right;
-    EnvRoot new_left = EnvRoot{0xffffffffu};
-    if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, env->nodes[root.idx].left, env->nodes[right.idx].left, &new_left) != Status::Ok) return Status::Full;
-    return env_make(env, env->nodes[right.idx].key, env->nodes[right.idx].addr, new_left, env->nodes[right.idx].right, out);
+    EnvRoot right = env->nodes[EnvStore::root(root)].right;
+    EnvRoot new_left = EnvRoot{};
+    if (env_make(env, env->nodes[EnvStore::root(root)].key, env->nodes[EnvStore::root(root)].addr, env->nodes[EnvStore::root(root)].left, env->nodes[EnvStore::root(right)].left, &new_left) != Status::Ok) return Status::Full;
+    return env_make(env, env->nodes[EnvStore::root(right)].key, env->nodes[EnvStore::root(right)].addr, new_left, env->nodes[EnvStore::root(right)].right, out);
 }
 
 static Status env_rebalance(Env* env, EnvRoot root, EnvRoot* out) noexcept {
     I32 bal = env_balance(env, root);
     if (bal > 1) {
-        EnvRoot left = env->nodes[root.idx].left;
+        EnvRoot left = env->nodes[EnvStore::root(root)].left;
         if (env_balance(env, left) < 0) {
-            EnvRoot rotated = EnvRoot{0xffffffffu};
+            EnvRoot rotated = EnvRoot{};
             if (env_rotate_left(env, left, &rotated) != Status::Ok) return Status::Full;
-            EnvRoot rebuilt = EnvRoot{0xffffffffu};
-            if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, rotated, env->nodes[root.idx].right, &rebuilt) != Status::Ok) return Status::Full;
+            EnvRoot rebuilt = EnvRoot{};
+            if (env_make(env, env->nodes[EnvStore::root(root)].key, env->nodes[EnvStore::root(root)].addr, rotated, env->nodes[EnvStore::root(root)].right, &rebuilt) != Status::Ok) return Status::Full;
             return env_rotate_right(env, rebuilt, out);
         }
         return env_rotate_right(env, root, out);
     }
     if (bal < -1) {
-        EnvRoot right = env->nodes[root.idx].right;
+        EnvRoot right = env->nodes[EnvStore::root(root)].right;
         if (env_balance(env, right) > 0) {
-            EnvRoot rotated = EnvRoot{0xffffffffu};
+            EnvRoot rotated = EnvRoot{};
             if (env_rotate_right(env, right, &rotated) != Status::Ok) return Status::Full;
-            EnvRoot rebuilt = EnvRoot{0xffffffffu};
-            if (env_make(env, env->nodes[root.idx].key, env->nodes[root.idx].addr, env->nodes[root.idx].left, rotated, &rebuilt) != Status::Ok) return Status::Full;
+            EnvRoot rebuilt = EnvRoot{};
+            if (env_make(env, env->nodes[EnvStore::root(root)].key, env->nodes[EnvStore::root(root)].addr, env->nodes[EnvStore::root(root)].left, rotated, &rebuilt) != Status::Ok) return Status::Full;
             return env_rotate_left(env, rebuilt, out);
         }
         return env_rotate_left(env, root, out);
@@ -93,17 +94,17 @@ Status env_init(Env* env, Arena* arena) noexcept {
 
 StoreAddr env_find(const Env* env, EnvRoot root, EnvKey key) noexcept {
     while (!env_none(root)) {
-        const EnvNode* node = &env->nodes[root.idx];
+        const EnvNode* node = &env->nodes[EnvStore::root(root)];
         if (key == node->key) return node->addr;
         root = key < node->key ? node->left : node->right;
     }
-    return StoreAddr{0xffffffffu};
+    return StoreAddr{};
 }
 
 Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* next_root) noexcept {
     if (env == nullptr || next_root == nullptr) return Status::BadArg;
-    if (env_none(root)) return env_make(env, key, addr, EnvRoot{0xffffffffu}, EnvRoot{0xffffffffu}, next_root);
-    const EnvNode node = env->nodes[root.idx];
+    if (env_none(root)) return env_make(env, key, addr, EnvRoot{}, EnvRoot{}, next_root);
+    const EnvNode node = env->nodes[EnvStore::root(root)];
     EnvRoot left = node.left;
     EnvRoot right = node.right;
     StoreAddr stored = node.addr;
@@ -113,30 +114,44 @@ Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* n
     } else {
         if (env_insert(env, node.right, key, addr, &right) != Status::Ok) return Status::Full;
     }
-    EnvRoot rebuilt = EnvRoot{0xffffffffu};
+    EnvRoot rebuilt = EnvRoot{};
     if (env_make(env, node.key, stored, left, right, &rebuilt) != Status::Ok) return Status::Full;
     return env_rebalance(env, rebuilt, next_root);
 }
 
 U32 env_count(const Env* env) noexcept { return env == nullptr ? 0 : env->count; }
 
+Bool env_none(EnvRoot id) noexcept { return EnvStore::root(id) == id_none(); }
+Bool store_addr_none(StoreAddr id) noexcept { return EnvStore::addr(id) == id_none(); }
+Bool operator==(EnvRoot a, EnvRoot b) noexcept { return EnvStore::root(a) == EnvStore::root(b); }
+Bool operator!=(EnvRoot a, EnvRoot b) noexcept { return EnvStore::root(a) != EnvStore::root(b); }
+Bool operator==(EnvKey a, EnvKey b) noexcept { return EnvStore::key(a) == EnvStore::key(b); }
+Bool operator!=(EnvKey a, EnvKey b) noexcept { return EnvStore::key(a) != EnvStore::key(b); }
+Bool operator<(EnvKey a, EnvKey b) noexcept { return EnvStore::key(a) < EnvStore::key(b); }
+Bool operator==(StoreAddr a, StoreAddr b) noexcept { return EnvStore::addr(a) == EnvStore::addr(b); }
+Bool operator!=(StoreAddr a, StoreAddr b) noexcept { return EnvStore::addr(a) != EnvStore::addr(b); }
+EnvRoot env_root(U32 idx) noexcept { return EnvStore::make_root(idx); }
+EnvKey env_key(U32 bits) noexcept { return EnvStore::make_key(bits); }
+StoreAddr store_addr(U32 idx) noexcept { return EnvStore::make_addr(idx); }
+EnvRoot env_root_none() noexcept { return EnvRoot{}; }
+
 EnvKey env_key_sym(SymId name) noexcept { return env_key(name_key(name)); }
 
 EnvKey env_key_slot(IrSlotId slot) noexcept { return env_key(ir_slot_key(slot)); }
 
-U32 store_addr_get(StoreAddr addr) noexcept { return addr.idx; }
+U32 store_addr_get(StoreAddr addr) noexcept { return EnvStore::addr(addr); }
 
-Bool env_root_live(const Env* env, EnvRoot root) noexcept { return env != nullptr && !env_none(root) && root.idx < env->count; }
+Bool env_root_live(const Env* env, EnvRoot root) noexcept { return env != nullptr && !env_none(root) && EnvStore::root(root) < env->count; }
 
 EnvNode env_node(const Env* env, EnvRoot root) noexcept {
     EnvNode empty{};
     empty.key = env_key(0);
-    empty.addr = StoreAddr{0xffffffffu};
-    empty.left = EnvRoot{0xffffffffu};
-    empty.right = EnvRoot{0xffffffffu};
+    empty.addr = StoreAddr{};
+    empty.left = EnvRoot{};
+    empty.right = EnvRoot{};
     empty.height = 0;
-    if (env == nullptr || env_none(root) || root.idx >= env->count) return empty;
-    return env->nodes[root.idx];
+    if (env == nullptr || env_none(root) || EnvStore::root(root) >= env->count) return empty;
+    return env->nodes[EnvStore::root(root)];
 }
 
 } // namespace pe

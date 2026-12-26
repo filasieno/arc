@@ -1,4 +1,5 @@
 #include "pe/sym.hpp"
+#include "sym_store.hpp"
 
 namespace pe {
 
@@ -31,13 +32,17 @@ static U32 load_u32(const Char* buf, U32 off) noexcept {
 
 static Void store_u32(Char* buf, U32 off, U32 v) noexcept { mem_copy(buf + off, &v, 4); }
 
-Bool sym_eq(SymId a, SymId b) noexcept { return a.off == b.off; }
+Bool operator==(SymId a, SymId b) noexcept { return SymStore::off(a) == SymStore::off(b); }
 
-Bool sym_none(SymId id) noexcept { return id.off == id_none(); }
+Bool operator!=(SymId a, SymId b) noexcept { return SymStore::off(a) != SymStore::off(b); }
 
-SymId sym_from_off(U32 off) noexcept { return SymId{off}; }
+Bool sym_eq(SymId a, SymId b) noexcept { return a == b; }
 
-U32 name_key(SymId id) noexcept { return id.off; }
+Bool sym_none(SymId id) noexcept { return SymStore::off(id) == id_none(); }
+
+SymId sym_from_off(U32 off) noexcept { return SymStore::make(off); }
+
+U32 name_key(SymId id) noexcept { return SymStore::off(id); }
 
 Status sym_init(SymTab* tab, Arena* arena) noexcept {
     if (tab == nullptr || arena == nullptr) return Status::BadArg;
@@ -104,20 +109,20 @@ static Status map_grow(SymTab* tab) noexcept {
         U32 slot = hash & mask;
         while (tab->map[slot] != id_none()) slot = (slot + 1u) & mask;
         tab->map[slot] = dense;
-        store_u32(tab->buf, tab->id[dense].off - tab->prefix, slot);
+        store_u32(tab->buf, SymStore::off(tab->id[dense]) - tab->prefix, slot);
         tab->map_count += 1;
     }
     return Status::Ok;
 }
 
 const Char* sym_text(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || id.off == id_none() || id.off < tab->prefix || id.off >= tab->buf_len) return "";
-    return tab->buf + id.off;
+    if (tab == nullptr || SymStore::off(id) == id_none() || SymStore::off(id) < tab->prefix || SymStore::off(id) >= tab->buf_len) return "";
+    return tab->buf + SymStore::off(id);
 }
 
 U32 sym_len(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || id.off == id_none() || id.off < tab->prefix || id.off >= tab->buf_len) return 0;
-    return load_u32(tab->buf, id.off - 4u);
+    if (tab == nullptr || SymStore::off(id) == id_none() || SymStore::off(id) < tab->prefix || SymStore::off(id) >= tab->buf_len) return 0;
+    return load_u32(tab->buf, SymStore::off(id) - 4u);
 }
 
 Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept {
@@ -126,43 +131,43 @@ Bool sym_is(const SymTab* tab, SymId id, const Char* text, U32 len) noexcept {
 }
 
 U32 sym_index(const SymTab* tab, SymId id) noexcept {
-    if (tab == nullptr || id.off == id_none() || id.off < tab->prefix || id.off >= tab->buf_len) return id_none();
-    U32 slot = load_u32(tab->buf, id.off - tab->prefix);
+    if (tab == nullptr || SymStore::off(id) == id_none() || SymStore::off(id) < tab->prefix || SymStore::off(id) >= tab->buf_len) return id_none();
+    U32 slot = load_u32(tab->buf, SymStore::off(id) - tab->prefix);
     if (slot >= tab->map_cap) return id_none();
     U32 dense = tab->map[slot];
-    if (dense >= tab->sym_count || tab->id[dense].off != id.off) return id_none();
+    if (dense >= tab->sym_count || SymStore::off(tab->id[dense]) != SymStore::off(id)) return id_none();
     return dense;
 }
 
 SymId sym_find(const SymTab* tab, const Char* text, U32 len) noexcept {
-    if (tab == nullptr || text == nullptr) return SymId{0xffffffffu};
-    if (tab->map_cap == 0) return SymId{0xffffffffu};
+    if (tab == nullptr || text == nullptr) return SymId{};
+    if (tab->map_cap == 0) return SymId{};
     Bool hit = false;
     U32 slot = map_probe(tab, hash_bytes(text, len), text, len, &hit);
-    if (!hit || slot == id_none()) return SymId{0xffffffffu};
+    if (!hit || slot == id_none()) return SymId{};
     return tab->id[tab->map[slot]];
 }
 
 SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept {
-    if (tab == nullptr || text == nullptr) return SymId{0xffffffffu};
+    if (tab == nullptr || text == nullptr) return SymId{};
     SymId found = sym_find(tab, text, len);
-    if (found.off != id_none()) return found;
+    if (!sym_none(found)) return found;
     if (tab->map_cap == 0 || (tab->map_count + 1u) * 10u >= tab->map_cap * 7u) {
-        if (map_grow(tab) != Status::Ok) return SymId{0xffffffffu};
+        if (map_grow(tab) != Status::Ok) return SymId{};
     }
-    if (ensure_ids(tab) != Status::Ok) return SymId{0xffffffffu};
-    if (ensure_buf(tab, tab->prefix + len) != Status::Ok) return SymId{0xffffffffu};
+    if (ensure_ids(tab) != Status::Ok) return SymId{};
+    if (ensure_buf(tab, tab->prefix + len) != Status::Ok) return SymId{};
     U32 hash = hash_bytes(text, len);
     Bool hit = false;
     U32 slot = map_probe(tab, hash, text, len, &hit);
-    if (slot == id_none() || hit) return hit ? found : SymId{0xffffffffu};
+    if (slot == id_none() || hit) return hit ? found : SymId{};
     U32 rec = tab->buf_len;
     store_u32(tab->buf, rec, slot);
     store_u32(tab->buf, rec + 4u, len);
     mem_copy(tab->buf + rec + tab->prefix, text, len);
     tab->buf_len += tab->prefix + len;
     U32 dense = tab->sym_count++;
-    tab->id[dense] = SymId{rec + tab->prefix};
+    tab->id[dense] = SymStore::make(rec + tab->prefix);
     tab->id_hash[dense] = hash;
     tab->map[slot] = dense;
     tab->map_count += 1;
@@ -171,7 +176,7 @@ SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept {
 
 SymId sym_intern_created(SymTab* tab, const Char* text, U32 len, Bool* created) noexcept {
     if (created != nullptr) *created = false;
-    if (tab == nullptr || text == nullptr) return SymId{0xffffffffu};
+    if (tab == nullptr || text == nullptr) return SymId{};
     SymId found = sym_find(tab, text, len);
     if (!sym_none(found)) return found;
     SymId id = sym_intern(tab, text, len);
@@ -179,11 +184,11 @@ SymId sym_intern_created(SymTab* tab, const Char* text, U32 len, Bool* created) 
     return id;
 }
 
-SymId sym_first(const SymTab* tab) noexcept { return tab == nullptr || tab->sym_count == 0 ? SymId{0xffffffffu} : tab->id[0]; }
+SymId sym_first(const SymTab* tab) noexcept { return tab == nullptr || tab->sym_count == 0 ? SymId{} : tab->id[0]; }
 
 SymId sym_next(const SymTab* tab, SymId id) noexcept {
     U32 dense = sym_index(tab, id);
-    if (tab == nullptr || dense == id_none() || dense + 1u >= tab->sym_count) return SymId{0xffffffffu};
+    if (tab == nullptr || dense == id_none() || dense + 1u >= tab->sym_count) return SymId{};
     return tab->id[dense + 1u];
 }
 

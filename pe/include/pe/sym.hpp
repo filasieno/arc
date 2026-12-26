@@ -6,7 +6,12 @@
 namespace pe {
 
 struct SymId {
+private:
     U32 off;
+    constexpr explicit SymId(U32 v) : off(v) {}
+    friend struct SymStore;
+public:
+    constexpr SymId() : off(id_none()) {}
 };
 
 struct SymTab {
@@ -24,8 +29,8 @@ struct SymTab {
     U32 prefix;
 };
 
-inline Bool operator==(SymId a, SymId b) noexcept { return a.off == b.off; }
-inline Bool operator!=(SymId a, SymId b) noexcept { return a.off != b.off; }
+Bool operator==(SymId a, SymId b) noexcept;
+Bool operator!=(SymId a, SymId b) noexcept;
 
 Status sym_init(SymTab* tab, Arena* arena) noexcept;
 SymId sym_intern(SymTab* tab, const Char* text, U32 len) noexcept;

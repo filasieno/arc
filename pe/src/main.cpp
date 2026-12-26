@@ -136,7 +136,7 @@ static Void mark_dynamic(ArcState* state, const Char* name, Bind* binds, U32* bi
     SymId pname = sym_find(program_syms(arc_program(state)), name, len);
     for (U32 p = 0; p < main_n; ++p) {
         IrParamId at = program_sprite_value_param(arc_program(state), ir_main_sprite(arc_program(state)), p);
-        SymId id = ir_param_none(at) ? SymId{0xffffffffu} : ir_param_name(arc_program(state), at);
+        SymId id = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(state), at);
         if (id == pname) {
             main_args[p].op = static_cast<U8>(AbsOp::Dynamic);
             main_args[p].payload = 0;
@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
             IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), i);
-            SymId pname = ir_param_none(at) ? SymId{0xffffffffu} : ir_param_name(arc_program(&state), at);
+            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(&state), at);
             main_args[i].atom = program_add_local(arc_program(&state), pname);
         }
         for (int i = 3; i < argc; ++i) {
@@ -250,7 +250,7 @@ int main(int argc, char** argv) {
                     SymId pname = sym_find(program_syms(arc_program(&state)), spec, eq);
                     for (U32 p = 0; p < main_n; ++p) {
                         IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), p);
-                        SymId id = ir_param_none(at) ? SymId{0xffffffffu} : ir_param_name(arc_program(&state), at);
+                        SymId id = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(&state), at);
                         if (id == pname) {
                             U8 ptype = ir_param_type(arc_program(&state), at);
                             I64 v = 0;
@@ -313,7 +313,7 @@ int main(int argc, char** argv) {
         for (U32 i = 0; i < main_n; ++i) {
             main_args[i].op = static_cast<U8>(AbsOp::Dynamic);
             IrParamId at = program_sprite_value_param(arc_program(&state), ir_main_sprite(arc_program(&state)), i);
-            SymId pname = ir_param_none(at) ? SymId{0xffffffffu} : ir_param_name(arc_program(&state), at);
+            SymId pname = ir_param_none(at) ? SymId{} : ir_param_name(arc_program(&state), at);
             main_args[i].atom = program_add_local(arc_program(&state), pname);
         }
         Program residual{};

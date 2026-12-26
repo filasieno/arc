@@ -1,6 +1,7 @@
 #include "pe/api.hpp"
 #include "pe/env.hpp"
 #include "pe/piece.hpp"
+#include "pe/sym.hpp"
 
 #include <cstring>
 #include <gtest/gtest.h>
@@ -8,16 +9,20 @@
 TEST(Env, InsertKeepsPreviousRoot) {
     pe::Arena arena{};
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
+    pe::SymTab tab{};
+    ASSERT_EQ(pe::sym_init(&tab, &arena), pe::Status::Ok);
+    pe::SymId a = pe::sym_intern(&tab, "a", 1);
+    pe::SymId b = pe::sym_intern(&tab, "b", 1);
     pe::Env env{};
     ASSERT_EQ(pe::env_init(&env, &arena), pe::Status::Ok);
     pe::EnvRoot root0 = pe::env_root_none();
     pe::EnvRoot root1 = pe::env_root_none();
     pe::EnvRoot root2 = pe::env_root_none();
-    ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key(1), pe::store_addr(10), &root1), pe::Status::Ok);
-    ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key(2), pe::store_addr(20), &root2), pe::Status::Ok);
-    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root1, pe::env_key(1))), 10u);
-    EXPECT_TRUE(pe::store_addr_none(pe::env_find(&env, root1, pe::env_key(2))));
-    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root2, pe::env_key(2))), 20u);
+    ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key_sym(a), pe::store_addr(10), &root1), pe::Status::Ok);
+    ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key_sym(b), pe::store_addr(20), &root2), pe::Status::Ok);
+    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root1, pe::env_key_sym(a))), 10u);
+    EXPECT_TRUE(pe::store_addr_none(pe::env_find(&env, root1, pe::env_key_sym(b))));
+    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root2, pe::env_key_sym(b))), 20u);
     pe::arena_destroy(&arena);
 }
 
@@ -38,9 +43,9 @@ TEST(Piece, GrowthZerosNewCells) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
-    pe::U32 root = pe::id_none();
+    pe::PieceRoot root{};
     for (pe::U32 i = 0; i < 20; ++i) {
-        pe::U32 addr = 0;
+        pe::PieceAddr addr{};
         ASSERT_EQ(pe::piece_push(&table, root, pe::Cell{static_cast<pe::I64>(i + 1), 1}, &root, &addr), pe::Status::Ok);
     }
     ASSERT_GT(table.add_cap, table.add_len);
@@ -63,7 +68,7 @@ TEST(Print, PreviousPrintSurvivesLaterPrint) {
     pe::Printer printer{};
     printer.arena = pe::arc_arena(&state);
     ASSERT_EQ(pe::print_program(&state, pe::arc_program(&state), &printer), pe::Status::Ok);
-    pe::U32 first_root = printer.root;
+    pe::PieceRoot first_root = printer.root;
     char first[512];
     pe::U32 first_len = 0;
     ASSERT_EQ(pe::piece_flatten_text(&printer.text, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
@@ -88,7 +93,7 @@ TEST(Parse, SourceCopySurvivesCallerMutation) {
     src[0] = 'X';
     char kept[128];
     pe::U32 kept_len = 0;
-    ASSERT_EQ(pe::arc_source(&state, state.source_root, kept, sizeof(kept), &kept_len), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_source(&state, pe::arc_source_root(&state), kept, sizeof(kept), &kept_len), pe::Status::Ok);
     EXPECT_EQ(kept[0], 'c');
     pe::Value result{};
     ASSERT_EQ(pe::arc_run(&state, nullptr, 0, &result), pe::Status::Ok);
@@ -101,10 +106,10 @@ TEST(Piece, WriteKeepsPreviousVersion) {
     ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
     pe::PieceTable table{};
     ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
-    pe::U32 root0 = pe::id_none();
-    pe::U32 addr = 0;
+    pe::PieceRoot root0{};
+    pe::PieceAddr addr{};
     ASSERT_EQ(pe::piece_push(&table, root0, pe::Cell{7, 0}, &root0, &addr), pe::Status::Ok);
-    pe::U32 root1 = pe::id_none();
+    pe::PieceRoot root1{};
     ASSERT_EQ(pe::piece_set(&table, root0, addr, pe::Cell{9, 0}, &root1), pe::Status::Ok);
     pe::Cell old_cell{};
     pe::Cell new_cell{};

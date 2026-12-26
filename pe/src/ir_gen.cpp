@@ -130,7 +130,7 @@ static SymId fresh_named(Program* program, Char a, Char b, U32* seq) noexcept {
         }
         while (t != 0) buf[p++] = tmp[--t];
         Bool created = false;
-        SymId id = program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_intern_created(program_syms(program), buf, p, &created);
+        SymId id = program_syms(program) == nullptr ? SymId{} : sym_intern_created(program_syms(program), buf, p, &created);
         if (!sym_none(id) && created) return id;
     }
 }
@@ -1198,7 +1198,7 @@ static Status copy_decls(Ast* ast, Program* program) noexcept {
     if (ast_slots_indexed(ast)) program_mark_slots_indexed(program);
     ir_set_main_sprite(program, program_find_sprite(program, ast_sprite_name(ast, ast_main_sprite(ast))));
     if (ir_sprite_none(ir_main_sprite(program))) {
-        AstSpriteId main = ast_find_sprite(ast, ast_syms(ast) == nullptr ? SymId{0xffffffffu} : sym_find(ast_syms(ast), "main", 4));
+        AstSpriteId main = ast_find_sprite(ast, ast_syms(ast) == nullptr ? SymId{} : sym_find(ast_syms(ast), "main", 4));
         ir_set_main_sprite(program, program_find_sprite(program, ast_sprite_name(ast, main)));
     }
     return Status::Ok;

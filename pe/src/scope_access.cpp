@@ -44,13 +44,13 @@ UseId use_next(const ScopeGraph* graph, UseId id) noexcept { if (!use_live(graph
 ScopeId edge_from(const ScopeGraph* graph, EdgeId id) noexcept { return edge_live(graph, id) ? graph->edge_from[ScopeStore::edge(id)] : ScopeId{}; }
 ScopeId edge_to(const ScopeGraph* graph, EdgeId id) noexcept { return edge_live(graph, id) ? graph->edge_to[ScopeStore::edge(id)] : ScopeId{}; }
 ScopeId use_scope(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_scope[ScopeStore::use(id)] : ScopeId{}; }
-SymId use_name(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_name[ScopeStore::use(id)] : SymId{0xffffffffu}; }
+SymId use_name(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_name[ScopeStore::use(id)] : SymId{}; }
 U8 use_ns(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_ns[ScopeStore::use(id)] : 0; }
 DefId use_decl(const ScopeGraph* graph, UseId id) noexcept { return use_live(graph, id) ? graph->ref_decl[ScopeStore::use(id)] : DefId{}; }
 Void use_set_decl(ScopeGraph* graph, UseId id, DefId decl) noexcept { if (use_live(graph, id)) graph->ref_decl[ScopeStore::use(id)] = decl; }
 ScopeId scope_parent(const ScopeGraph* graph, ScopeId id) noexcept { return scope_live(graph, id) ? graph->scope_parent[ScopeStore::scope(id)] : ScopeId{}; }
 DefId def_next_in_scope(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_next[ScopeStore::def(id)] : DefId{}; }
-SymId def_name(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_name[ScopeStore::def(id)] : SymId{0xffffffffu}; }
+SymId def_name(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_name[ScopeStore::def(id)] : SymId{}; }
 U8 def_kind(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_kind[ScopeStore::def(id)] : 0; }
 U8 def_type(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_type[ScopeStore::def(id)] : 0; }
 DefTarget def_target(const ScopeGraph* graph, DefId id) noexcept { return def_live(graph, id) ? graph->decl_target[ScopeStore::def(id)] : DefTarget{}; }

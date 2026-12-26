@@ -1,4 +1,5 @@
 #include "pe/piece.hpp"
+#include "piece_store.hpp"
 
 namespace pe {
 
@@ -174,9 +175,9 @@ Status piece_init(PieceTable* table, Arena* arena) noexcept {
     return Status::Ok;
 }
 
-U32 piece_length(const PieceTable* table, U32 root) noexcept { return piece_span(table, root); }
+static U32 piece_length_raw(const PieceTable* table, U32 root) noexcept { return piece_span(table, root); }
 
-Status piece_get(const PieceTable* table, U32 root, U32 addr, Cell* out) noexcept {
+static Status piece_get_raw(const PieceTable* table, U32 root, U32 addr, Cell* out) noexcept {
     if (table == nullptr || out == nullptr) return Status::BadArg;
     while (root != id_none()) {
         PieceNode node = table->nodes[root];
@@ -204,7 +205,7 @@ static Status piece_append_cell(PieceTable* table, Cell value, Piece* piece) noe
     return Status::Ok;
 }
 
-Status piece_set(PieceTable* table, U32 root, U32 addr, Cell value, U32* next_root) noexcept {
+static Status piece_set_raw(PieceTable* table, U32 root, U32 addr, Cell value, U32* next_root) noexcept {
     if (table == nullptr || next_root == nullptr) return Status::BadArg;
     if (addr >= piece_span(table, root)) return Status::NotFound;
     U32 left = id_none();
@@ -220,7 +221,7 @@ Status piece_set(PieceTable* table, U32 root, U32 addr, Cell value, U32* next_ro
     return piece_concat(table, with_left, right, next_root);
 }
 
-Status piece_push(PieceTable* table, U32 root, Cell value, U32* next_root, U32* addr) noexcept {
+static Status piece_push_raw(PieceTable* table, U32 root, Cell value, U32* next_root, U32* addr) noexcept {
     if (table == nullptr || next_root == nullptr || addr == nullptr) return Status::BadArg;
     Piece piece{};
     if (piece_append_cell(table, value, &piece) != Status::Ok) return Status::Full;
@@ -228,7 +229,7 @@ Status piece_push(PieceTable* table, U32 root, Cell value, U32* next_root, U32* 
     return piece_join(table, root, piece, id_none(), next_root);
 }
 
-Status piece_rebuild(PieceTable* table, const Cell* cells, U32 count, U32* root) noexcept {
+static Status piece_rebuild_raw(PieceTable* table, const Cell* cells, U32 count, U32* root) noexcept {
     if (table == nullptr || root == nullptr || (cells == nullptr && count != 0)) return Status::BadArg;
     if (piece_grow_orig(table, count + 1u) != Status::Ok) return Status::Full;
     for (U32 i = 0; i < count; ++i) table->orig[i] = cells[i];
@@ -279,7 +280,7 @@ Status piece_load_text(PieceTable* table, const Char* text, U32 len) noexcept {
     return Status::Ok;
 }
 
-Status piece_append_text(PieceTable* table, U32 root, const Char* text, U32 len, U32* next_root) noexcept {
+static Status piece_append_text_raw(PieceTable* table, U32 root, const Char* text, U32 len, U32* next_root) noexcept {
     if (table == nullptr || next_root == nullptr || (text == nullptr && len != 0)) return Status::BadArg;
     U32 cur = root;
     for (U32 i = 0; i < len; ++i) {
@@ -287,7 +288,7 @@ Status piece_append_text(PieceTable* table, U32 root, const Char* text, U32 len,
         cell.data = static_cast<U8>(text[i]);
         U32 addr = 0;
         U32 next = id_none();
-        if (piece_push(table, cur, cell, &next, &addr) != Status::Ok) return Status::Full;
+        if (piece_push_raw(table, cur, cell, &next, &addr) != Status::Ok) return Status::Full;
         cur = next;
     }
     *next_root = cur;
@@ -296,18 +297,58 @@ Status piece_append_text(PieceTable* table, U32 root, const Char* text, U32 len,
     return Status::Ok;
 }
 
-Status piece_flatten_text(const PieceTable* table, U32 root, Char* out, U32 cap, U32* len) noexcept {
+static Status piece_flatten_text_raw(const PieceTable* table, U32 root, Char* out, U32 cap, U32* len) noexcept {
     if (table == nullptr || out == nullptr || len == nullptr) return Status::BadArg;
     U32 n = piece_span(table, root);
     if (n + 1u > cap) return Status::Full;
     for (U32 i = 0; i < n; ++i) {
         Cell cell{};
-        if (piece_get(table, root, i, &cell) != Status::Ok) return Status::NotFound;
+        if (piece_get_raw(table, root, i, &cell) != Status::Ok) return Status::NotFound;
         out[i] = static_cast<Char>(cell.data);
     }
     out[n] = 0;
     *len = n;
     return Status::Ok;
 }
+
+U32 piece_length(const PieceTable* table, PieceRoot root) noexcept { return piece_length_raw(table, PieceStore::root(root)); }
+Status piece_get(const PieceTable* table, PieceRoot root, PieceAddr addr, Cell* out) noexcept { return piece_get_raw(table, PieceStore::root(root), PieceStore::addr(addr), out); }
+Status piece_set(PieceTable* table, PieceRoot root, PieceAddr addr, Cell value, PieceRoot* next_root) noexcept {
+    U32 next = id_none();
+    Status st = piece_set_raw(table, PieceStore::root(root), PieceStore::addr(addr), value, &next);
+    if (st == Status::Ok && next_root != nullptr) *next_root = PieceStore::make_root(next);
+    return st;
+}
+Status piece_push(PieceTable* table, PieceRoot root, Cell value, PieceRoot* next_root, PieceAddr* addr) noexcept {
+    U32 next = id_none();
+    U32 at = 0;
+    Status st = piece_push_raw(table, PieceStore::root(root), value, &next, &at);
+    if (st == Status::Ok && next_root != nullptr) *next_root = PieceStore::make_root(next);
+    if (st == Status::Ok && addr != nullptr) *addr = PieceStore::make_addr(at);
+    return st;
+}
+Status piece_rebuild(PieceTable* table, const Cell* cells, U32 count, PieceRoot* root) noexcept {
+    U32 next = id_none();
+    Status st = piece_rebuild_raw(table, cells, count, &next);
+    if (st == Status::Ok && root != nullptr) *root = PieceStore::make_root(next);
+    return st;
+}
+Status piece_append_text(PieceTable* table, PieceRoot root, const Char* text, U32 len, PieceRoot* next_root) noexcept {
+    U32 next = id_none();
+    Status st = piece_append_text_raw(table, PieceStore::root(root), text, len, &next);
+    if (st == Status::Ok && next_root != nullptr) *next_root = PieceStore::make_root(next);
+    return st;
+}
+Status piece_flatten_text(const PieceTable* table, PieceRoot root, Char* out, U32 cap, U32* len) noexcept { return piece_flatten_text_raw(table, PieceStore::root(root), out, cap, len); }
+Bool piece_root_none(PieceRoot id) noexcept { return PieceStore::root(id) == id_none(); }
+Bool piece_addr_none(PieceAddr id) noexcept { return PieceStore::addr(id) == id_none(); }
+PieceRoot piece_table_root(const PieceTable* table) noexcept { return table == nullptr ? PieceRoot{} : PieceStore::make_root(table->root); }
+PieceAddr piece_addr(U32 idx) noexcept { return PieceStore::make_addr(idx); }
+PieceAddr piece_addr_add(PieceAddr addr, U32 n) noexcept { return PieceStore::make_addr(PieceStore::addr(addr) + n); }
+U32 piece_addr_get(PieceAddr addr) noexcept { return PieceStore::addr(addr); }
+Bool operator==(PieceRoot a, PieceRoot b) noexcept { return PieceStore::root(a) == PieceStore::root(b); }
+Bool operator!=(PieceRoot a, PieceRoot b) noexcept { return PieceStore::root(a) != PieceStore::root(b); }
+Bool operator==(PieceAddr a, PieceAddr b) noexcept { return PieceStore::addr(a) == PieceStore::addr(b); }
+Bool operator!=(PieceAddr a, PieceAddr b) noexcept { return PieceStore::addr(a) != PieceStore::addr(b); }
 
 } // namespace pe

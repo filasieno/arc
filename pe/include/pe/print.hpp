@@ -13,8 +13,8 @@ struct Printer {
     U32 cap;
     Arena* arena;
     PieceTable text;
-    U32 root;
-    U32 saved_root;
+    PieceRoot root;
+    PieceRoot saved_root;
     U8 text_ready;
 };
 

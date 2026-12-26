@@ -1124,7 +1124,7 @@ static Status mark_units_from_main(Program* program, U8* reach_sprite, U8* reach
     U32 routine_n = 0;
     IrSpriteId main = ir_main_sprite(program);
     if (!ir_sprite_live(program, main)) {
-        IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_find(program_syms(program), "main", 4));
+        IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4));
         if (!ir_sprite_none(found)) {
             ir_set_main_sprite(program, found);
             main = ir_main_sprite(program);
@@ -1228,7 +1228,7 @@ static Status program_bta_tables(Program* program, ParseError* error) noexcept {
     U32 routine_n = 0;
     IrSpriteId main = ir_main_sprite(program);
     if (!ir_sprite_live(program, main)) {
-        IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_find(program_syms(program), "main", 4));
+        IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4));
         if (!ir_sprite_none(found)) {
             ir_set_main_sprite(program, found);
             main = ir_main_sprite(program);
@@ -1566,7 +1566,7 @@ Status program_division(Program* program, const U8* main_div, U32 main_argc, U8*
     }
     IrSpriteId main = ir_main_sprite(program);
     if (!ir_sprite_live(program, main)) {
-        IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{0xffffffffu} : sym_find(program_syms(program), "main", 4));
+        IrSpriteId found = program_find_sprite(program, program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4));
         if (!ir_sprite_none(found)) {
             ir_set_main_sprite(program, found);
             main = ir_main_sprite(program);

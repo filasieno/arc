@@ -106,8 +106,8 @@ IrAtomId program_add_atom(Program* program, AtomOp op, I64 payload) noexcept {
     U32 id = program->atom_count++;
     program->atom_op[id] = static_cast<U8>(op);
     program->atom_payload[id] = payload;
-    program->atom_frame[id] = SymId{0xffffffffu};
-    program->atom_name[id] = SymId{0xffffffffu};
+    program->atom_frame[id] = SymId{};
+    program->atom_name[id] = SymId{};
     if (op == AtomOp::Bool) program->atom_kind[id] = static_cast<U8>(ValKind::Bool);
     else if (op == AtomOp::Float) program->atom_kind[id] = static_cast<U8>(ValKind::F64);
     else program->atom_kind[id] = static_cast<U8>(ValKind::Int);
@@ -153,9 +153,9 @@ IrStmtId program_add_stmt(Program* program, StmtOp op) noexcept {
     if (ensure_stmts(program) != Status::Ok) return IrStmtId{};
     U32 id = program->stmt_count++;
     program->stmt_op[id] = static_cast<U8>(op);
-    program->stmt_dst[id] = SymId{0xffffffffu};
+    program->stmt_dst[id] = SymId{};
     program->stmt_slot[id] = id_none();
-    program->stmt_sym[id] = SymId{0xffffffffu};
+    program->stmt_sym[id] = SymId{};
     program->stmt_a[id] = id_none();
     program->stmt_b[id] = id_none();
     program->stmt_c[id] = id_none();
@@ -180,7 +180,7 @@ IrArgId program_add_arg(Program* program, IrAtomId atom) noexcept {
     U32 id = program->arg_count;
     program->arg_atom[id] = IrStore::atom(atom);
     program->arg_pred[id] = id_none();
-    program->arg_pred_name[id] = SymId{0xffffffffu};
+    program->arg_pred_name[id] = SymId{};
     program->arg_count += 1;
     return IrStore::make_arg(id);
 }
@@ -336,7 +336,7 @@ IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) n
         program->slot_cap = cap;
     }
     program->slot_sprite[program->slot_count] = IrStore::sprite(sprite);
-    program->slot_owner_name[program->slot_count] = ir_sprite_live(program, sprite) ? program->sprite_name[IrStore::sprite(sprite)] : SymId{0xffffffffu};
+    program->slot_owner_name[program->slot_count] = ir_sprite_live(program, sprite) ? program->sprite_name[IrStore::sprite(sprite)] : SymId{};
     program->slot_name[program->slot_count] = var_name;
     program->slot_class[program->slot_count] = id_none();
     program->slot_offset[program->slot_count] = 0;
@@ -368,7 +368,7 @@ static Bool stmt_is_term(U8 op) noexcept { return op == static_cast<U8>(StmtOp::
 
 Status program_validate(const Program* program) noexcept {
     if (program == nullptr) return Status::BadArg;
-    SymId main_name = program->syms == nullptr ? SymId{0xffffffffu} : sym_find(program->syms, "main", 4);
+    SymId main_name = program->syms == nullptr ? SymId{} : sym_find(program->syms, "main", 4);
     if (sym_none(main_name)) return Status::BadArg;
     IrSpriteId main = program_find_sprite(program, main_name);
     if (ir_sprite_none(main)) return Status::BadArg;

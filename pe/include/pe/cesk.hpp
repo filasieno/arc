@@ -3,6 +3,7 @@
 #include "pe/env.hpp"
 #include "pe/ir.hpp"
 #include "pe/num.hpp"
+#include "pe/piece.hpp"
 #include "pe/sym.hpp"
 
 namespace pe {
@@ -41,7 +42,7 @@ struct Cesk {
     U8* store_kind;
 
     U32 stream_addr;
-    U32 store_root;
+    PieceRoot store_root;
     U32 frame;
     U32 slot_count;
     I64* slot_data;

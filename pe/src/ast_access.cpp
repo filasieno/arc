@@ -43,7 +43,7 @@ U8 ast_expr_op(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast
 U8 ast_expr_kind(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_kind[AstStore::expr(id)] : 0; }
 U8 ast_expr_type(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_type[AstStore::expr(id)] : 0; }
 I64 ast_expr_payload(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_payload[AstStore::expr(id)] : 0; }
-SymId ast_expr_name(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_name[AstStore::expr(id)] : SymId{0xffffffffu}; }
+SymId ast_expr_name(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? ast->expr_name[AstStore::expr(id)] : SymId{}; }
 AstExprId ast_expr_a(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstStore::make_expr(ast->expr_a[AstStore::expr(id)]) : AstExprId{}; }
 AstExprId ast_expr_b(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstStore::make_expr(ast->expr_b[AstStore::expr(id)]) : AstExprId{}; }
 AstExprId ast_expr_select_alt(const Ast* ast, AstExprId id) noexcept { return ast_expr_live(ast, id) ? AstStore::make_expr(static_cast<U32>(ast->expr_payload[AstStore::expr(id)])) : AstExprId{}; }
@@ -59,7 +59,7 @@ Void ast_set_expr_select_alt(Ast* ast, AstExprId id, AstExprId alt) noexcept { i
 Void ast_set_expr_slot(Ast* ast, AstExprId id, AstSlotId slot) noexcept { if (ast_expr_live(ast, id)) ast->expr_payload[AstStore::expr(id)] = static_cast<I64>(AstStore::slot(slot)); }
 Void ast_set_expr_buf(Ast* ast, AstExprId id, AstBufId buf) noexcept { if (ast_expr_live(ast, id)) ast->expr_payload[AstStore::expr(id)] = static_cast<I64>(AstStore::buf(buf)); }
 U8 ast_stmt_op(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_op[AstStore::stmt(id)] : 0; }
-SymId ast_stmt_dst(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_dst[AstStore::stmt(id)] : SymId{0xffffffffu}; }
+SymId ast_stmt_dst(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_dst[AstStore::stmt(id)] : SymId{}; }
 AstSlotId ast_stmt_slot(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_slot(ast->stmt_slot[AstStore::stmt(id)]) : AstSlotId{}; }
 AstExprId ast_stmt_a_expr(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_expr(ast->stmt_a[AstStore::stmt(id)]) : AstExprId{}; }
 AstExprId ast_stmt_b_expr(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_expr(ast->stmt_b[AstStore::stmt(id)]) : AstExprId{}; }
@@ -68,7 +68,7 @@ AstStmtId ast_stmt_b_stmt(const Ast* ast, AstStmtId id) noexcept { return ast_st
 AstStmtId ast_stmt_c_stmt(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_stmt(ast->stmt_c[AstStore::stmt(id)]) : AstStmtId{}; }
 AstBufId ast_stmt_c_buf(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_buf(ast->stmt_c[AstStore::stmt(id)]) : AstBufId{}; }
 AstClassId ast_stmt_c_class(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_class(ast->stmt_c[AstStore::stmt(id)]) : AstClassId{}; }
-SymId ast_stmt_sym(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_sym[AstStore::stmt(id)] : SymId{0xffffffffu}; }
+SymId ast_stmt_sym(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_sym[AstStore::stmt(id)] : SymId{}; }
 AstStmtId ast_stmt_next(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_stmt(ast->stmt_next[AstStore::stmt(id)]) : AstStmtId{}; }
 AstArgId ast_stmt_arg_begin(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? AstStore::make_arg(ast->stmt_arg_begin[AstStore::stmt(id)]) : AstArgId{}; }
 U32 ast_stmt_arg_count(const Ast* ast, AstStmtId id) noexcept { return ast_stmt_live(ast, id) ? ast->stmt_arg_count[AstStore::stmt(id)] : 0; }
@@ -90,8 +90,8 @@ Void ast_set_stmt_arg_count(Ast* ast, AstStmtId id, U32 count) noexcept { if (as
 Void ast_set_stmt_type(Ast* ast, AstStmtId id, U8 type) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_type[AstStore::stmt(id)] = type; }
 Void ast_set_stmt_bt(Ast* ast, AstStmtId id, U8 bt) noexcept { if (ast_stmt_live(ast, id)) ast->stmt_bt[AstStore::stmt(id)] = bt; }
 AstExprId ast_arg_expr(const Ast* ast, AstArgId id) noexcept { return ast_arg_live(ast, id) ? AstStore::make_expr(ast->arg_expr[AstStore::arg(id)]) : AstExprId{}; }
-SymId ast_arg_pred(const Ast* ast, AstArgId id) noexcept { return ast_arg_live(ast, id) ? ast->arg_pred[AstStore::arg(id)] : SymId{0xffffffffu}; }
-SymId ast_routine_name(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? ast->routine_name[AstStore::routine(id)] : SymId{0xffffffffu}; }
+SymId ast_arg_pred(const Ast* ast, AstArgId id) noexcept { return ast_arg_live(ast, id) ? ast->arg_pred[AstStore::arg(id)] : SymId{}; }
+SymId ast_routine_name(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? ast->routine_name[AstStore::routine(id)] : SymId{}; }
 AstParamId ast_routine_param_begin(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? AstStore::make_param(ast->routine_param_begin[AstStore::routine(id)]) : AstParamId{}; }
 U32 ast_routine_param_count(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? ast->routine_param_count[AstStore::routine(id)] : 0; }
 AstStmtId ast_routine_entry(const Ast* ast, AstRoutineId id) noexcept { return ast_routine_live(ast, id) ? AstStore::make_stmt(ast->routine_entry[AstStore::routine(id)]) : AstStmtId{}; }
@@ -99,14 +99,14 @@ U8 ast_routine_result(const Ast* ast, AstRoutineId id) noexcept { return ast_rou
 Void ast_set_routine_result(Ast* ast, AstRoutineId id, U8 result) noexcept { if (ast_routine_live(ast, id)) ast->routine_result[AstStore::routine(id)] = result; }
 Void ast_set_routine_param_begin(Ast* ast, AstRoutineId id, AstParamId begin) noexcept { if (ast_routine_live(ast, id)) ast->routine_param_begin[AstStore::routine(id)] = AstStore::param(begin); }
 Void ast_set_routine_entry(Ast* ast, AstRoutineId id, AstStmtId entry) noexcept { if (ast_routine_live(ast, id)) ast->routine_entry[AstStore::routine(id)] = AstStore::stmt(entry); }
-SymId ast_sprite_name(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_name[AstStore::sprite(id)] : SymId{0xffffffffu}; }
+SymId ast_sprite_name(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_name[AstStore::sprite(id)] : SymId{}; }
 AstParamId ast_sprite_param_begin(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstStore::make_param(ast->sprite_param_begin[AstStore::sprite(id)]) : AstParamId{}; }
 U32 ast_sprite_param_count(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_param_count[AstStore::sprite(id)] : 0; }
 AstSlotId ast_sprite_slot_begin(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstStore::make_slot(ast->sprite_slot_begin[AstStore::sprite(id)]) : AstSlotId{}; }
 U32 ast_sprite_slot_count(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_slot_count[AstStore::sprite(id)] : 0; }
 AstStmtId ast_sprite_entry(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstStore::make_stmt(ast->sprite_entry[AstStore::sprite(id)]) : AstStmtId{}; }
 AstClassId ast_sprite_class(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? AstStore::make_class(ast->sprite_class[AstStore::sprite(id)]) : AstClassId{}; }
-SymId ast_sprite_class_name(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_class_name[AstStore::sprite(id)] : SymId{0xffffffffu}; }
+SymId ast_sprite_class_name(const Ast* ast, AstSpriteId id) noexcept { return ast_sprite_live(ast, id) ? ast->sprite_class_name[AstStore::sprite(id)] : SymId{}; }
 AstSpriteId ast_main_sprite(const Ast* ast) noexcept { return ast == nullptr ? AstSpriteId{} : AstStore::make_sprite(ast->main_sprite); }
 Void ast_set_sprite_class_name(Ast* ast, AstSpriteId id, SymId name) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_class_name[AstStore::sprite(id)] = name; }
 Void ast_set_sprite_param_begin(Ast* ast, AstSpriteId id, AstParamId begin) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_param_begin[AstStore::sprite(id)] = AstStore::param(begin); }
@@ -118,27 +118,27 @@ Void ast_set_sprite_slot_begin(Ast* ast, AstSpriteId id, AstSlotId begin) noexce
 Void ast_set_sprite_slot_count(Ast* ast, AstSpriteId id, U32 count) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_slot_count[AstStore::sprite(id)] = count; }
 Void ast_add_sprite_slot(Ast* ast, AstSpriteId id) noexcept { if (ast_sprite_live(ast, id)) ast->sprite_slot_count[AstStore::sprite(id)] += 1; }
 Void ast_set_main_sprite(Ast* ast, AstSpriteId id) noexcept { if (ast != nullptr) ast->main_sprite = AstStore::sprite(id); }
-SymId ast_class_name(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_name[AstStore::cls(id)] : SymId{0xffffffffu}; }
+SymId ast_class_name(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_name[AstStore::cls(id)] : SymId{}; }
 U32 ast_class_slot_count(const Ast* ast, AstClassId id) noexcept { return ast_class_live(ast, id) ? ast->class_slot_count[AstStore::cls(id)] : 0; }
-SymId ast_buf_name(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_name[AstStore::buf(id)] : SymId{0xffffffffu}; }
+SymId ast_buf_name(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_name[AstStore::buf(id)] : SymId{}; }
 U8 ast_buf_bt(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_bt[AstStore::buf(id)] : 0; }
 U8 ast_buf_kind(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_kind[AstStore::buf(id)] : 0; }
 U32 ast_buf_size(const Ast* ast, AstBufId id) noexcept { return ast_buf_live(ast, id) ? ast->buf_size[AstStore::buf(id)] : 0; }
 Void ast_set_buf_bt(Ast* ast, AstBufId id, U8 bt) noexcept { if (ast_buf_live(ast, id)) ast->buf_bt[AstStore::buf(id)] = bt; }
 Void ast_set_buf_kind(Ast* ast, AstBufId id, U8 kind) noexcept { if (ast_buf_live(ast, id)) ast->buf_kind[AstStore::buf(id)] = kind; }
 Void ast_set_buf_size(Ast* ast, AstBufId id, U32 size) noexcept { if (ast_buf_live(ast, id)) ast->buf_size[AstStore::buf(id)] = size; }
-SymId ast_param_name(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_name[AstStore::param(id)] : SymId{0xffffffffu}; }
+SymId ast_param_name(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_name[AstStore::param(id)] : SymId{}; }
 U8 ast_param_type(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_type[AstStore::param(id)] : 0; }
 AstClassId ast_param_class(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? AstStore::make_class(ast->param_class[AstStore::param(id)]) : AstClassId{}; }
-SymId ast_param_class_name(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_class_name[AstStore::param(id)] : SymId{0xffffffffu}; }
+SymId ast_param_class_name(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_class_name[AstStore::param(id)] : SymId{}; }
 U8 ast_param_bt(const Ast* ast, AstParamId id) noexcept { return ast_param_live(ast, id) ? ast->param_bt[AstStore::param(id)] : 0; }
 Void ast_set_param_type(Ast* ast, AstParamId id, U8 type) noexcept { if (ast_param_live(ast, id)) ast->param_type[AstStore::param(id)] = type; }
 Void ast_set_param_class(Ast* ast, AstParamId id, AstClassId cls) noexcept { if (ast_param_live(ast, id)) ast->param_class[AstStore::param(id)] = AstStore::cls(cls); }
 Void ast_set_param_class_name(Ast* ast, AstParamId id, SymId name) noexcept { if (ast_param_live(ast, id)) ast->param_class_name[AstStore::param(id)] = name; }
 Void ast_set_param_bt(Ast* ast, AstParamId id, U8 bt) noexcept { if (ast_param_live(ast, id)) ast->param_bt[AstStore::param(id)] = bt; }
 AstSpriteId ast_slot_sprite(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? AstStore::make_sprite(ast->slot_sprite[AstStore::slot(id)]) : AstSpriteId{}; }
-SymId ast_slot_owner_name(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_owner_name[AstStore::slot(id)] : SymId{0xffffffffu}; }
-SymId ast_slot_name(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_name[AstStore::slot(id)] : SymId{0xffffffffu}; }
+SymId ast_slot_owner_name(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_owner_name[AstStore::slot(id)] : SymId{}; }
+SymId ast_slot_name(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_name[AstStore::slot(id)] : SymId{}; }
 AstClassId ast_slot_class(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? AstStore::make_class(ast->slot_class[AstStore::slot(id)]) : AstClassId{}; }
 U32 ast_slot_offset(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_offset[AstStore::slot(id)] : 0; }
 U8 ast_slot_type(const Ast* ast, AstSlotId id) noexcept { return ast_slot_live(ast, id) ? ast->slot_type[AstStore::slot(id)] : 0; }
