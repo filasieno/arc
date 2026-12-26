@@ -26,6 +26,7 @@ struct Record {
     U32 refs;
     Version version;
     SegmentId segment;
+    TextDocId doc;
 };
 
 struct Segment {
@@ -93,6 +94,16 @@ struct Store {
     EditReport* reports;
     U32 report_count;
     U32 report_cap;
+    U8* node_color;
+    U8* node_mutable;
+    U32 node_color_cap;
+    U32* grey;
+    U32 grey_count;
+    U32 grey_cap;
+    GcPhase gc_phase;
+    U32 sweep_node;
+    U32 sweep_record;
+    U32 sweep_segment;
 };
 
 static Store* S(ArcState* state) { return arc_state_store(state); }
@@ -109,21 +120,65 @@ static U32 page_cap_for(U64 bytes);
 static void retain_record(Store* store, RecordId id);
 static void release_record(Store* store, RecordId id);
 
+static void ensure_node_gc(Store* store, U32 cap) {
+    if (cap <= store->node_color_cap) return;
+    U32 next_cap = store->node_color_cap ? store->node_color_cap : 64;
+    while (next_cap < cap) next_cap *= 2;
+    U8* colors = (U8*)arena_alloc(store->arena, next_cap, 1);
+    U8* mut = (U8*)arena_alloc(store->arena, next_cap, 1);
+    if (store->node_color) memcpy(colors, store->node_color, store->node_color_cap);
+    if (store->node_mutable) memcpy(mut, store->node_mutable, store->node_color_cap);
+    memset(colors + store->node_color_cap, 0, next_cap - store->node_color_cap);
+    memset(mut + store->node_color_cap, 0, next_cap - store->node_color_cap);
+    store->node_color = colors;
+    store->node_mutable = mut;
+    store->node_color_cap = next_cap;
+}
+
+static void grey_push(Store* store, NodeId id) {
+    if (store->grey_count == store->grey_cap) {
+        U32 cap = store->grey_cap ? store->grey_cap * 2 : 64;
+        U32* next = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
+        if (store->grey) memcpy(next, store->grey, sizeof(U32) * store->grey_count);
+        store->grey = next;
+        store->grey_cap = cap;
+    }
+    store->grey[store->grey_count++] = id.v;
+}
+
+static void shade_node(Store* store, NodeId id) {
+    if (id.v >= store->node_count) return;
+    ensure_node_gc(store, store->node_count);
+    if (store->gc_phase != GcPhase::Mark) return;
+    if (store->node_color[id.v] != (U8)GcColor::White) return;
+    store->node_color[id.v] = (U8)GcColor::Grey;
+    grey_push(store, id);
+}
+
 static NodeId alloc_node(Store* store) {
+    NodeId id{0};
     if (store->node_free_count > 0) {
-        NodeId id{store->node_free[--store->node_free_count]};
+        id.v = store->node_free[--store->node_free_count];
         memset(store->nodes[id.v].bytes, 0, kNodeBytes);
-        return id;
+    } else {
+        if (store->node_count == store->node_cap) {
+            U32 cap = store->node_cap ? store->node_cap * 2 : 64;
+            Node* next = (Node*)arena_alloc(store->arena, sizeof(Node) * cap, 64);
+            if (store->nodes) memcpy(next, store->nodes, sizeof(Node) * store->node_count);
+            store->nodes = next;
+            store->node_cap = cap;
+        }
+        id.v = store->node_count++;
+        memset(store->nodes[id.v].bytes, 0, kNodeBytes);
     }
-    if (store->node_count == store->node_cap) {
-        U32 cap = store->node_cap ? store->node_cap * 2 : 64;
-        Node* next = (Node*)arena_alloc(store->arena, sizeof(Node) * cap, 64);
-        if (store->nodes) memcpy(next, store->nodes, sizeof(Node) * store->node_count);
-        store->nodes = next;
-        store->node_cap = cap;
+    ensure_node_gc(store, store->node_count);
+    store->node_mutable[id.v] = 0;
+    if (store->gc_phase == GcPhase::Mark) {
+        store->node_color[id.v] = (U8)GcColor::Grey;
+        grey_push(store, id);
+    } else {
+        store->node_color[id.v] = (U8)GcColor::Black;
     }
-    NodeId id{store->node_count++};
-    memset(store->nodes[id.v].bytes, 0, kNodeBytes);
     return id;
 }
 
@@ -198,7 +253,7 @@ static void fill_line_starts(Store* store, Record* rec) {
     }
 }
 
-static RecordId alloc_record(Store* store, const U8* data, U64 bytes, Version version) {
+static RecordId alloc_record(Store* store, TextDocId doc, const U8* data, U64 bytes, Version version) {
     if (store->record_count == store->record_cap) {
         U32 cap = store->record_cap ? store->record_cap * 2 : 32;
         Record* next = (Record*)arena_alloc(store->arena, sizeof(Record) * cap, 16);
@@ -214,12 +269,13 @@ static RecordId alloc_record(Store* store, const U8* data, U64 bytes, Version ve
     rec->units = utf16_units(data, bytes);
     rec->refs = 0;
     rec->version = version;
+    rec->doc = doc;
     fill_line_starts(store, rec);
     store->segments[rec->segment.v].live_records++;
     return id;
 }
 
-static PageId alloc_page(Store* store, Version version, const U8* text, U64 bytes) {
+static PageId alloc_page(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes) {
     if (store->page_count == store->page_cap) {
         U32 cap = store->page_cap ? store->page_cap * 2 : 16;
         Page* next = (Page*)arena_alloc(store->arena, sizeof(Page) * cap, 8);
@@ -232,7 +288,7 @@ static PageId alloc_page(Store* store, Version version, const U8* text, U64 byte
     page->version = version;
     page->cap = page_cap_for(bytes);
     page->bytes = bytes;
-    page->record = alloc_record(store, text, bytes, version);
+    page->record = alloc_record(store, doc, text, bytes, version);
     page->refs = 0;
     page->live = 1;
     return id;
@@ -877,12 +933,15 @@ static void add_report(Store* store, EditReport report) {
     store->reports[store->report_count++] = report;
 }
 
-static void retain_ver_records(Store* store, DocVer* ver, const Piece* pieces, U32 count) {
+static void retain_ver_records(Store* store, TextDocId doc, DocVer* ver, const Piece* pieces, U32 count) {
     if (ver->form == DocForm::Page || ver->form == DocForm::Empty) {
         if (ver->form == DocForm::Page) retain_page(store, ver->page);
         return;
     }
-    for (U32 i = 0; i < count; i++) retain_record(store, pieces[i].record);
+    for (U32 i = 0; i < count; i++) {
+        if (store->records[pieces[i].record.v].doc.v != doc.v) continue;
+        retain_record(store, pieces[i].record);
+    }
 }
 
 static bool publish_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes, NodeId old_piece, NodeId old_line, U8 has_old) {
@@ -908,7 +967,7 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
     if (bytes <= 4096) {
         ver->form = DocForm::Page;
         ver->page_cap = page_cap_for(bytes);
-        ver->page = alloc_page(store, version, text, bytes);
+        ver->page = alloc_page(store, doc->id, version, text, bytes);
         retain_page(store, ver->page);
         RecordId rec = page_record(store, ver->page);
         ver->units = store->records[rec.v].units;
@@ -940,7 +999,7 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
             break;
         }
         if (chunk == 0) chunk = 1;
-        RecordId rec = alloc_record(store, text + off, chunk, version);
+        RecordId rec = alloc_record(store, doc->id, text + off, chunk, version);
         pieces[piece_count++] = make_piece(store, rec, 0, (U32)chunk);
         off += chunk;
     }
@@ -952,7 +1011,7 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
     ver->line_root = build_line_tree_from_leaves(store, lines, lc, old_line, has_old);
     ver->line_count = lc;
     ver->units = units;
-    retain_ver_records(store, ver, pieces, piece_count);
+    retain_ver_records(store, doc->id, ver, pieces, piece_count);
     return true;
 }
 
@@ -986,7 +1045,7 @@ static bool publish_pieces(Store* store, Doc* doc, Version version, Piece* piece
     ver->line_root = build_line_tree_from_leaves(store, lines, lc, old_line, has_old);
     ver->line_count = lc;
     ver->units = units;
-    retain_ver_records(store, ver, pieces, piece_count);
+    retain_ver_records(store, doc->id, ver, pieces, piece_count);
     return true;
 }
 
@@ -1291,15 +1350,183 @@ U64 store_eol(ArcState* state, TextDocId id, I64 line, U8* out, U64 cap) {
     return leaf.eol_len;
 }
 
-static void mark_nodes(Store* store, NodeId id, U8* live) {
-    if (id.v >= store->node_count || live[id.v]) return;
-    live[id.v] = 1;
+static bool doc_current_is_last(Doc* doc) {
+    if (!doc || doc->ver_count == 0) return false;
+    U32 live = 0;
+    for (U32 i = 0; i < doc->ver_count; i++) {
+        if (doc->vers[i].live) live++;
+    }
+    return live == 1 && doc->vers[doc->ver_count - 1].live;
+}
+
+static void mark_reachable(Store* store, NodeId id, U8* seen) {
+    if (id.v >= store->node_count || seen[id.v]) return;
+    seen[id.v] = 1;
     U8* n = node_bytes(store, id);
     if (n[0] == 2) {
-        for (U32 i = 0; i < n[1]; i++) mark_nodes(store, NodeId{get_u32(n + 16 + i * 12)}, live);
+        for (U32 i = 0; i < n[1]; i++) mark_reachable(store, NodeId{get_u32(n + 16 + i * 12)}, seen);
     } else if (n[0] == 4) {
-        for (U32 i = 0; i < n[1]; i++) mark_nodes(store, NodeId{get_u32(n + 16 + i * 16)}, live);
+        for (U32 i = 0; i < n[1]; i++) mark_reachable(store, NodeId{get_u32(n + 16 + i * 16)}, seen);
     }
+}
+
+static void refresh_mutable_nodes(Store* store) {
+    ensure_node_gc(store, store->node_count ? store->node_count : 1);
+    U8* current_seen = (U8*)arena_alloc(temp_arena(store), store->node_count + 1, 1);
+    U8* old_seen = (U8*)arena_alloc(temp_arena(store), store->node_count + 1, 1);
+    memset(current_seen, 0, store->node_count + 1);
+    memset(old_seen, 0, store->node_count + 1);
+    memset(store->node_mutable, 0, store->node_count);
+    for (U32 d = 0; d < store->doc_count; d++) {
+        Doc* doc = &store->docs[d];
+        if (!doc_current_is_last(doc)) {
+            for (U32 v = 0; v < doc->ver_count; v++) {
+                if (!doc->vers[v].live || doc->vers[v].form != DocForm::Tree) continue;
+                mark_reachable(store, doc->vers[v].piece_root, old_seen);
+                mark_reachable(store, doc->vers[v].line_root, old_seen);
+            }
+            continue;
+        }
+        DocVer* cur = &doc->vers[doc->ver_count - 1];
+        if (cur->form == DocForm::Tree) {
+            mark_reachable(store, cur->piece_root, current_seen);
+            mark_reachable(store, cur->line_root, current_seen);
+        }
+    }
+    for (U32 i = 0; i < store->node_count; i++) {
+        store->node_mutable[i] = (current_seen[i] && !old_seen[i]) ? 1 : 0;
+    }
+}
+
+static void gc_push_roots(Store* store) {
+    for (U32 d = 0; d < store->doc_count; d++) {
+        Doc* doc = &store->docs[d];
+        for (U32 v = 0; v < doc->ver_count; v++) {
+            if (!doc->vers[v].live || doc->vers[v].form != DocForm::Tree) continue;
+            shade_node(store, doc->vers[v].piece_root);
+            shade_node(store, doc->vers[v].line_root);
+        }
+    }
+}
+
+static void gc_begin(Store* store) {
+    ensure_node_gc(store, store->node_count ? store->node_count : 1);
+    for (U32 i = 0; i < store->node_count; i++) store->node_color[i] = (U8)GcColor::White;
+    store->grey_count = 0;
+    store->gc_phase = GcPhase::Mark;
+    store->sweep_node = 0;
+    store->sweep_record = 0;
+    store->sweep_segment = 0;
+    gc_push_roots(store);
+}
+
+static void gc_scan_black(Store* store, NodeId id) {
+    U8* n = node_bytes(store, id);
+    if (n[0] == 2) {
+        for (U32 i = 0; i < n[1]; i++) shade_node(store, NodeId{get_u32(n + 16 + i * 12)});
+    } else if (n[0] == 4) {
+        for (U32 i = 0; i < n[1]; i++) shade_node(store, NodeId{get_u32(n + 16 + i * 16)});
+    }
+    store->node_color[id.v] = (U8)GcColor::Black;
+}
+
+static void node_free_push(Store* store, U32 id) {
+    if (store->node_free_count == store->node_free_cap) {
+        U32 cap = store->node_free_cap ? store->node_free_cap * 2 : 64;
+        U32* next = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
+        if (store->node_free) memcpy(next, store->node_free, sizeof(U32) * store->node_free_count);
+        store->node_free = next;
+        store->node_free_cap = cap;
+    }
+    store->node_free[store->node_free_count++] = id;
+}
+
+static U32 gc_mark_budget(Store* store, U32 budget) {
+    U32 done = 0;
+    while (done < budget && store->grey_count > 0) {
+        NodeId id{store->grey[--store->grey_count]};
+        if (id.v >= store->node_count) continue;
+        if (store->node_color[id.v] == (U8)GcColor::Black) continue;
+        gc_scan_black(store, id);
+        done++;
+    }
+    if (store->grey_count == 0) {
+        store->gc_phase = GcPhase::SweepNodes;
+        store->sweep_node = 0;
+        store->node_free_count = 0;
+    }
+    return done;
+}
+
+static U32 gc_sweep_nodes_budget(Store* store, U32 budget) {
+    U32 done = 0;
+    while (done < budget && store->sweep_node < store->node_count) {
+        U32 id = store->sweep_node++;
+        if (store->node_color[id] == (U8)GcColor::White) node_free_push(store, id);
+        done++;
+    }
+    if (store->sweep_node >= store->node_count) {
+        store->gc_phase = GcPhase::SweepRecords;
+        store->sweep_record = 0;
+    }
+    return done;
+}
+
+// Text records stay immutable and shared. A record is collectible only when
+// every live page or piece has dropped its ref. Segments return to the pool
+// only after every record in the segment is collectible. Compaction waits for
+// a record-id indirection table so piece ids stay stable.
+static U32 gc_sweep_records_budget(Store* store, U32 budget) {
+    U32 done = 0;
+    while (done < budget && store->sweep_record < store->record_count) {
+        Record* rec = &store->records[store->sweep_record++];
+        if (rec->refs == 0 && rec->segment.v < store->segment_count) {
+            Segment* seg = &store->segments[rec->segment.v];
+            if (seg->live_records > 0) {
+                // live_records is maintained by release_record; keep the sweep
+                // as a consistency pass rather than a second decrement.
+            }
+        }
+        done++;
+    }
+    if (store->sweep_record >= store->record_count) {
+        store->sweep_segment = 0;
+        while (store->sweep_segment < store->segment_count) {
+            Segment* seg = &store->segments[store->sweep_segment];
+            if (seg->live_records == 0 && !seg->free) {
+                seg->free = 1;
+                seg->used = 0;
+                if (store->segment_free_count == store->segment_cap) {
+                    U32 cap = store->segment_cap ? store->segment_cap * 2 : 8;
+                    U32* next = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
+                    if (store->segment_free) memcpy(next, store->segment_free, sizeof(U32) * store->segment_free_count);
+                    store->segment_free = next;
+                }
+                store->segment_free[store->segment_free_count++] = store->sweep_segment;
+            }
+            store->sweep_segment++;
+        }
+        refresh_mutable_nodes(store);
+        store->gc_phase = GcPhase::Idle;
+    }
+    return done;
+}
+
+void store_gc_begin(ArcState* state) {
+    gc_begin(S(state));
+}
+
+U32 store_gc_step(ArcState* state, U32 budget) {
+    Store* store = S(state);
+    if (budget == 0) budget = 1;
+    if (store->gc_phase == GcPhase::Idle) return 0;
+    if (store->gc_phase == GcPhase::Mark) return gc_mark_budget(store, budget);
+    if (store->gc_phase == GcPhase::SweepNodes) return gc_sweep_nodes_budget(store, budget);
+    return gc_sweep_records_budget(store, budget);
+}
+
+bool store_gc_pending(ArcState* state) {
+    return S(state)->gc_phase != GcPhase::Idle;
 }
 
 void store_collect(ArcState* state, TextDocId id, Version version) {
@@ -1314,37 +1541,25 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
             doc->vers[i].live = 0;
             if (doc->vers[i].form == DocForm::Page) release_page(store, doc->vers[i].page);
             if (doc->vers[i].form == DocForm::Tree) {
-                Piece* pieces = (Piece*)arena_alloc(store->arena, sizeof(Piece) * ver_piece_count_cap(&doc->vers[i]), 8);
+                Piece* pieces = (Piece*)arena_alloc(temp_arena(store), sizeof(Piece) * ver_piece_count_cap(&doc->vers[i]), 8);
                 U32 count = 0;
                 collect_pieces(store, doc->vers[i].piece_root, pieces, &count);
                 for (U32 p = 0; p < count; p++) release_record(store, pieces[p].record);
             }
         }
     }
-    U8* live = (U8*)arena_alloc(store->arena, store->node_count + 1, 1);
-    memset(live, 0, store->node_count + 1);
-    for (U32 d = 0; d < store->doc_count; d++) {
-        for (U32 v = 0; v < store->docs[d].ver_count; v++) {
-            if (!store->docs[d].vers[v].live) continue;
-            if (store->docs[d].vers[v].form == DocForm::Tree) {
-                mark_nodes(store, store->docs[d].vers[v].piece_root, live);
-                mark_nodes(store, store->docs[d].vers[v].line_root, live);
-            }
-        }
-    }
-    store->node_free_count = 0;
-    for (U32 i = 0; i < store->node_count; i++) {
-        if (!live[i]) {
-            if (store->node_free_count == store->node_free_cap) {
-                U32 cap = store->node_free_cap * 2;
-                U32* next = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
-                memcpy(next, store->node_free, sizeof(U32) * store->node_free_count);
-                store->node_free = next;
-                store->node_free_cap = cap;
-            }
-            store->node_free[store->node_free_count++] = i;
-        }
-    }
+    gc_begin(store);
+    while (store->gc_phase != GcPhase::Idle) store_gc_step(state, 64);
+}
+
+bool store_current_nodes_mutable(ArcState* state, TextDocId id) {
+    Store* store = S(state);
+    Doc* doc = find_doc(store, id);
+    if (!doc_current_is_last(doc)) return false;
+    refresh_mutable_nodes(store);
+    DocVer* cur = current(doc);
+    if (!cur || cur->form != DocForm::Tree) return doc_current_is_last(doc);
+    return store->node_mutable[cur->piece_root.v] && store->node_mutable[cur->line_root.v];
 }
 
 void store_collect_all(ArcState* state, TextDocId id) {
@@ -1438,6 +1653,12 @@ TextRootId store_line_root(ArcState* state, TextDocId id, Version version) {
     return TextRootId{ver->line_root.v};
 }
 
+TextDocId store_record_doc(ArcState* state, RecordId record) {
+    Store* store = S(state);
+    if (record.v >= store->record_count) return TextDocId{0xFFFFFFFFu};
+    return store->records[record.v].doc;
+}
+
 bool store_stats(ArcState* state, TextDocId id, StoreStats* stats) {
     Store* store = S(state);
     Doc* doc = find_doc(store, id);
@@ -1507,6 +1728,17 @@ bool store_stats(ArcState* state, TextDocId id, StoreStats* stats) {
     stats->segment_count = store->segment_count;
     for (U32 s = 0; s < store->segment_count; s++) {
         if (store->segments[s].live_records == 0) stats->empty_segments++;
+    }
+    for (U32 r = 0; r < store->record_count; r++) {
+        if (store->records[r].refs == 0) stats->collectible_records++;
+    }
+    if (store->node_color) {
+        for (U32 i = 0; i < store->node_count; i++) {
+            if (store->node_color[i] == (U8)GcColor::White) stats->gc_white++;
+            else if (store->node_color[i] == (U8)GcColor::Grey) stats->gc_grey++;
+            else stats->gc_black++;
+            if (store->node_mutable && store->node_mutable[i]) stats->mutable_nodes++;
+        }
     }
     return true;
 }

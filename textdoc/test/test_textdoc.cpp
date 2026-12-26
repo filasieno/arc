@@ -299,6 +299,65 @@ TEST(TextDoc, CollectKeepsCurrentVersion) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, IncrementalMarkSweepCollectsTreeNodes) {
+    ArcState* state = fresh();
+    char text[5000];
+    memset(text, 'a', 4999);
+    text[4999] = 0;
+    open_text(state, text);
+    text[0] = 'b';
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)text, 4999);
+    EXPECT_FALSE(store_current_nodes_mutable(state, TextDocId{1}));
+    store_collect_all(state, TextDocId{1});
+    EXPECT_FALSE(store_gc_pending(state));
+    EXPECT_TRUE(store_current_nodes_mutable(state, TextDocId{1}));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)text, 4999));
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_GT(stats.mutable_nodes, 0u);
+    EXPECT_GT(stats.collectible_records, 0u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, GcStepAdvancesThreeColorMark) {
+    ArcState* state = fresh();
+    char text[5000];
+    memset(text, 'c', 4999);
+    text[4999] = 0;
+    open_text(state, text);
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)text, 4999);
+    store_collect(state, TextDocId{1}, Version{0});
+    store_gc_begin(state);
+    EXPECT_TRUE(store_gc_pending(state));
+    U32 steps = 0;
+    while (store_gc_pending(state) && steps < 10000) {
+        store_gc_step(state, 1);
+        steps++;
+    }
+    EXPECT_GT(steps, 1u);
+    EXPECT_FALSE(store_gc_pending(state));
+    EXPECT_TRUE(store_current_nodes_mutable(state, TextDocId{1}));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)text, 4999));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, RecordsBelongToOneDocument) {
+    ArcState* state = fresh();
+    const char* text = "shared text";
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, strlen(text), strlen(text));
+    store_open(state, TextDocId{2}, Version{0}, Encoding::Utf16, (const U8*)text, strlen(text), strlen(text));
+    Chunk a{};
+    Chunk b{};
+    PieceId ca{};
+    PieceId cb{};
+    ASSERT_TRUE(store_snapshot_first(state, TextDocId{1}, Version{0}, &a, &ca));
+    ASSERT_TRUE(store_snapshot_first(state, TextDocId{2}, Version{0}, &b, &cb));
+    EXPECT_NE(a.record.v, b.record.v);
+    EXPECT_EQ(store_record_doc(state, a.record).v, 1u);
+    EXPECT_EQ(store_record_doc(state, b.record).v, 2u);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, SnapshotChunkIteration) {
     ArcState* state = fresh();
     char text[5000];

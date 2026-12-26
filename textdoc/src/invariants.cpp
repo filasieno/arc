@@ -130,8 +130,12 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     U64 walked = 0;
     Version version = store_version(state, id);
     if (store_snapshot_first(state, id, version, &chunk, &cursor)) {
+        if (store_record_doc(state, chunk.record).v != id.v) return fail(err, err_cap, "piece record belongs to another document");
         walked += chunk.len;
-        while (store_snapshot_next(state, id, version, &chunk, &cursor)) walked += chunk.len;
+        while (store_snapshot_next(state, id, version, &chunk, &cursor)) {
+            if (store_record_doc(state, chunk.record).v != id.v) return fail(err, err_cap, "piece record belongs to another document");
+            walked += chunk.len;
+        }
     }
     if (walked != stats.bytes) return fail(err, err_cap, "snapshot chunks do not cover the document bytes");
     if (stats.live_versions == 0) return fail(err, err_cap, "no live version");

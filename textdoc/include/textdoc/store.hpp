@@ -24,6 +24,10 @@ Range store_line_range(ArcState* state, TextDocId id, I64 line);
 U64 store_eol(ArcState* state, TextDocId id, I64 line, U8* out, U64 cap);
 void store_collect(ArcState* state, TextDocId id, Version version);
 void store_collect_all(ArcState* state, TextDocId id);
+void store_gc_begin(ArcState* state);
+U32 store_gc_step(ArcState* state, U32 budget);
+bool store_gc_pending(ArcState* state);
+bool store_current_nodes_mutable(ArcState* state, TextDocId id);
 DocForm store_form(ArcState* state, TextDocId id);
 U64 store_bytes(ArcState* state, TextDocId id);
 U64 store_units(ArcState* state, TextDocId id);
@@ -38,5 +42,6 @@ TextRootId store_piece_root(ArcState* state, TextDocId id, Version version);
 TextRootId store_line_root(ArcState* state, TextDocId id, Version version);
 bool store_stats(ArcState* state, TextDocId id, StoreStats* stats);
 bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_cap);
+TextDocId store_record_doc(ArcState* state, RecordId record);
 
 }
