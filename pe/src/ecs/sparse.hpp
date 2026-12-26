@@ -11,6 +11,7 @@ struct SparseComp {
     U32 val;
     U32 cap;
     U32 count;
+    EcsStats stats;
 };
 
 template<typename T>
@@ -42,6 +43,9 @@ Status sparse_set(SparseComp<T>* comp, EcsArena* arena, U32 key, T value) noexce
 
 template<typename T>
 Status sparse_del(SparseComp<T>* comp, EcsArena* arena, U32 key) noexcept;
+
+template<typename T>
+Bool sparse_stats_ok(const SparseComp<T>* comp, const EcsArena* arena) noexcept;
 
 } // namespace pe
 

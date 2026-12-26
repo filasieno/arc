@@ -9,6 +9,7 @@ struct VarEntity {
     Entity<Id> ids;
     U32 record;
     U32 cap;
+    EcsStats stats;
 };
 
 U64* var_records(VarEntity* entity) noexcept;
@@ -20,6 +21,7 @@ Status var_free(VarEntity* entity, Id id) noexcept;
 Bool var_live(const VarEntity* entity, Id id) noexcept;
 U64 var_record(const VarEntity* entity, Id id) noexcept;
 Status var_set_record(VarEntity* entity, Id id, U64 record) noexcept;
+Bool var_stats_ok(const VarEntity* entity) noexcept;
 U64 var_get_bits(U64 record, U32 shift, U32 width) noexcept;
 U64 var_set_bits(U64 record, U32 shift, U32 width, U64 value) noexcept;
 

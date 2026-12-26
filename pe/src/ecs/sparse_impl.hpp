@@ -36,6 +36,7 @@ Status sparse_init(SparseComp<T>* comp) noexcept {
     comp->val = id_none();
     comp->cap = 0;
     comp->count = 0;
+    comp->stats = EcsStats{};
     return Status::Ok;
 }
 
@@ -112,7 +113,13 @@ Status sparse_set(SparseComp<T>* comp, EcsArena* arena, U32 key, T value) noexce
     U32 slot = key % comp->cap;
     for (U32 n = 0; n < comp->cap; ++n) {
         if (keys[slot] == id_none() || keys[slot] == key) {
-            if (keys[slot] == id_none()) comp->count += 1;
+            if (keys[slot] == id_none()) {
+                comp->count += 1;
+                comp->stats.live = comp->count;
+                comp->stats.allocs += 1;
+                comp->stats.used = comp->stats.live + comp->stats.releases;
+                comp->stats.free = comp->stats.releases;
+            }
             keys[slot] = key;
             vals[slot] = value;
             return Status::Ok;
@@ -140,6 +147,12 @@ Status sparse_del(SparseComp<T>* comp, EcsArena* arena, U32 key) noexcept {
                     j = (j + 1u) % comp->cap;
                     if (keys[j] == id_none()) {
                         if (comp->count != 0) comp->count -= 1;
+                        comp->stats.live = comp->count;
+                        comp->stats.used = comp->stats.allocs;
+                        comp->stats.free = comp->stats.releases + 1u;
+                        comp->stats.releases += 1;
+                        comp->stats.free = comp->stats.releases;
+                        comp->stats.used = comp->stats.live + comp->stats.free;
                         return Status::Ok;
                     }
                     U32 k = keys[j] % comp->cap;
@@ -154,6 +167,15 @@ Status sparse_del(SparseComp<T>* comp, EcsArena* arena, U32 key) noexcept {
         slot = (slot + 1u) % comp->cap;
     }
     return Status::NotFound;
+}
+
+template<typename T>
+Bool sparse_stats_ok(const SparseComp<T>* comp, const EcsArena* arena) noexcept {
+    if (comp == nullptr) return false;
+    if (!ecs_stats_ok(comp->stats)) return false;
+    if (comp->stats.live != comp->count) return false;
+    if (arena != nullptr && comp->cap != 0 && sparse_keys(comp, arena) == nullptr) return false;
+    return true;
 }
 
 } // namespace pe

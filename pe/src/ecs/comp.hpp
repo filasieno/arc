@@ -8,6 +8,7 @@ template<typename T>
 struct Comp {
     U32 data;
     U32 cap;
+    EcsStats stats;
 };
 
 template<typename T>
@@ -27,6 +28,9 @@ T comp_get(const Comp<T>* comp, const EcsArena* arena, U32 index) noexcept;
 
 template<typename T>
 Void comp_set(Comp<T>* comp, EcsArena* arena, U32 index, T value) noexcept;
+
+template<typename T>
+Bool comp_stats_ok(const Comp<T>* comp) noexcept;
 
 } // namespace pe
 

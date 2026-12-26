@@ -17,6 +17,7 @@ struct Entity {
     U32 cap;
     U32 live;
     U32 free;
+    EcsStats stats;
 };
 
 constexpr U32 slot_free_bit() noexcept { return 0x80000000u; }
@@ -57,6 +58,9 @@ U32 entity_generation(const Entity<T>* entity, U32 index) noexcept;
 
 template<TypeID T>
 T entity_handle(const Entity<T>* entity, U32 index) noexcept;
+
+template<TypeID T>
+Bool entity_stats_ok(const Entity<T>* entity) noexcept;
 
 inline U32 slot_make_free(U32 gen, U32 next) noexcept { return slot_free_bit() | ((gen & slot_gen_mask()) << slot_gen_shift()) | (next & slot_payload_mask()); }
 inline U32 slot_make_used(U32 gen) noexcept { return ((gen & slot_gen_mask()) << slot_gen_shift()); }

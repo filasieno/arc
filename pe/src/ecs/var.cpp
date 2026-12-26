@@ -19,6 +19,7 @@ Status var_init(VarEntity* entity, EcsArena* arena) noexcept {
     if (entity_init(&entity->ids, arena) != Status::Ok) return Status::BadArg;
     entity->record = id_none();
     entity->cap = 0;
+    entity->stats = EcsStats{};
     return Status::Ok;
 }
 
@@ -47,6 +48,7 @@ Id var_alloc(VarEntity* entity) noexcept {
     U64* records = var_records(entity);
     if (records == nullptr) return Id{};
     records[id_index(id)] = 0;
+    entity->stats = entity->ids.stats;
     return id;
 }
 
@@ -54,7 +56,9 @@ Status var_free(VarEntity* entity, Id id) noexcept {
     if (!var_live(entity, id)) return Status::BadArg;
     U64* records = var_records(entity);
     if (records != nullptr) records[id_index(id)] = 0;
-    return entity_free(&entity->ids, id);
+    Status st = entity_free(&entity->ids, id);
+    entity->stats = entity->ids.stats;
+    return st;
 }
 
 Bool var_live(const VarEntity* entity, Id id) noexcept {
@@ -65,6 +69,13 @@ U64 var_record(const VarEntity* entity, Id id) noexcept {
     const U64* records = var_records(entity);
     if (!var_live(entity, id) || records == nullptr) return 0;
     return records[id_index(id)];
+}
+
+Bool var_stats_ok(const VarEntity* entity) noexcept {
+    if (entity == nullptr) return false;
+    if (!entity_stats_ok(&entity->ids)) return false;
+    if (!ecs_stats_ok(entity->stats)) return false;
+    return entity->stats.live == entity->ids.stats.live && entity->stats.releases == entity->ids.stats.releases;
 }
 
 Status var_set_record(VarEntity* entity, Id id, U64 record) noexcept {

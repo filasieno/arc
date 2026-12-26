@@ -57,6 +57,7 @@ T entity_alloc(Entity<T>* entity) noexcept {
         gen = slot_generation(bits) + 1u;
         if (gen == 0 || gen > slot_gen_mask()) gen = 1u;
         slots[index].bits = slot_make_used(gen);
+        if (entity->stats.free != 0) entity->stats.free -= 1;
     } else {
         if (entity->count >= entity->cap) {
             if (entity_grow(entity, entity_next_cap(entity->cap)) != Status::Ok) return T{};
@@ -69,6 +70,10 @@ T entity_alloc(Entity<T>* entity) noexcept {
         slots[index].bits = slot_make_used(gen);
     }
     entity->live += 1;
+    entity->stats.live = entity->live;
+    entity->stats.used = entity->count;
+    entity->stats.free = entity->count - entity->live;
+    entity->stats.allocs += 1;
     return id_pack<T>(index, gen);
 }
 
@@ -83,6 +88,9 @@ Status entity_free(Entity<T>* entity, T id) noexcept {
     slots[index].bits = slot_make_free(gen, entity->free);
     entity->free = index;
     entity->live -= 1;
+    entity->stats.live = entity->live;
+    entity->stats.free = entity->count - entity->live;
+    entity->stats.releases += 1;
     return Status::Ok;
 }
 
@@ -115,6 +123,16 @@ T entity_handle(const Entity<T>* entity, U32 index) noexcept {
     U32 bits = slots[index].bits;
     if (slot_is_free(bits)) return T{};
     return id_pack<T>(index, slot_generation(bits));
+}
+
+template<TypeID T>
+Bool entity_stats_ok(const Entity<T>* entity) noexcept {
+    if (entity == nullptr) return false;
+    if (!ecs_stats_ok(entity->stats)) return false;
+    if (entity->stats.live != entity->live) return false;
+    if (entity->stats.used != entity->count) return false;
+    if (entity->stats.free != entity->count - entity->live) return false;
+    return true;
 }
 
 } // namespace pe

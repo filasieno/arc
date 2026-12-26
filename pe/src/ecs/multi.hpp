@@ -28,13 +28,7 @@ struct MultiInner {
     U32 size[16];
 };
 
-struct MultiStats {
-    U32 live;
-    U32 free;
-    U32 used;
-    U32 allocs;
-    U32 releases;
-};
+using MultiStats = EcsStats;
 
 struct MultiPool {
     U32 data;

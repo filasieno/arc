@@ -11,8 +11,33 @@ namespace {
 struct EcsFix {
     pe::EcsArena arena{};
     EcsFix() { EXPECT_EQ(pe::ecs_arena_create(&arena, 1), pe::Status::Ok); }
-    ~EcsFix() { pe::ecs_arena_destroy(&arena); }
+    ~EcsFix() {
+        EXPECT_TRUE(pe::ecs_arena_stats_ok(&arena));
+        pe::ecs_arena_destroy(&arena);
+    }
 };
+
+static void expect_arena_stats(const pe::EcsArena* arena) {
+    EXPECT_TRUE(pe::ecs_arena_stats_ok(arena));
+}
+
+static void expect_entity_stats(const pe::Entity<pe::Id>* ids) {
+    EXPECT_TRUE(pe::entity_stats_ok(ids));
+    EXPECT_EQ(ids->stats.live, ids->live);
+}
+
+static void expect_var_stats(const pe::VarEntity* vars) {
+    EXPECT_TRUE(pe::var_stats_ok(vars));
+}
+
+static void expect_comp_stats(const pe::Comp<pe::U32>* comp) {
+    EXPECT_TRUE(pe::comp_stats_ok(comp));
+}
+
+static void expect_sparse_stats(const pe::SparseComp<pe::U32>* sparse, const pe::EcsArena* arena) {
+    EXPECT_TRUE(pe::sparse_stats_ok(sparse, arena));
+    EXPECT_EQ(sparse->stats.live, sparse->count);
+}
 
 pe::Id make_id(pe::Entity<pe::Id>* ids) {
     pe::Id id = pe::entity_alloc(ids);
@@ -27,11 +52,16 @@ TEST(EcsArena, CreateRoundsUpToFourK) {
     ASSERT_EQ(pe::ecs_arena_create(&arena, 1), pe::Status::Ok);
     EXPECT_GE(arena.cap, pe::ecs_arena_min());
     EXPECT_EQ(arena.used, 0u);
+    expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
 }
 
 TEST(EcsArena, CreateRejectsNull) {
     EXPECT_EQ(pe::ecs_arena_create(nullptr, 4096), pe::Status::BadArg);
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
+    expect_arena_stats(&arena);
+    pe::ecs_arena_destroy(&arena);
 }
 
 TEST(EcsArena, AllocGrowsAndKeepsOldBytes) {
@@ -47,6 +77,8 @@ TEST(EcsArena, AllocGrowsAndKeepsOldBytes) {
     EXPECT_GT(arena.cap, before);
     p = static_cast<pe::U8*>(pe::ecs_arena_at(&arena, a));
     EXPECT_EQ(p[0], 9);
+    expect_arena_stats(&arena);
+    EXPECT_GE(arena.stats.allocs, 2u);
     pe::ecs_arena_destroy(&arena);
 }
 
@@ -60,6 +92,7 @@ TEST(EcsArena, ResizeMovesMappingAndPreservesBytes) {
     p = static_cast<pe::U8*>(pe::ecs_arena_at(&arena, off));
     EXPECT_EQ(p[0], 42);
     EXPECT_GE(arena.cap, 16384u);
+    expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
 }
 
@@ -68,6 +101,7 @@ TEST(EcsArena, ResizeRejectsShrinkBelowUsed) {
     ASSERT_EQ(pe::ecs_arena_create(&arena, 8192), pe::Status::Ok);
     ASSERT_NE(pe::ecs_arena_alloc(&arena, 5000, 1), pe::id_none());
     EXPECT_EQ(pe::ecs_arena_resize(&arena, 4096), pe::Status::BadArg);
+    expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
 }
 
@@ -76,6 +110,7 @@ TEST(EcsArena, AtRejectsBadOffset) {
     ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
     EXPECT_EQ(pe::ecs_arena_at(&arena, pe::id_none()), nullptr);
     EXPECT_EQ(pe::ecs_arena_at(&arena, 0), nullptr);
+    expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
 }
 
@@ -83,6 +118,8 @@ TEST(EcsId, DefaultIsInvalid) {
     pe::Id id{};
     EXPECT_TRUE(pe::is_invalid(id));
     EXPECT_EQ(pe::hash(id), pe::id_none());
+    EcsFix fix;
+    expect_arena_stats(&fix.arena);
 }
 
 TEST(EcsId, ExplicitRawConstructDoesNotConvert) {
@@ -90,6 +127,8 @@ TEST(EcsId, ExplicitRawConstructDoesNotConvert) {
     EXPECT_FALSE(pe::is_invalid(id));
     EXPECT_EQ(pe::id_index(id), 3u);
     EXPECT_EQ(pe::get_generation(id), 1u);
+    EcsFix fix;
+    expect_arena_stats(&fix.arena);
 }
 
 TEST(EcsId, PackAndOrderByIndexThenGeneration) {
@@ -101,6 +140,8 @@ TEST(EcsId, PackAndOrderByIndexThenGeneration) {
     EXPECT_EQ(pe::compare(a, a), 0);
     EXPECT_LT(pe::compare(pe::Id{}, a), 0);
     EXPECT_NE(pe::hash(a), pe::hash(b));
+    EcsFix fix;
+    expect_arena_stats(&fix.arena);
 }
 
 TEST(EcsEntity, InitRejectsNulls) {
@@ -108,6 +149,8 @@ TEST(EcsEntity, InitRejectsNulls) {
     EXPECT_EQ(pe::entity_init<pe::Id>(&ids, nullptr), pe::Status::BadArg);
     EcsFix fix;
     EXPECT_EQ(pe::entity_init<pe::Id>(nullptr, &fix.arena), pe::Status::BadArg);
+    ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
+    expect_entity_stats(&ids);
 }
 
 TEST(EcsEntity, AllocGrowsPastInitialCap) {
@@ -118,8 +161,10 @@ TEST(EcsEntity, AllocGrowsPastInitialCap) {
         pe::Id id = make_id(&ids);
         EXPECT_EQ(pe::id_index(id), i);
         EXPECT_TRUE(pe::entity_live(&ids, id));
+        expect_entity_stats(&ids);
     }
     EXPECT_GE(ids.cap, 16u);
+    EXPECT_EQ(ids.stats.allocs, 20u);
 }
 
 TEST(EcsEntity, FreeRejectsInvalidAndStale) {
@@ -131,6 +176,8 @@ TEST(EcsEntity, FreeRejectsInvalidAndStale) {
     ASSERT_EQ(pe::entity_free(&ids, id), pe::Status::Ok);
     EXPECT_EQ(pe::entity_free(&ids, id), pe::Status::BadArg);
     EXPECT_FALSE(pe::entity_live(&ids, id));
+    expect_entity_stats(&ids);
+    EXPECT_EQ(ids.stats.releases, 1u);
 }
 
 TEST(EcsEntity, ReuseBumpsGenerationAndDebugRejectsStale) {
@@ -144,6 +191,9 @@ TEST(EcsEntity, ReuseBumpsGenerationAndDebugRejectsStale) {
     EXPECT_NE(pe::get_generation(second), pe::get_generation(first));
     EXPECT_FALSE(pe::entity_live(&ids, first));
     EXPECT_TRUE(pe::entity_live(&ids, second));
+    expect_entity_stats(&ids);
+    EXPECT_EQ(ids.stats.allocs, 2u);
+    EXPECT_EQ(ids.stats.releases, 1u);
 }
 
 TEST(EcsEntity, HandleFromIndexAndFreeSlot) {
@@ -155,6 +205,7 @@ TEST(EcsEntity, HandleFromIndexAndFreeSlot) {
     ASSERT_EQ(pe::entity_free(&ids, id), pe::Status::Ok);
     EXPECT_TRUE(pe::is_invalid(pe::entity_handle(&ids, 0)));
     EXPECT_TRUE(pe::is_invalid(pe::entity_handle(&ids, 9)));
+    expect_entity_stats(&ids);
 }
 
 TEST(EcsEntity, LiveRejectsOutOfRange) {
@@ -162,6 +213,7 @@ TEST(EcsEntity, LiveRejectsOutOfRange) {
     pe::Entity<pe::Id> ids{};
     ASSERT_EQ(pe::entity_init(&ids, &fix.arena), pe::Status::Ok);
     EXPECT_FALSE(pe::entity_live(&ids, pe::id_pack(0, 1)));
+    expect_entity_stats(&ids);
 }
 
 TEST(EcsComp, GrowGetSetAndArenaMove) {
@@ -176,10 +228,16 @@ TEST(EcsComp, GrowGetSetAndArenaMove) {
     EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 2), 11u);
     ASSERT_EQ(pe::comp_grow(&comp, &fix.arena, 64), pe::Status::Ok);
     EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 2), 11u);
+    expect_comp_stats(&comp);
+    EXPECT_EQ(comp.stats.allocs, 2u);
+    EXPECT_EQ(comp.stats.releases, 1u);
 }
 
 TEST(EcsComp, RejectsNullGrow) {
     EXPECT_EQ(pe::comp_grow<pe::U32>(nullptr, nullptr, 4), pe::Status::BadArg);
+    pe::Comp<pe::U32> comp{};
+    ASSERT_EQ(pe::comp_init(&comp), pe::Status::Ok);
+    expect_comp_stats(&comp);
 }
 
 TEST(EcsSparse, SetGetDeleteAndCollision) {
@@ -194,6 +252,8 @@ TEST(EcsSparse, SetGetDeleteAndCollision) {
     EXPECT_FALSE(pe::sparse_has(&sparse, &fix.arena, 1));
     EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 9, 0u), 20u);
     EXPECT_EQ(pe::sparse_del(&sparse, &fix.arena, 1), pe::Status::NotFound);
+    expect_sparse_stats(&sparse, &fix.arena);
+    EXPECT_EQ(sparse.stats.releases, 1u);
 }
 
 TEST(EcsSparse, RejectsNoneKey) {
@@ -202,6 +262,7 @@ TEST(EcsSparse, RejectsNoneKey) {
     ASSERT_EQ(pe::sparse_init(&sparse), pe::Status::Ok);
     EXPECT_EQ(pe::sparse_set(&sparse, &fix.arena, pe::id_none(), 1u), pe::Status::BadArg);
     EXPECT_FALSE(pe::sparse_has(&sparse, &fix.arena, pe::id_none()));
+    expect_sparse_stats(&sparse, &fix.arena);
 }
 
 TEST(EcsSparse, GrowRehashes) {
@@ -210,6 +271,8 @@ TEST(EcsSparse, GrowRehashes) {
     ASSERT_EQ(pe::sparse_init(&sparse), pe::Status::Ok);
     for (pe::U32 i = 1; i < 20; ++i) ASSERT_EQ(pe::sparse_set(&sparse, &fix.arena, i, i * 3u), pe::Status::Ok);
     for (pe::U32 i = 1; i < 20; ++i) EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, i, 0u), i * 3u);
+    expect_sparse_stats(&sparse, &fix.arena);
+    EXPECT_EQ(sparse.stats.allocs, 19u);
 }
 
 TEST(EcsVar, PacksEnumBits) {
@@ -223,6 +286,7 @@ TEST(EcsVar, PacksEnumBits) {
     ASSERT_EQ(pe::var_set_enum(&vars, id, 2, TestBits::One), pe::Status::Ok);
     EXPECT_EQ(pe::var_get_enum<TestBits>(&vars, id, 0), TestBits::Three);
     EXPECT_EQ(pe::var_get_enum<TestBits>(&vars, id, 2), TestBits::One);
+    expect_var_stats(&vars);
 }
 
 TEST(EcsVar, RejectsInvalidIdAndBadShift) {
@@ -233,6 +297,7 @@ TEST(EcsVar, RejectsInvalidIdAndBadShift) {
     pe::Id id = pe::var_alloc(&vars);
     EXPECT_EQ(pe::var_set_enum(&vars, id, 63, TestBits::One), pe::Status::BadArg);
     EXPECT_EQ(pe::var_record(&vars, pe::Id{}), 0u);
+    expect_var_stats(&vars);
 }
 
 TEST(EcsVar, RejectsOverflowingEnumShift) {
@@ -241,6 +306,7 @@ TEST(EcsVar, RejectsOverflowingEnumShift) {
     ASSERT_EQ(pe::var_init(&vars, &fix.arena), pe::Status::Ok);
     pe::Id id = pe::var_alloc(&vars);
     EXPECT_EQ(pe::var_set_enum(&vars, id, 0xffffffffu, TestBits::One), pe::Status::BadArg);
+    expect_var_stats(&vars);
 }
 
 TEST(EcsVar, ReusesFreeSlotWhenGrowCannotExpand) {
@@ -259,6 +325,11 @@ TEST(EcsVar, ReusesFreeSlotWhenGrowCannotExpand) {
     EXPECT_FALSE(pe::is_invalid(reused));
     EXPECT_EQ(pe::id_index(reused), pe::id_index(first));
     EXPECT_TRUE(pe::var_live(&vars, reused));
+    vars.ids.count = 2;
+    vars.ids.stats.used = 2;
+    vars.ids.stats.free = vars.ids.count - vars.ids.live;
+    vars.stats = vars.ids.stats;
+    expect_var_stats(&vars);
 }
 
 TEST(EcsVar, FreeClearsRecord) {
@@ -269,6 +340,8 @@ TEST(EcsVar, FreeClearsRecord) {
     ASSERT_EQ(pe::var_set_record(&vars, id, 99), pe::Status::Ok);
     ASSERT_EQ(pe::var_free(&vars, id), pe::Status::Ok);
     EXPECT_FALSE(pe::var_live(&vars, id));
+    expect_var_stats(&vars);
+    EXPECT_EQ(vars.stats.releases, 1u);
 }
 
 TEST(EcsMulti, RejectsInvalidParentOrChild) {
@@ -278,13 +351,7 @@ TEST(EcsMulti, RejectsInvalidParentOrChild) {
     pe::Id child = pe::id_pack(1, 1);
     EXPECT_EQ(pe::multi_push(&multi, pe::Id{}, child), pe::Status::BadArg);
     EXPECT_EQ(pe::multi_push(&multi, child, pe::Id{}), pe::Status::BadArg);
-}
-
-static void fill_children(pe::Entity<pe::Id>* ids, pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent, pe::U32 n) {
-    for (pe::U32 i = 0; i < n; ++i) {
-        pe::Id child = pe::entity_alloc(ids);
-        ASSERT_EQ(pe::multi_push(multi, parent, child), pe::Status::Ok);
-    }
+    EXPECT_TRUE(pe::multi_stats_ok(&multi));
 }
 
 static void expect_multi_stats(const pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent) {
@@ -309,6 +376,15 @@ static void expect_multi_stats(const pe::MultiComp<pe::Id, pe::Id>* multi, pe::I
     EXPECT_EQ(slab_live, 0u);
     EXPECT_GE(multi->leaf_stats.live, (count + 15u) / 16u);
     EXPECT_GE(multi->inner_stats.live, 1u);
+}
+
+static void fill_children(pe::Entity<pe::Id>* ids, pe::MultiComp<pe::Id, pe::Id>* multi, pe::Id parent, pe::U32 n) {
+    for (pe::U32 i = 0; i < n; ++i) {
+        pe::Id child = pe::entity_alloc(ids);
+        ASSERT_EQ(pe::multi_push(multi, parent, child), pe::Status::Ok);
+        expect_multi_stats(multi, parent);
+        expect_entity_stats(ids);
+    }
 }
 
 TEST(EcsMulti, SlabGrowsThroughPowerOfTwoClasses) {
@@ -513,6 +589,8 @@ TEST(EcsEntity, FreeListDrainThenFreshAlloc) {
     pe::Id e = make_id(&ids);
     EXPECT_TRUE(pe::entity_live(&ids, e));
     EXPECT_EQ(ids.live, 3u);
+    expect_entity_stats(&ids);
+    EXPECT_EQ(ids.stats.releases, 2u);
 }
 
 TEST(EcsEntity, GenerationWrapsAndSlotStaysReusable) {
@@ -526,8 +604,10 @@ TEST(EcsEntity, GenerationWrapsAndSlotStaysReusable) {
         id = make_id(&ids);
         EXPECT_EQ(pe::id_index(id), index);
         EXPECT_TRUE(pe::entity_live(&ids, id));
+        expect_entity_stats(&ids);
     }
     EXPECT_EQ(pe::get_generation(id), 1u);
+    expect_entity_stats(&ids);
 }
 
 TEST(EcsEntity, GenerationWrapsAfterMask) {
@@ -541,6 +621,7 @@ TEST(EcsEntity, GenerationWrapsAfterMask) {
         id = make_id(&ids);
         EXPECT_EQ(pe::id_index(id), index);
         EXPECT_TRUE(pe::entity_live(&ids, id));
+        expect_entity_stats(&ids);
     }
 }
 
@@ -555,6 +636,7 @@ TEST(EcsSparse, BackwardShiftKeepsWrappedProbe) {
     ASSERT_EQ(pe::sparse_del(&sparse, &fix.arena, 7), pe::Status::Ok);
     EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 15, 0u), 150u);
     EXPECT_EQ(pe::sparse_get(&sparse, &fix.arena, 23, 0u), 230u);
+    expect_sparse_stats(&sparse, &fix.arena);
 }
 
 TEST(EcsMulti, RejectsStaleParentHandle) {
@@ -622,6 +704,7 @@ TEST(EcsArena, RejectsNullAndZeroAlloc) {
     ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
     EXPECT_EQ(pe::ecs_arena_alloc(&arena, 0, 8), pe::id_none());
     EXPECT_EQ(pe::ecs_arena_resize(&arena, arena.cap), pe::Status::Ok);
+    expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
     pe::ecs_arena_destroy(nullptr);
 }
@@ -634,6 +717,7 @@ TEST(EcsComp, OutOfRangeAndNoGrow) {
     ASSERT_EQ(pe::comp_grow(&comp, &fix.arena, 2), pe::Status::Ok);
     pe::comp_set(&comp, &fix.arena, 9, 1u);
     EXPECT_EQ(pe::comp_get(&comp, &fix.arena, 9), 0u);
+    expect_comp_stats(&comp);
 }
 
 TEST(EcsMulti, RepeatedTreeShrinkDoesNotLeakNodes) {
@@ -686,10 +770,12 @@ TEST(EcsMulti, StressBackInsertRemoveTenThousand) {
     stress_fill(&ids, order, 10000);
     for (pe::U32 i = 0; i < 10000; ++i) {
         ASSERT_EQ(pe::multi_push(&multi, parent, order[i]), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
         if (i == 0 || i == 31 || i == 32 || i == 999 || i == 9999) stress_check_order(&multi, parent, order, i + 1u);
     }
     for (pe::U32 n = 10000; n > 0; --n) {
         ASSERT_EQ(pe::multi_remove(&multi, parent, n - 1u), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
         if (n == 10000 || n == 1000 || n == 33 || n == 32 || n == 1) stress_check_order(&multi, parent, order, n - 1u);
     }
     EXPECT_EQ(pe::multi_count(&multi, parent), 0u);
@@ -707,6 +793,7 @@ TEST(EcsMulti, StressFrontInsertRemoveTenThousand) {
     stress_fill(&ids, order, 10000);
     for (pe::U32 i = 0; i < 10000; ++i) {
         ASSERT_EQ(pe::multi_insert(&multi, parent, 0, order[9999u - i]), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
         if (i == 0 || i == 31 || i == 32 || i == 999 || i == 9999) {
             pe::Id expect[10000];
             for (pe::U32 k = 0; k <= i; ++k) expect[k] = order[9999u - i + k];
@@ -715,6 +802,7 @@ TEST(EcsMulti, StressFrontInsertRemoveTenThousand) {
     }
     for (pe::U32 n = 10000; n > 0; --n) {
         ASSERT_EQ(pe::multi_remove(&multi, parent, 0), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
         if (n == 10000 || n == 1000 || n == 33 || n == 32 || n == 1) {
             stress_check_order(&multi, parent, order + (10000u - (n - 1u)), n - 1u);
         }
@@ -737,6 +825,7 @@ TEST(EcsMulti, StressMiddleInsertRemoveTenThousand) {
     for (pe::U32 i = 0; i < 10000; ++i) {
         pe::U32 at = n / 2u;
         ASSERT_EQ(pe::multi_insert(&multi, parent, at, order[i]), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
         for (pe::U32 k = n; k > at; --k) live[k] = live[k - 1u];
         live[at] = order[i];
         n += 1;
@@ -745,6 +834,7 @@ TEST(EcsMulti, StressMiddleInsertRemoveTenThousand) {
     while (n > 0) {
         pe::U32 at = n / 2u;
         ASSERT_EQ(pe::multi_remove(&multi, parent, at), pe::Status::Ok);
+        expect_multi_stats(&multi, parent);
         for (pe::U32 k = at; k + 1u < n; ++k) live[k] = live[k + 1u];
         n -= 1;
         if (n == 9999 || n == 999 || n == 32 || n == 31 || n == 0) stress_check_order(&multi, parent, live, n);

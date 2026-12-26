@@ -63,6 +63,7 @@ Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept {
     arena->cap = bytes;
     arena->used = 0;
     arena->fd = fd;
+    arena->stats = EcsStats{};
     mem_set(arena->ptr, 0, bytes);
     return Status::Ok;
 }
@@ -126,6 +127,9 @@ U32 ecs_arena_alloc(EcsArena* arena, Size bytes, Size align) noexcept {
     }
     if (start > 0xffffffffu) return id_none();
     arena->used = need;
+    arena->stats.allocs += 1;
+    arena->stats.live += 1;
+    arena->stats.used = arena->stats.live;
     mem_set(arena->ptr + start, 0, bytes);
     return static_cast<U32>(start);
 }
@@ -138,6 +142,22 @@ Void* ecs_arena_at(EcsArena* arena, U32 off) noexcept {
 const Void* ecs_arena_at(const EcsArena* arena, U32 off) noexcept {
     if (arena == nullptr || arena->ptr == nullptr || off == id_none() || off >= arena->used) return nullptr;
     return arena->ptr + off;
+}
+
+Bool ecs_stats_ok(EcsStats stats) noexcept {
+    if (stats.live + stats.free != stats.used) return false;
+    if (stats.allocs < stats.live) return false;
+    if (stats.releases > stats.allocs) return false;
+    return true;
+}
+
+Bool ecs_arena_stats_ok(const EcsArena* arena) noexcept {
+    if (arena == nullptr) return false;
+    if (!ecs_stats_ok(arena->stats)) return false;
+    if (arena->stats.free != 0) return false;
+    if (arena->stats.releases != 0) return false;
+    if (arena->ptr != nullptr && arena->stats.live != arena->stats.allocs) return false;
+    return true;
 }
 
 } // namespace pe
