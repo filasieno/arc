@@ -498,5 +498,8 @@ Status ir_stmt_list_push(IrStmtList* list, IrStmtId id) noexcept;
 IrStmtId ir_stmt_list_pop(IrStmtList* list) noexcept;
 IrStmtId ir_stmt_list_peek(const IrStmtList* list) noexcept;
 Bool ir_stmt_list_empty(const IrStmtList* list) noexcept;
+Void ir_stmt_list_clear(IrStmtList* list) noexcept;
+IrStmtId ir_stmt_list_first(const IrStmtList* list) noexcept;
+IrStmtId ir_stmt_list_next(const IrStmtList* list, IrStmtId id) noexcept;
 
 } // namespace pe

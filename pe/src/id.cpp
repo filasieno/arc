@@ -167,4 +167,23 @@ IrStmtId ir_stmt_list_peek(const IrStmtList* list) noexcept {
 
 Bool ir_stmt_list_empty(const IrStmtList* list) noexcept { return list == nullptr || irstmtlist(list)->count == 0; }
 
+Void ir_stmt_list_clear(IrStmtList* list) noexcept {
+    if (list == nullptr || irstmtlist(list)->arena == nullptr) return;
+    irstmtlist(list)->count = 0;
+}
+
+IrStmtId ir_stmt_list_first(const IrStmtList* list) noexcept {
+    if (ir_stmt_list_empty(list)) return IrStmtId{};
+    return irstmtlist(list)->ids[0];
+}
+
+IrStmtId ir_stmt_list_next(const IrStmtList* list, IrStmtId id) noexcept {
+    if (ir_stmt_list_empty(list) || ir_stmt_none(id)) return IrStmtId{};
+    const IrStmtListLayout* store = irstmtlist(list);
+    for (U32 i = 0; i + 1u < store->count; ++i) {
+        if (store->ids[i] == id) return store->ids[i + 1u];
+    }
+    return IrStmtId{};
+}
+
 } // namespace pe
