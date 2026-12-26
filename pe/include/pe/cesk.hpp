@@ -14,9 +14,10 @@ enum class KontOp : U8 { Halt = 0, Return = 1 };
 
 struct Cesk;
 
-Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result) noexcept;
-Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
-Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept;
-Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
+Status cesk_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept;
+Status cesk_run_slots(ArcState* st, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept;
+Status cesk_run_trace(ArcState* st, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept;
+Status cesk_run_kont_peak(ArcState* st, const Value* args, U32 argc, Value* result, U32* peak) noexcept;
+Status cesk_run_residual(ArcState* st, const Value* args, U32 argc, Value* result) noexcept;
 
 } // namespace pe

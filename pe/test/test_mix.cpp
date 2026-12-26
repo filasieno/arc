@@ -93,7 +93,7 @@ TEST(Print, DivisionDumpShowsBindingTimes) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(state, printer), pe::Status::Ok);
     ASSERT_NE(pe::print_buf(printer), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "division"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "demand=Static"), nullptr);
@@ -113,11 +113,10 @@ TEST(Print, ResidualDumpShowsStatementFlags) {
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_residual(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual(state, printer), pe::Status::Ok);
     ASSERT_NE(pe::print_buf(printer), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "halt"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "flags:"), nullptr);

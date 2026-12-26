@@ -2948,8 +2948,13 @@ static Status compress_residual(Program* program) noexcept {
     return Status::Ok;
 }
 
-static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, SymTab* residual_syms, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept {
-    if (st == nullptr || program == nullptr || arena == nullptr || residual == nullptr || residual_syms == nullptr) return Status::BadArg;
+static Status pe_specialize_with(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, IrStmtId* trace, U32 cap, U32* n) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Program* program = arc_program(st);
+    Arena* arena = arc_arena(st);
+    SymTab* residual_syms = arc_residual_syms(st);
+    Program* residual = arc_residual(st);
+    if (program == nullptr || arena == nullptr || residual == nullptr || residual_syms == nullptr) return Status::BadArg;
     if (sym_init(residual_syms, arena) != Status::Ok) return Status::Full;
     Status inited = program_init(residual, arena, residual_syms);
     if (inited != Status::Ok) return inited;
@@ -3076,27 +3081,27 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
     ir_set_main_sprite(residual, program_find_sprite(residual, dst_find(residual, "main", 4)));
     program_mark_slots_indexed(residual);
     if (pe.status != Status::Ok) return pe.status;
-    Status laid = program_layout_classes(st, residual);
+    Status laid = residual_layout_classes(st);
     if (laid != Status::Ok) return laid;
     Status compressed = compress_residual(residual);
     if (compressed != Status::Ok) return compressed;
-    Status labels = program_resolve_labels(st, residual, nullptr);
+    Status labels = residual_resolve_labels(st, nullptr);
     if (labels != Status::Ok) return labels;
 #if defined(PE_DEBUG)
-    Status checked = ir_typecheck(st, residual, nullptr);
+    Status checked = residual_typecheck(st, nullptr);
     if (checked != Status::Ok) return checked;
 #endif
     if (n != nullptr) *n = pe.trace_n;
-    return program_validate(st, residual);
+    return residual_validate(st);
 }
 
-Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept {
-    if (st == nullptr || residual == nullptr) return Status::BadArg;
-    return pe_specialize_with(st, arc_program(st), arc_arena(st), arc_residual_syms(st), binds, bind_count, main_args, main_argc, residual, trace, cap, n);
+Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, IrStmtId* trace, U32 cap, U32* n) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return pe_specialize_with(st, binds, bind_count, main_args, main_argc, trace, cap, n);
 }
 
-Status pe_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {
-    return pe_specialize_trace(st, binds, bind_count, main_args, main_argc, residual, nullptr, 0, nullptr);
+Status pe_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc) noexcept {
+    return pe_specialize_trace(st, binds, bind_count, main_args, main_argc, nullptr, 0, nullptr);
 }
 
 } // namespace pe

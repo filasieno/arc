@@ -551,7 +551,7 @@ TEST(Parse, PrintsCopiedFrameClass) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "let pipe copy = other;"), nullptr);
     pe::arc_close(state);
 }

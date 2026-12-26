@@ -115,11 +115,10 @@ TEST(Bta, StaticVariableIsSpecialized) {
     args[0].op = static_cast<pe::U8>(pe::AbsOp::StaticInt);
     args[0].payload = 4;
     args[1].op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 2, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 2), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "n + 1"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "5 + x"), nullptr);
     pe::arc_close(state);
@@ -137,12 +136,11 @@ TEST(Bta, StaticConstantFolds) {
     pe::AbsVal stat{};
     stat.op = static_cast<pe::U8>(pe::AbsOp::StaticInt);
     stat.payload = 5;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &stat, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &stat, 1), pe::Status::Ok);
     pe::Value args[1] = {{5, 0}};
     pe::Value result{};
-    pe::U32 residual_args = pe::program_sprite_value_argc(residual, pe::ir_main_sprite(residual));
-    ASSERT_EQ(pe::cesk_run(state, residual, residual_args == 0 ? nullptr : args, residual_args, &result), pe::Status::Ok);
+    pe::U32 residual_args = pe::program_sprite_value_argc(pe::arc_residual(state), pe::ir_main_sprite(pe::arc_residual(state)));
+    ASSERT_EQ(pe::cesk_run_residual(state, residual_args == 0 ? nullptr : args, residual_args, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 7);
     pe::arc_close(state);
 }
@@ -169,8 +167,7 @@ TEST(Bta, StaticParamRequiresConstant) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    EXPECT_NE(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    EXPECT_NE(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::arc_close(state);
 }
 
@@ -186,16 +183,15 @@ TEST(Peval, DynamicAnnotationIsNotFoldedFromAConstant) {
     pe::AbsVal known{};
     known.op = static_cast<pe::U8>(pe::AbsOp::StaticInt);
     known.payload = 4;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &known, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &known, 1), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "n +"), nullptr);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "halt 5"), nullptr);
     pe::Value args[1] = {{4, 0}};
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
     pe::arc_close(state);
 }
@@ -209,14 +205,13 @@ TEST(Bta, DynamicDemandKeepsResidualStatement) {
                       "  halt s;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "let"), nullptr);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(state, residual, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 4);
     pe::arc_close(state);
 }
@@ -233,7 +228,7 @@ TEST(Bta, FlagsRoundTripThroughPrintAndSpecialize) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* before = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(before, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(state, pe::arc_program(state), before), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(state, before), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(before), "DemandStatic"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(before), "DemandDynamic"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(before), "Live"), nullptr);
@@ -241,11 +236,10 @@ TEST(Bta, FlagsRoundTripThroughPrintAndSpecialize) {
     args[0].op = static_cast<pe::U8>(pe::AbsOp::StaticInt);
     args[0].payload = 3;
     args[1].op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 2, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 2), pe::Status::Ok);
     pe::Printer* after = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(after, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(state, pe::arc_program(state), after), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(state, after), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(after), "DemandStatic"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(after), "Static"), nullptr);
     EXPECT_NE(std::strstr(pe::print_buf(after), "Dynamic"), nullptr);
@@ -264,11 +258,10 @@ TEST(Bta, DynamicParamStaysResidual) {
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
     dyn.atom = pe::program_add_local(pe::arc_program(state), pe::sym_intern(pe::program_syms(pe::arc_program(state)), "$dyn", 4));
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{4, 0}};
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 5);
     pe::arc_close(state);
 }
@@ -286,13 +279,12 @@ TEST(Bta, PhiHidesDynamicFlow) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{9, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, specialized.data);
     pe::arc_close(state);
 }
@@ -309,11 +301,10 @@ TEST(Bta, SlotHidesDynamicFlow) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{6, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 6);
     pe::arc_close(state);
 }
@@ -332,11 +323,10 @@ TEST(Bta, CallHidesDynamicFlow) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{4, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 4);
     pe::arc_close(state);
 }
@@ -356,15 +346,14 @@ TEST(Bta, PolyvariantStaticCallStaysFolded) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "id(1)"), nullptr);
     pe::Value args[1] = {{3, 0}};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(specialized.data, 1);
     pe::arc_close(state);
 }
@@ -388,17 +377,16 @@ TEST(Bta, UnboundedStaticPhiIsGeneralized) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "Generalize"), nullptr);
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{3, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, specialized.data);
     pe::arc_close(state);
 }
@@ -422,12 +410,11 @@ TEST(Bta, BoundedStaticPhiStaysStatic) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(state, printer), pe::Status::Ok);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "Generalize"), nullptr);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(state, residual, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 0);
     pe::arc_close(state);
 }
@@ -510,12 +497,11 @@ TEST(Bta, MultiplicativeSelfTailIsGeneralized) {
                       "  }\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Value source{};
     pe::Value specialized{};
-    EXPECT_EQ(pe::cesk_run(state, pe::arc_program(state), nullptr, 0, &source), pe::Status::Limit);
-    EXPECT_EQ(pe::cesk_run(state, residual, nullptr, 0, &specialized), pe::Status::Limit);
+    EXPECT_EQ(pe::cesk_run(state, nullptr, 0, &source), pe::Status::Limit);
+    EXPECT_EQ(pe::cesk_run_residual(state, nullptr, 0, &specialized), pe::Status::Limit);
     pe::arc_close(state);
 }
 
@@ -547,13 +533,12 @@ TEST(Bta, InnerBranchDoesNotBoundGrowingPhi) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{6, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 6);
     EXPECT_EQ(specialized.data, source.data);
     pe::arc_close(state);
@@ -577,13 +562,12 @@ TEST(Bta, UnrelatedStaticComparisonDoesNotBoundGrowingParam) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::Value args[1] = {{3, 0}};
     pe::Value source{};
     pe::Value specialized{};
-    ASSERT_EQ(pe::cesk_run(state, pe::arc_program(state), args, 1, &source), pe::Status::Ok);
-    ASSERT_EQ(pe::cesk_run(state, residual, args, 1, &specialized), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run(state, args, 1, &source), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, args, 1, &specialized), pe::Status::Ok);
     EXPECT_EQ(source.data, 3);
     EXPECT_EQ(specialized.data, source.data);
     pe::arc_close(state);
@@ -606,10 +590,9 @@ TEST(Peval, StaticJumpLoopUnrolls) {
                       "  halt 1;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(state, residual, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
     pe::arc_close(state);
 }

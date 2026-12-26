@@ -254,11 +254,10 @@ TEST(Num, ResidualPrintsUnsigned64AboveSignedMax) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal args[1]{};
     args[0].op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 1), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "9223372036854775808"), nullptr);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "-9223372036854775808"), nullptr);
     pe::arc_close(state);
@@ -275,7 +274,7 @@ TEST(Num, PrintsUnsigned64SlotInitializer) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "9223372036854775808"), nullptr);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "-9223372036854775808"), nullptr);
     pe::arc_close(state);
@@ -292,11 +291,10 @@ TEST(Num, FloatConstantPrintsFraction) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal args[1]{};
     args[0].op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, args, 1), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "1.5"), nullptr);
     pe::arc_close(state);
 }
@@ -523,10 +521,9 @@ TEST(Num, StaticF64ReducesInResidualDivision) {
                       "  else halt 0;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run(state, residual, nullptr, 0, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_residual(state, nullptr, 0, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 1);
     pe::arc_close(state);
 }

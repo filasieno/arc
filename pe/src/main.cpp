@@ -275,8 +275,7 @@ int main(int argc, char** argv) {
                 mark_dynamic(state, argv[++i], binds, &bind_n, main_args, main_n);
             }
         }
-        Program* residual = program_alloc(arc_arena(state));
-        st = arc_specialize(state, binds, bind_n, main_args, main_n, residual);
+        st = arc_specialize(state, binds, bind_n, main_args, main_n);
         if (st != Status::Ok) {
             fprintf(stderr, "specialize error %d\n", static_cast<int>(st));
             arc_close(state);
@@ -287,7 +286,7 @@ int main(int argc, char** argv) {
             arc_close(state);
             return 1;
         }
-        st = print_program(state, residual, printer);
+        st = print_residual_program(state, printer);
         if (st != Status::Ok) {
             arc_close(state);
             return 1;
@@ -302,7 +301,7 @@ int main(int argc, char** argv) {
             arc_close(state);
             return 1;
         }
-        st = print_division(state, arc_program(state), printer);
+        st = print_division(state, printer);
         if (st != Status::Ok) {
             arc_close(state);
             return 1;
@@ -327,8 +326,7 @@ int main(int argc, char** argv) {
             main_args[i].atom = program_add_local(arc_program(state), pname);
             i += 1;
         }
-        Program* residual = program_alloc(arc_arena(state));
-        st = arc_specialize(state, binds, bind_n, main_args, main_n, residual);
+        st = arc_specialize(state, binds, bind_n, main_args, main_n);
         if (st != Status::Ok) {
             fprintf(stderr, "specialize error %d\n", static_cast<int>(st));
             arc_close(state);
@@ -339,7 +337,7 @@ int main(int argc, char** argv) {
             arc_close(state);
             return 1;
         }
-        st = print_residual(state, residual, printer);
+        st = print_residual(state, printer);
         if (st != Status::Ok) {
             arc_close(state);
             return 1;

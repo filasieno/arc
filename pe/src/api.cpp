@@ -33,10 +33,11 @@ Status arc_open(ArcState* st) noexcept {
     if (piece_init(&st->source, &st->arena) != Status::Ok) return Status::Full;
     if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
     if (sym_init(&st->residual_syms, &st->arena) != Status::Ok) return Status::Full;
-    if (scope_init(&st->scopes, &st->arena) != Status::Ok) return Status::Full;
+    if (scope_init(st) != Status::Ok) return Status::Full;
     if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
     ast_set_names(&st->ast, &st->scopes);
-    return program_init(&st->program, &st->arena, &st->syms);
+    if (program_init(&st->program, &st->arena, &st->syms) != Status::Ok) return Status::Full;
+    return program_init(&st->residual, &st->arena, &st->residual_syms);
 }
 
 Void arc_close(ArcState* st) noexcept {
@@ -55,10 +56,11 @@ Status arc_load(ArcState* st, const Char* src, U32 len) noexcept {
     U32 flat = 0;
     if (piece_flatten_text(&st->source, st->source_root, copy, len + 1u, &flat) != Status::Ok) return Status::Full;
     if (sym_init(&st->syms, &st->arena) != Status::Ok) return Status::Full;
-    if (scope_init(&st->scopes, &st->arena) != Status::Ok) return Status::Full;
+    if (scope_init(st) != Status::Ok) return Status::Full;
     if (ast_init(&st->ast, &st->arena, &st->syms) != Status::Ok) return Status::Full;
     ast_set_names(&st->ast, &st->scopes);
     if (program_init(&st->program, &st->arena, &st->syms) != Status::Ok) return Status::Full;
+    if (program_init(&st->residual, &st->arena, &st->residual_syms) != Status::Ok) return Status::Full;
     return parse_program(st, copy, flat);
 }
 
@@ -71,18 +73,19 @@ PieceRoot arc_source_root(const ArcState* st) noexcept { return st == nullptr ? 
 
 Status arc_run(ArcState* st, const Value* args, U32 argc, Value* result) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run(st, &st->program, args, argc, result);
+    return cesk_run(st, args, argc, result);
 }
 
-Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {
-    if (st == nullptr || residual == nullptr) return Status::BadArg;
-    return pe_specialize(st, binds, bind_count, main_args, main_argc, residual);
+Status arc_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return pe_specialize(st, binds, bind_count, main_args, main_argc);
 }
 
 Arena* arc_arena(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->arena; }
 SymTab* arc_syms(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->syms; }
 Ast* arc_ast(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->ast; }
 Program* arc_program(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->program; }
+Program* arc_residual(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->residual; }
 ParseError* arc_error(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->error; }
 ScopeGraph* arc_scopes(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->scopes; }
 SymTab* arc_residual_syms(ArcState* st) noexcept { return st == nullptr ? nullptr : &st->residual_syms; }

@@ -78,7 +78,7 @@ public:
 
 struct ScopeGraph;
 
-Status scope_init(ScopeGraph* graph, Arena* arena) noexcept;
+Status scope_init(ArcState* st) noexcept;
 Status scope_build(ArcState* st, ParseError* error) noexcept;
 DefId scope_resolve(ArcState* st, ScopeId scope, SymId name, NameNs ns) noexcept;
 Bool scope_name_type(ArcState* st, ScopeId scope, SymId name, U8* type) noexcept;
