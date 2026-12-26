@@ -77,6 +77,13 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     if (stats.form == DocForm::Page) {
         if (stats.page_version.v != stats.version.v) return fail(err, err_cap, "page version disagrees with document version");
         if (stats.page_cap < stats.bytes) return fail(err, err_cap, "page capacity is smaller than bytes");
+        U8 legal = 0;
+        for (U32 i = 0; i < 6; i++) {
+            if (stats.page_cap == kPageCaps[i]) legal = 1;
+        }
+        if (!legal) return fail(err, err_cap, "page capacity is not a vector size");
+        if (stats.page_cap > 128 && stats.bytes <= stats.page_cap / 4) return fail(err, err_cap, "page capacity did not shrink");
+        if (stats.page_cap < 512 && stats.page_cap != 128 && stats.page_cap != 256) return fail(err, err_cap, "sub-512 page capacity is not 128 or 256");
     }
     if (stats.form == DocForm::Tree) {
         if (stats.piece_units != stats.units) return fail(err, err_cap, "piece root units disagree with document units");

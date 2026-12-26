@@ -116,7 +116,7 @@ static U64 get_u64(const U8* p) { U64 v; memcpy(&v, p, 8); return v; }
 
 static U8* node_bytes(Store* store, NodeId id) { return store->nodes[id.v].bytes; }
 
-static U32 page_cap_for(U64 bytes);
+static U32 page_cap_next(U32 prev_cap, U64 bytes);
 static void retain_record(Store* store, RecordId id);
 static void release_record(Store* store, RecordId id);
 
@@ -253,7 +253,7 @@ static void fill_line_starts(Store* store, Record* rec) {
     }
 }
 
-static RecordId alloc_record(Store* store, TextDocId doc, const U8* data, U64 bytes, Version version) {
+static RecordId alloc_record_cap(Store* store, TextDocId doc, const U8* data, U64 bytes, U64 reserved, Version version) {
     if (store->record_count == store->record_cap) {
         U32 cap = store->record_cap ? store->record_cap * 2 : 32;
         Record* next = (Record*)arena_alloc(store->arena, sizeof(Record) * cap, 16);
@@ -263,7 +263,8 @@ static RecordId alloc_record(Store* store, TextDocId doc, const U8* data, U64 by
     }
     RecordId id{store->record_count++};
     Record* rec = &store->records[id.v];
-    rec->data = segment_take(store, bytes, &rec->segment);
+    U64 take = reserved > bytes ? reserved : bytes;
+    rec->data = segment_take(store, take, &rec->segment);
     if (bytes) memcpy(rec->data, data, bytes);
     rec->bytes = bytes;
     rec->units = utf16_units(data, bytes);
@@ -275,20 +276,24 @@ static RecordId alloc_record(Store* store, TextDocId doc, const U8* data, U64 by
     return id;
 }
 
-static PageId alloc_page(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes) {
+static RecordId alloc_record(Store* store, TextDocId doc, const U8* data, U64 bytes, Version version) {
+    return alloc_record_cap(store, doc, data, bytes, bytes, version);
+}
+
+static PageId alloc_page(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes, U32 cap) {
     if (store->page_count == store->page_cap) {
-        U32 cap = store->page_cap ? store->page_cap * 2 : 16;
-        Page* next = (Page*)arena_alloc(store->arena, sizeof(Page) * cap, 8);
+        U32 next_cap = store->page_cap ? store->page_cap * 2 : 16;
+        Page* next = (Page*)arena_alloc(store->arena, sizeof(Page) * next_cap, 8);
         if (store->pages) memcpy(next, store->pages, sizeof(Page) * store->page_count);
         store->pages = next;
-        store->page_cap = cap;
+        store->page_cap = next_cap;
     }
     PageId id{store->page_count++};
     Page* page = &store->pages[id.v];
     page->version = version;
-    page->cap = page_cap_for(bytes);
+    page->cap = cap;
     page->bytes = bytes;
-    page->record = alloc_record(store, doc, text, bytes, version);
+    page->record = alloc_record_cap(store, doc, text, bytes, cap, version);
     page->refs = 0;
     page->live = 1;
     return id;
@@ -347,12 +352,16 @@ static DocVer* find_ver(Doc* doc, Version version) {
     return found ? found : current(doc);
 }
 
-static U32 page_cap_for(U64 bytes) {
-    if (bytes == 0) return 0;
-    for (U32 i = 0; i < 6; i++) {
-        if (bytes <= kPageCaps[i]) return kPageCaps[i];
+static U32 page_cap_next(U32 prev_cap, U64 bytes) {
+    if (bytes == 0 || bytes > 4096) return 0;
+    U32 cap = prev_cap < 128 ? 128 : prev_cap;
+    while (cap < bytes) {
+        if (cap >= 4096) return 0;
+        cap *= 2;
     }
-    return 4096;
+    while (cap > 128 && bytes <= cap / 4) cap /= 2;
+    while (cap < bytes) cap *= 2;
+    return cap;
 }
 
 static void write_piece(U8* e, const Piece& p) {
@@ -944,7 +953,7 @@ static void retain_ver_records(Store* store, TextDocId doc, DocVer* ver, const P
     }
 }
 
-static bool publish_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes, NodeId old_piece, NodeId old_line, U8 has_old) {
+static bool publish_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes, NodeId old_piece, NodeId old_line, U8 has_old, U32 prev_cap) {
     if (bytes > kMaxDocBytes) return false;
     if (doc->ver_count == doc->ver_cap) {
         U32 cap = doc->ver_cap ? doc->ver_cap * 2 : 8;
@@ -966,8 +975,8 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
     }
     if (bytes <= 4096) {
         ver->form = DocForm::Page;
-        ver->page_cap = page_cap_for(bytes);
-        ver->page = alloc_page(store, doc->id, version, text, bytes);
+        ver->page_cap = page_cap_next(prev_cap, bytes);
+        ver->page = alloc_page(store, doc->id, version, text, bytes, ver->page_cap);
         retain_page(store, ver->page);
         RecordId rec = page_record(store, ver->page);
         ver->units = store->records[rec.v].units;
@@ -1015,14 +1024,14 @@ static bool publish_text(Store* store, Doc* doc, Version version, const U8* text
     return true;
 }
 
-static bool publish_pieces(Store* store, Doc* doc, Version version, Piece* pieces, U32 piece_count, NodeId old_piece, NodeId old_line, U8 has_old) {
+static bool publish_pieces(Store* store, Doc* doc, Version version, Piece* pieces, U32 piece_count, NodeId old_piece, NodeId old_line, U8 has_old, U32 prev_cap) {
     U64 bytes = 0;
     for (U32 i = 0; i < piece_count; i++) bytes += pieces[i].end.byte - pieces[i].start.byte;
     if (bytes > kMaxDocBytes) return false;
     if (bytes <= 4096) {
         U8* flat = (U8*)arena_alloc(store->arena, bytes + 1, 1);
         materialize_pieces(store, pieces, piece_count, flat, bytes + 1);
-        return publish_text(store, doc, version, flat, bytes, old_piece, old_line, has_old);
+        return publish_text(store, doc, version, flat, bytes, old_piece, old_line, has_old, prev_cap);
     }
     if (doc->ver_count == doc->ver_cap) {
         U32 cap = doc->ver_cap ? doc->ver_cap * 2 : 8;
@@ -1149,7 +1158,7 @@ bool store_open(ArcState* state, TextDocId id, Version version, Encoding encodin
     doc->open = 1;
     doc->ver_count = 0;
     store->report_count = 0;
-    return publish_text(store, doc, version, decoded, n, NodeId{0}, NodeId{0}, 0);
+    return publish_text(store, doc, version, decoded, n, NodeId{0}, NodeId{0}, 0, 0);
 }
 
 bool store_change_full(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes) {
@@ -1163,7 +1172,8 @@ bool store_change_full(ArcState* state, TextDocId id, Version version, const U8*
     add_report(store, EditReport{{{0, 0}, store_position_at(state, id, (I64)prev->units)}, prev->units, utf16_units(decoded, n), 0});
     NodeId old_piece = prev->form == DocForm::Tree ? prev->piece_root : NodeId{0};
     NodeId old_line = prev->form == DocForm::Tree ? prev->line_root : NodeId{0};
-    return publish_text(store, doc, version, decoded, n, old_piece, old_line, prev->form == DocForm::Tree);
+    U32 prev_cap = prev->form == DocForm::Page ? prev->page_cap : 0;
+    return publish_text(store, doc, version, decoded, n, old_piece, old_line, prev->form == DocForm::Tree, prev_cap);
 }
 
 bool store_change_range(ArcState* state, TextDocId id, Version version, Range range, const U8* text, U64 bytes) {
@@ -1188,7 +1198,8 @@ bool store_change_range(ArcState* state, TextDocId id, Version version, Range ra
     add_report(store, EditReport{range, (U64)(end_u - start_u), utf16_units(decoded, ins), 0});
     NodeId old_piece = ver->form == DocForm::Tree ? ver->piece_root : NodeId{0};
     NodeId old_line = ver->form == DocForm::Tree ? ver->line_root : NodeId{0};
-    return publish_text(store, doc, version, next, next_bytes, old_piece, old_line, ver->form == DocForm::Tree);
+    U32 prev_cap = ver->form == DocForm::Page ? ver->page_cap : 0;
+    return publish_text(store, doc, version, next, next_bytes, old_piece, old_line, ver->form == DocForm::Tree, prev_cap);
 }
 
 bool store_close(ArcState* state, TextDocId id) {

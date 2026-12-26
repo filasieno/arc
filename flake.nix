@@ -87,11 +87,12 @@
           pkg-config
           ccache
           nodejs
-        ] ++ [ ak_gtest ];
+        ] ++ [ ak_gtest pkgs.gbenchmark ];
 
         buildInputs = with pkgs; [
           llvmPackages.libcxx
           liburing
+          gbenchmark
         ];
 
         shellHook = ''

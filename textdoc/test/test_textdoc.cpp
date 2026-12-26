@@ -529,6 +529,58 @@ TEST(TextDoc, AdaptivePageGrowsThenPromotes) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, AdaptiveNodeDoublesBelow512) {
+    ArcState* state = fresh();
+    char text[128];
+    memset(text, 'a', 128);
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, 128, 128);
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.form, DocForm::Page);
+    EXPECT_EQ(stats.page_cap, 128u);
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{0, 128}, {0, 128}}, (const U8*)"b", 1);
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.bytes, 129u);
+    EXPECT_EQ(stats.page_cap, 256u);
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, AdaptiveNodeShrinksBelow512) {
+    ArcState* state = fresh();
+    char text[200];
+    memset(text, 'a', 200);
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, 200, 200);
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.page_cap, 256u);
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)text, 100);
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.bytes, 100u);
+    EXPECT_EQ(stats.page_cap, 256u);
+    store_change_full(state, TextDocId{1}, Version{2}, (const U8*)text, 32);
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.bytes, 32u);
+    EXPECT_EQ(stats.page_cap, 128u);
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, AdaptiveNodeKeepsOldPageCapacity) {
+    ArcState* state = fresh();
+    char text[128];
+    memset(text, 'a', 128);
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, 128, 128);
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{0, 128}, {0, 128}}, (const U8*)"b", 1);
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.page_cap, 256u);
+    EXPECT_EQ(store_page_version(state, TextDocId{1}, Version{0}).v, 0);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, (const U8*)text, 128));
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, InvariantsHoldForDataDrivenInputs) {
     const char* inputs[] = {
         "",
