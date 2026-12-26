@@ -30,6 +30,13 @@ struct Record {
     U32 units;
     U32 refs;
     Version version;
+    SegmentId segment;
+};
+
+struct Segment {
+    U8* data;
+    U32 used;
+    U32 live_records;
 };
 
 struct DocVer {
@@ -58,6 +65,9 @@ struct Store {
     Record* records;
     U32 record_count;
     U32 record_cap;
+    Segment* segments;
+    U32 segment_count;
+    U32 segment_cap;
     Doc docs[64];
     U32 doc_count;
 };
@@ -79,6 +89,40 @@ static NodeId alloc_node(Store* store) {
     return id;
 }
 
+static SegmentId alloc_segment(Store* store) {
+    if (store->segment_count == store->segment_cap) {
+        U32 cap = store->segment_cap ? store->segment_cap * 2 : 8;
+        Segment* next = (Segment*)arena_alloc(store->arena, sizeof(Segment) * cap, 8);
+        if (store->segments) memcpy(next, store->segments, sizeof(Segment) * store->segment_count);
+        store->segments = next;
+        store->segment_cap = cap;
+    }
+    SegmentId id{store->segment_count++};
+    store->segments[id.v].data = (U8*)arena_alloc(store->arena, kSegmentBytes, 64);
+    store->segments[id.v].used = 0;
+    store->segments[id.v].live_records = 0;
+    return id;
+}
+
+static U8* segment_take(Store* store, U32 bytes, SegmentId* segment) {
+    U32 need = bytes ? bytes : 1;
+    if (need > kSegmentBytes) {
+        *segment = alloc_segment(store);
+        store->segments[segment->v].used = need;
+        U8* big = (U8*)arena_alloc(store->arena, need, 1);
+        store->segments[segment->v].data = big;
+        return big;
+    }
+    if (store->segment_count == 0 || store->segments[store->segment_count - 1].used + need > kSegmentBytes) {
+        alloc_segment(store);
+    }
+    *segment = SegmentId{store->segment_count - 1};
+    Segment* seg = &store->segments[segment->v];
+    U8* out = seg->data + seg->used;
+    seg->used += need;
+    return out;
+}
+
 static RecordId alloc_record(Store* store, const U8* data, U32 bytes, Version version) {
     if (store->record_count == store->record_cap) {
         U32 cap = store->record_cap ? store->record_cap * 2 : 32;
@@ -89,12 +133,13 @@ static RecordId alloc_record(Store* store, const U8* data, U32 bytes, Version ve
     }
     RecordId id{store->record_count++};
     Record* rec = &store->records[id.v];
-    rec->data = (U8*)arena_alloc(store->arena, bytes ? bytes : 1, 1);
+    rec->data = segment_take(store, bytes, &rec->segment);
     if (bytes) memcpy(rec->data, data, bytes);
     rec->bytes = bytes;
     rec->units = (U32)utf16_units(data, bytes);
     rec->refs = 1;
     rec->version = version;
+    store->segments[rec->segment.v].live_records++;
     return id;
 }
 
@@ -559,7 +604,19 @@ void store_collect(Store* store, TextDocId id, Version version) {
     Doc* doc = find_doc(store, id);
     if (!doc) return;
     for (U32 i = 0; i + 1 < doc->ver_count; i++) {
-        if (doc->vers[i].version.v <= version.v) doc->vers[i].live = 0;
+        if (doc->vers[i].live && doc->vers[i].version.v <= version.v) {
+            doc->vers[i].live = 0;
+            Piece pieces[4096];
+            U32 count = 0;
+            collect_pieces(store, doc->vers[i].piece_root, pieces, &count);
+            for (U32 p = 0; p < count; p++) {
+                Record* rec = &store->records[pieces[p].record.v];
+                if (rec->refs > 0) rec->refs--;
+                if (rec->refs == 0 && store->segments[rec->segment.v].live_records > 0) {
+                    store->segments[rec->segment.v].live_records--;
+                }
+            }
+        }
     }
 }
 
