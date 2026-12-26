@@ -31,33 +31,9 @@ struct Cell {
     U8 kind;
 };
 
-struct Piece {
-    U8 buf;
-    U8 pad[3];
-    U32 start;
-    U32 len;
-};
-
-struct PieceNode {
-    U32 left;
-    U32 right;
-    U32 height;
-    U32 span;
-    Piece piece;
-};
-
 struct PieceTable {
-    Arena* arena;
-    Cell* orig;
-    U32 orig_len;
-    Cell* add;
-    U32 add_len;
-    U32 add_cap;
-    PieceNode* nodes;
-    U32 node_count;
-    U32 node_cap;
-    U32 root;
-    U32 length;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[64];
 };
 
 Status piece_init(PieceTable* table, Arena* arena) noexcept;

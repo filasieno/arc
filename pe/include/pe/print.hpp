@@ -8,14 +8,8 @@ namespace pe {
 struct ArcState;
 
 struct Printer {
-    Char* buf;
-    U32 len;
-    U32 cap;
-    Arena* arena;
-    PieceTable text;
-    PieceRoot root;
-    PieceRoot saved_root;
-    U8 text_ready;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[104];
 };
 
 Status print_open(Printer* printer, Arena* arena) noexcept;

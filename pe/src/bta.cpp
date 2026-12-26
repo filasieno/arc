@@ -1237,7 +1237,7 @@ static Status mark_units_from_main(Program* program, IdBitSet* reach_sprite, IdB
 }
 
 static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
-    Program* program = st == nullptr ? nullptr : &st->program;
+    Program* program = arc_program(st);
     if (program == nullptr) return Status::BadArg;
     U8* name_bt = nullptr;
     if (bta_name_col(program, &name_bt) != Status::Ok) return Status::Full;
@@ -1452,7 +1452,7 @@ static Status program_bta_tables(ArcState* st, ParseError* error) noexcept {
 }
 
 Void stamp_stmt_flags(ArcState* st, const IdMap* stmt_div) noexcept {
-    Program* program = st == nullptr ? nullptr : &st->program;
+    Program* program = arc_program(st);
     if (program == nullptr) return;
     for (IrStmtId stmt = ir_stmt_first(program); !ir_stmt_none(stmt); stmt = ir_next_stmt(program, stmt)) {
         U32 keep = ir_stmt_flags(program, stmt) & (DemandStatic | DemandDynamic | FlagGeneralize | FlagUnfold | FlagResidualCall | FlagCompress | FlagSpecialize | FlagLift);
@@ -1620,7 +1620,7 @@ static Status analyze_division_unit(const Program* program, IrStmtId entry, IrRo
 }
 
 Status program_division(ArcState* st, const U8* main_div, U32 main_argc, IdMap* param_div, IdMap* slot_div, IdMap* stmt_div) noexcept {
-    Program* program = st == nullptr ? nullptr : &st->program;
+    Program* program = arc_program(st);
     if (program == nullptr || param_div == nullptr || slot_div == nullptr || stmt_div == nullptr) return Status::BadArg;
     for (IrParamId param = ir_param_first(program); !ir_param_none(param); param = ir_next_param(program, param)) {
         if (ir_param_bt(program, param) == static_cast<U8>(BindTime::Dynamic)) param_map_set(param_div, param, static_cast<U8>(BindTime::Dynamic));

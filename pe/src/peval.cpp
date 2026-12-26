@@ -3077,7 +3077,7 @@ static Status pe_specialize_with(ArcState* st, Program* program, Arena* arena, S
 
 Status pe_specialize_trace(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr || residual == nullptr) return Status::BadArg;
-    return pe_specialize_with(st, &st->program, &st->arena, &st->residual_syms, binds, bind_count, main_args, main_argc, residual, trace, cap, n);
+    return pe_specialize_with(st, arc_program(st), arc_arena(st), arc_residual_syms(st), binds, bind_count, main_args, main_argc, residual, trace, cap, n);
 }
 
 Status pe_specialize(ArcState* st, const Bind* binds, U32 bind_count, const AbsVal* main_args, U32 main_argc, Program* residual) noexcept {

@@ -14,23 +14,8 @@
 namespace pe {
 
 struct ArcState {
-    Arena arena;
-    SymTab syms;
-    SymTab residual_syms;
-    PieceTable source;
-    PieceRoot source_root;
-    PieceRoot saved_source_root;
-    ParseError error;
-    Ast ast;
-    ScopeGraph scopes;
-    Program program;
-    Program residual;
-    Cesk cesk;
-    Printer printer;
-    U8* name_bt;
-    U8* slot_div;
-    U8* stmt_div;
-    U8* param_div;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[3320];
 };
 
 Status arc_open(ArcState* st) noexcept;
@@ -46,5 +31,6 @@ Ast* arc_ast(ArcState* st) noexcept;
 Program* arc_program(ArcState* st) noexcept;
 ParseError* arc_error(ArcState* st) noexcept;
 ScopeGraph* arc_scopes(ArcState* st) noexcept;
+SymTab* arc_residual_syms(ArcState* st) noexcept;
 
 } // namespace pe

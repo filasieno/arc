@@ -1030,7 +1030,7 @@ static Void parse_params(Parser* p, Bool sprite) noexcept {
 
 Status frontend_parse(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    Ast* ast = &st->ast;
+    Ast* ast = arc_ast(st);
     Parser p{};
     p.ast = ast;
     p.src = src;
@@ -1127,8 +1127,8 @@ struct PendingSlot {
 };
 
 Status frontend_prescan_slots(ArcState* st, const Char* src, U32 len, ParseError* error) noexcept {
-    if (st == nullptr || src == nullptr || ast_syms(&st->ast) == nullptr) return Status::BadArg;
-    Ast* ast = &st->ast;
+    if (st == nullptr || src == nullptr || ast_syms(arc_ast(st)) == nullptr) return Status::BadArg;
+    Ast* ast = arc_ast(st);
     Parser p{};
     p.ast = ast;
     p.src = src;
@@ -1289,7 +1289,7 @@ static Void attach_slots(Ast* ast) noexcept {
 
 Status frontend_link(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    Ast* ast = &st->ast;
+    Ast* ast = arc_ast(st);
     for (AstSpriteId s = ast_sprite_first(ast); !ast_sprite_none(s); s = ast_next_sprite(ast, s)) {
         if (ast_sprite_param_count(ast, s) == 0) {
             if (error != nullptr && error->message[0] == 0) {

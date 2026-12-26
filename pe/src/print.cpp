@@ -2,47 +2,51 @@
 #include "pe/mem.hpp"
 #include "pe/num.hpp"
 #include "pe/print.hpp"
+#include "print_store.hpp"
 #include "pe/sym.hpp"
 
 namespace pe {
 
+static_assert(sizeof(Printer) == sizeof(PrinterLayout));
+static_assert(alignof(Printer) == alignof(PrinterLayout));
+
 static Status printer_ready(Printer* printer) noexcept {
-    if (printer->text_ready) return Status::Ok;
-    if (printer->arena == nullptr) return Status::BadArg;
-    if (piece_init(&printer->text, printer->arena) != Status::Ok) return Status::Full;
-    printer->root = PieceRoot{};
-    printer->saved_root = PieceRoot{};
-    printer->text_ready = 1;
+    if (prstore(printer)->text_ready) return Status::Ok;
+    if (prstore(printer)->arena == nullptr) return Status::BadArg;
+    if (piece_init(&prstore(printer)->text, prstore(printer)->arena) != Status::Ok) return Status::Full;
+    prstore(printer)->root = PieceRoot{};
+    prstore(printer)->saved_root = PieceRoot{};
+    prstore(printer)->text_ready = 1;
     return Status::Ok;
 }
 
 static Status printer_grow(Printer* printer, U32 need) noexcept {
-    if (printer->len + need + 1u <= printer->cap) return Status::Ok;
-    U32 cap = printer->cap == 0 ? 256u : printer->cap;
-    while (printer->len + need + 1u > cap) cap *= 2u;
-    Char* next = static_cast<Char*>(arena_alloc(printer->arena, cap, 1));
+    if (prstore(printer)->len + need + 1u <= prstore(printer)->cap) return Status::Ok;
+    U32 cap = prstore(printer)->cap == 0 ? 256u : prstore(printer)->cap;
+    while (prstore(printer)->len + need + 1u > cap) cap *= 2u;
+    Char* next = static_cast<Char*>(arena_alloc(prstore(printer)->arena, cap, 1));
     if (next == nullptr) return Status::Full;
     mem_set(next, 0, cap);
-    if (printer->buf != nullptr) mem_copy(next, printer->buf, printer->len);
-    printer->buf = next;
-    printer->cap = cap;
+    if (prstore(printer)->buf != nullptr) mem_copy(next, prstore(printer)->buf, prstore(printer)->len);
+    prstore(printer)->buf = next;
+    prstore(printer)->cap = cap;
     return Status::Ok;
 }
 
 static Status printer_flatten(Printer* printer) noexcept {
-    U32 n = piece_length(&printer->text, printer->root);
+    U32 n = piece_length(&prstore(printer)->text, prstore(printer)->root);
     Status st = printer_grow(printer, n);
     if (st != Status::Ok) return st;
-    return piece_flatten_text(&printer->text, printer->root, printer->buf, printer->cap, &printer->len);
+    return piece_flatten_text(&prstore(printer)->text, prstore(printer)->root, prstore(printer)->buf, prstore(printer)->cap, &prstore(printer)->len);
 }
 
 static Status put(Printer* printer, const Char* s, U32 n) noexcept {
     Status st = printer_ready(printer);
     if (st != Status::Ok) return st;
     PieceRoot next{};
-    st = piece_append_text(&printer->text, printer->root, s, n, &next);
+    st = piece_append_text(&prstore(printer)->text, prstore(printer)->root, s, n, &next);
     if (st != Status::Ok) return st;
-    printer->root = next;
+    prstore(printer)->root = next;
     return printer_flatten(printer);
 }
 
@@ -191,7 +195,7 @@ static Status print_chain(Printer* printer, const Program* program, IrStmtId pc,
     IdBitSet seen{};
     IrStmtList work{};
     if (ir_stmt_bits_init(&seen, program) != Status::Ok) return Status::Full;
-    if (ir_stmt_list_init(&work, printer->arena, 8) != Status::Ok) return Status::Full;
+    if (ir_stmt_list_init(&work, prstore(printer)->arena, 8) != Status::Ok) return Status::Full;
     if (!ir_stmt_none(pc) && ir_stmt_list_push(&work, pc) != Status::Ok) return Status::Full;
     while (work.count != 0) {
         pc = work.ids[--work.count];
@@ -611,10 +615,10 @@ static Status print_program_tables(ArcState* st, const Program* program, Printer
     if (st == nullptr || program == nullptr || printer == nullptr) return Status::BadArg;
     Status ready = printer_ready(printer);
     if (ready != Status::Ok) return ready;
-    printer->saved_root = printer->root;
-    printer->root = PieceRoot{};
-    printer->len = 0;
-    if (printer->buf != nullptr && printer->cap != 0) printer->buf[0] = 0;
+    prstore(printer)->saved_root = prstore(printer)->root;
+    prstore(printer)->root = PieceRoot{};
+    prstore(printer)->len = 0;
+    if (prstore(printer)->buf != nullptr && prstore(printer)->cap != 0) prstore(printer)->buf[0] = 0;
     for (IrClassId c = ir_class_first(program); !ir_class_none(c); c = ir_next_class(program, c)) {
         Status st = puts(printer, "class ");
         if (st != Status::Ok) return st;
@@ -884,10 +888,10 @@ static Status print_division_tables(ArcState* st, const Program* program, Printe
     if (st == nullptr || program == nullptr || printer == nullptr) return Status::BadArg;
     Status ready = printer_ready(printer);
     if (ready != Status::Ok) return ready;
-    printer->saved_root = printer->root;
-    printer->root = PieceRoot{};
-    printer->len = 0;
-    if (printer->buf != nullptr && printer->cap != 0) printer->buf[0] = 0;
+    prstore(printer)->saved_root = prstore(printer)->root;
+    prstore(printer)->root = PieceRoot{};
+    prstore(printer)->len = 0;
+    if (prstore(printer)->buf != nullptr && prstore(printer)->cap != 0) prstore(printer)->buf[0] = 0;
     Status printed = puts(printer, "division\n");
     if (printed != Status::Ok) return printed;
     return print_flag_table(program, printer);
@@ -903,19 +907,19 @@ static Status print_residual_tables(ArcState* st, const Program* program, Printe
 Status print_open(Printer* printer, Arena* arena) noexcept {
     if (printer == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(printer, 0, sizeof(Printer));
-    printer->arena = arena;
-    printer->root = PieceRoot{};
-    printer->saved_root = PieceRoot{};
+    prstore(printer)->arena = arena;
+    prstore(printer)->root = PieceRoot{};
+    prstore(printer)->saved_root = PieceRoot{};
     return Status::Ok;
 }
 
-const Char* print_buf(const Printer* printer) noexcept { return printer == nullptr ? nullptr : printer->buf; }
-U32 print_len(const Printer* printer) noexcept { return printer == nullptr ? 0 : printer->len; }
-PieceRoot print_root(const Printer* printer) noexcept { return printer == nullptr ? PieceRoot{} : printer->root; }
-PieceRoot print_saved_root(const Printer* printer) noexcept { return printer == nullptr ? PieceRoot{} : printer->saved_root; }
+const Char* print_buf(const Printer* printer) noexcept { return printer == nullptr ? nullptr : prstore(printer)->buf; }
+U32 print_len(const Printer* printer) noexcept { return printer == nullptr ? 0 : prstore(printer)->len; }
+PieceRoot print_root(const Printer* printer) noexcept { return printer == nullptr ? PieceRoot{} : prstore(printer)->root; }
+PieceRoot print_saved_root(const Printer* printer) noexcept { return printer == nullptr ? PieceRoot{} : prstore(printer)->saved_root; }
 Status print_flatten(const Printer* printer, PieceRoot root, Char* out, U32 cap, U32* len) noexcept {
     if (printer == nullptr) return Status::BadArg;
-    return piece_flatten_text(&printer->text, root, out, cap, len);
+    return piece_flatten_text(&prstore(printer)->text, root, out, cap, len);
 }
 
 Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept {

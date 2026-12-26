@@ -38,19 +38,9 @@ public:
     constexpr StoreAddr() : idx(id_none()) {}
 };
 
-struct EnvNode {
-    EnvKey key;
-    StoreAddr addr;
-    EnvRoot left;
-    EnvRoot right;
-    U32 height;
-};
-
 struct Env {
-    Arena* arena;
-    EnvNode* nodes;
-    U32 count;
-    U32 cap;
+private:
+    alignas(8) [[maybe_unused]] U8 opaque_[24];
 };
 
 Status env_init(Env* env, Arena* arena) noexcept;
