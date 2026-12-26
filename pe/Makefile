@@ -3,9 +3,9 @@ CXXFLAGS := -Wall -Wextra -std=c++2c -fno-exceptions -fno-rtti -g -O1
 CPPFLAGS := -Iinclude -Isrc -DPE_DEBUG=1 $(shell pkgconf gtest --cflags 2>/dev/null)
 LDFLAGS := $(shell pkgconf gtest --libs 2>/dev/null)
 
-SRCS := src/mem.cpp src/id.cpp src/env.cpp src/piece.cpp src/num.cpp src/ast_num.cpp src/sym.cpp src/ir.cpp src/ir_access.cpp src/scope.cpp src/scope_access.cpp src/ast.cpp src/ast_access.cpp src/frontend.cpp src/ir_gen.cpp src/parse.cpp src/bta.cpp src/print.cpp src/step.cpp src/cesk.cpp src/peval.cpp src/mix.cpp src/api.cpp
+SRCS := src/mem.cpp src/id.cpp src/env.cpp src/piece.cpp src/num.cpp src/ast_num.cpp src/sym.cpp src/ir.cpp src/ir_access.cpp src/scope.cpp src/scope_access.cpp src/ast.cpp src/ast_access.cpp src/frontend.cpp src/ir_gen.cpp src/parse.cpp src/bta.cpp src/print.cpp src/step.cpp src/cesk.cpp src/peval.cpp src/mix.cpp src/api.cpp src/ecs/id.cpp src/ecs/entity.cpp src/ecs/var.cpp src/ecs/comp.cpp src/ecs/sparse.cpp src/ecs/multi.cpp src/ecs/ecs.cpp
 OBJS := $(SRCS:.cpp=.o)
-HDRS := $(wildcard include/pe/*.hpp)
+HDRS := $(wildcard include/pe/*.hpp) $(wildcard src/ecs/*.hpp)
 
 .PHONY: all test clean
 
@@ -27,4 +27,4 @@ test: build/test_pe
 	./build/test_pe
 
 clean:
-	rm -rf build src/*.o
+	rm -rf build src/*.o src/ecs/*.o
