@@ -219,6 +219,20 @@ async function main() {
     }
     const checked = await queryBoth(oracle, ours, trace, step);
     if (!checked.ok) failed = checked;
+    if (!failed && rand() < 0.2) {
+      const collect = rand() < 0.5
+        ? { op: 'collect', id: 1 }
+        : { op: 'collect', id: 1, version: Math.max(0, step - randInt(4)) };
+      const oracleCollect = await oracle.request(collect);
+      const ourCollect = await ours.request(collect);
+      trace.push({ step, query: collect, oracle: oracleCollect, ours: ourCollect });
+      if (JSON.stringify(oracleCollect) !== JSON.stringify(ourCollect)) {
+        failed = { step, query: collect, oracleRes: oracleCollect, ourRes: ourCollect };
+        break;
+      }
+      const afterGc = await queryBoth(oracle, ours, trace, step);
+      if (!afterGc.ok) failed = afterGc;
+    }
   }
   const outDir = join(root, '..', 'build');
   await mkdir(outDir, { recursive: true });

@@ -341,6 +341,94 @@ TEST(TextDoc, GcStepAdvancesThreeColorMark) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, CollectUpToVersionKeepsNewerPreviousVersion) {
+    ArcState* state = fresh();
+    open_text(state, "one");
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"two", 3);
+    store_change_full(state, TextDocId{1}, Version{2}, (const U8*)"three", 5);
+    store_collect(state, TextDocId{1}, Version{0});
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"two", 3));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{2}, (const U8*)"three", 5));
+    EXPECT_FALSE(store_current_nodes_mutable(state, TextDocId{1}));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CollectCurrentOrGreaterKeepsOnlyCurrent) {
+    ArcState* state = fresh();
+    open_text(state, "one");
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"two", 3);
+    store_change_full(state, TextDocId{1}, Version{2}, (const U8*)"three", 5);
+    store_collect(state, TextDocId{1}, Version{2});
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{2}, (const U8*)"three", 5));
+    EXPECT_EQ(store_version(state, TextDocId{1}).v, 2);
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.live_versions, 1u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CollectDoesNotChangeOracleQueries) {
+    ArcState* state = fresh();
+    open_text(state, "ABCDE\nFGHIJ\n");
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{1, 0}, {1, 2}}, (const U8*)"XY", 2);
+    U64 lines = store_line_count(state, TextDocId{1});
+    I64 offset = store_offset_at(state, TextDocId{1}, Position{1, 1});
+    store_collect_all(state, TextDocId{1});
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), lines);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{1, 1}), offset);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"ABCDE\nXYHIJ\n", 12));
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CollectPageFormReclaimsOldPage) {
+    ArcState* state = fresh();
+    open_text(state, "page-one");
+    PageId first = store_page_id(state, TextDocId{1}, Version{0});
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"page-two", 8);
+    PageId second = store_page_id(state, TextDocId{1}, Version{1});
+    EXPECT_NE(first.v, second.v);
+    store_collect_all(state, TextDocId{1});
+    EXPECT_EQ(store_page_id(state, TextDocId{1}, Version{1}).v, second.v);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"page-two", 8));
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_GT(stats.collectible_records, 0u);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CollectOneDocumentLeavesTheOtherIntact) {
+    ArcState* state = fresh();
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)"doc-a", 5, 5);
+    store_open(state, TextDocId{2}, Version{0}, Encoding::Utf16, (const U8*)"doc-b", 5, 5);
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"doc-a2", 6);
+    store_change_full(state, TextDocId{2}, Version{1}, (const U8*)"doc-b2", 6);
+    store_collect_all(state, TextDocId{1});
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"doc-a2", 6));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{2}, Version{0}, (const U8*)"doc-b", 5));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{2}, Version{1}, (const U8*)"doc-b2", 6));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, IncrementalGcPreservesCurrentTree) {
+    ArcState* state = fresh();
+    char text[5000];
+    memset(text, 'd', 4999);
+    text[4999] = 0;
+    open_text(state, text);
+    text[10] = 'e';
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)text, 4999);
+    store_collect(state, TextDocId{1}, Version{0});
+    store_gc_begin(state);
+    store_gc_step(state, 1);
+    EXPECT_TRUE(store_gc_pending(state));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)text, 4999));
+    while (store_gc_pending(state)) store_gc_step(state, 3);
+    EXPECT_TRUE(store_current_nodes_mutable(state, TextDocId{1}));
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, RecordsBelongToOneDocument) {
     ArcState* state = fresh();
     const char* text = "shared text";
