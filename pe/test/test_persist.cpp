@@ -7,19 +7,19 @@
 #include <gtest/gtest.h>
 
 TEST(Env, InsertKeepsPreviousRoot) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::SymTab* tab = pe::sym_alloc(&arena);
-    ASSERT_EQ(pe::sym_init(tab, &arena), pe::Status::Ok);
+    pe::Arena* arena = pe::arena_create(1u << 16);
+    ASSERT_NE(arena, nullptr);
+    pe::SymTab* tab = pe::sym_alloc(arena);
+    ASSERT_EQ(pe::sym_init(tab, arena), pe::Status::Ok);
     pe::SymId a = pe::sym_intern(tab, "a", 1);
     pe::SymId b = pe::sym_intern(tab, "b", 1);
-    pe::Env* env = pe::env_alloc(&arena);
-    ASSERT_EQ(pe::env_init(env, &arena), pe::Status::Ok);
+    pe::Env* env = pe::env_alloc(arena);
+    ASSERT_EQ(pe::env_init(env, arena), pe::Status::Ok);
     pe::EnvRoot root0 = pe::env_root_none();
     pe::EnvRoot root1 = pe::env_root_none();
     pe::EnvRoot root2 = pe::env_root_none();
-    pe::PieceTable* table = pe::piece_alloc(&arena);
-    ASSERT_EQ(pe::piece_init(table, &arena), pe::Status::Ok);
+    pe::PieceTable* table = pe::piece_alloc(arena);
+    ASSERT_EQ(pe::piece_init(table, arena), pe::Status::Ok);
     pe::PieceRoot piece{};
     pe::PieceAddr addr_a{};
     pe::PieceAddr addr_b{};
@@ -30,26 +30,26 @@ TEST(Env, InsertKeepsPreviousRoot) {
     EXPECT_TRUE(pe::env_find(env, root1, a) == pe::store_addr_piece(addr_a));
     EXPECT_TRUE(pe::store_addr_none(pe::env_find(env, root1, b)));
     EXPECT_TRUE(pe::env_find(env, root2, b) == pe::store_addr_piece(addr_b));
-    pe::arena_destroy(&arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Mem, ArenaAllocReturnsZeroedBytes) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::U8* first = static_cast<pe::U8*>(pe::arena_alloc(&arena, 32, 1));
+    pe::Arena* arena = pe::arena_create(1u << 16);
+    ASSERT_NE(arena, nullptr);
+    pe::U8* first = static_cast<pe::U8*>(pe::arena_alloc(arena, 32, 1));
     ASSERT_NE(first, nullptr);
     for (pe::U32 i = 0; i < 32; ++i) first[i] = 0xff;
-    pe::U8* second = static_cast<pe::U8*>(pe::arena_alloc(&arena, 32, 1));
+    pe::U8* second = static_cast<pe::U8*>(pe::arena_alloc(arena, 32, 1));
     ASSERT_NE(second, nullptr);
     for (pe::U32 i = 0; i < 32; ++i) EXPECT_EQ(second[i], 0);
-    pe::arena_destroy(&arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Piece, GrowthZerosNewCells) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::PieceTable* table = pe::piece_alloc(&arena);
-    ASSERT_EQ(pe::piece_init(table, &arena), pe::Status::Ok);
+    pe::Arena* arena = pe::arena_create(1u << 16);
+    ASSERT_NE(arena, nullptr);
+    pe::PieceTable* table = pe::piece_alloc(arena);
+    ASSERT_EQ(pe::piece_init(table, arena), pe::Status::Ok);
     pe::PieceRoot root{};
     pe::PieceAddr addr{};
     for (pe::U32 i = 0; i < 20; ++i) {
@@ -62,7 +62,7 @@ TEST(Piece, GrowthZerosNewCells) {
     pe::Cell loaded{};
     ASSERT_EQ(pe::piece_get(table, pe::piece_table_root(table), pe::piece_addr_begin(), &loaded), pe::Status::Ok);
     EXPECT_EQ(loaded.data, static_cast<pe::I64>('a'));
-    pe::arena_destroy(&arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Print, PreviousPrintSurvivesLaterPrint) {
@@ -110,10 +110,10 @@ TEST(Parse, SourceCopySurvivesCallerMutation) {
 }
 
 TEST(Piece, WriteKeepsPreviousVersion) {
-    pe::Arena arena{};
-    ASSERT_EQ(pe::arena_create(&arena, 1u << 16), pe::Status::Ok);
-    pe::PieceTable* table = pe::piece_alloc(&arena);
-    ASSERT_EQ(pe::piece_init(table, &arena), pe::Status::Ok);
+    pe::Arena* arena = pe::arena_create(1u << 16);
+    ASSERT_NE(arena, nullptr);
+    pe::PieceTable* table = pe::piece_alloc(arena);
+    ASSERT_EQ(pe::piece_init(table, arena), pe::Status::Ok);
     pe::PieceRoot root0{};
     pe::PieceAddr addr{};
     ASSERT_EQ(pe::piece_push(table, root0, pe::Cell{7, 0}, &root0, &addr), pe::Status::Ok);
@@ -125,5 +125,5 @@ TEST(Piece, WriteKeepsPreviousVersion) {
     ASSERT_EQ(pe::piece_get(table, root1, addr, &new_cell), pe::Status::Ok);
     EXPECT_EQ(old_cell.data, 7);
     EXPECT_EQ(new_cell.data, 9);
-    pe::arena_destroy(&arena);
+    pe::arena_destroy(arena);
 }

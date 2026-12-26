@@ -1,4 +1,5 @@
 #include "pe/mem.hpp"
+#include "mem_store.hpp"
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -71,14 +72,20 @@ static Chunk* chunk_create(Size bytes) noexcept {
     return chunk;
 }
 
-Status arena_create(Arena* arena, Size chunk_bytes) noexcept {
-    if (arena == nullptr) return Status::BadArg;
+Arena* arena_create(Size chunk_bytes) noexcept {
     if (chunk_bytes < 4096) chunk_bytes = 4096;
     Chunk* chunk = chunk_create(chunk_bytes);
-    if (chunk == nullptr) return Status::Full;
+    if (chunk == nullptr) return nullptr;
+    Size start = align_up_size(chunk->used, alignof(Arena));
+    if (start + sizeof(Arena) > chunk->cap) {
+        munmap(chunk->ptr, chunk->cap);
+        return nullptr;
+    }
+    chunk->used = start + sizeof(Arena);
+    Arena* arena = reinterpret_cast<Arena*>(chunk->ptr + start);
     arena->head = chunk;
     arena->current = chunk;
-    return Status::Ok;
+    return arena;
 }
 
 Void arena_destroy(Arena* arena) noexcept {
@@ -89,8 +96,6 @@ Void arena_destroy(Arena* arena) noexcept {
         munmap(chunk->ptr, chunk->cap);
         chunk = next;
     }
-    arena->head = nullptr;
-    arena->current = nullptr;
 }
 
 Void* arena_alloc(Arena* arena, Size bytes, Size align) noexcept {

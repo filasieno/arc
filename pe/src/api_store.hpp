@@ -1,5 +1,6 @@
 #pragma once
 #include "pe/api.hpp"
+#include "mem_store.hpp"
 #include "ast_store.hpp"
 #include "cesk_store.hpp"
 #include "env_store.hpp"
@@ -12,7 +13,7 @@
 namespace pe {
 
 struct ArcState {
-    Arena arena;
+    Arena* arena;
     SymTab syms;
     SymTab residual_syms;
     PieceTable source;

@@ -4,19 +4,9 @@
 
 namespace pe {
 
-struct Chunk {
-    U8* ptr;
-    Size cap;
-    Size used;
-    Chunk* next;
-};
+struct Arena;
 
-struct Arena {
-    Chunk* head;
-    Chunk* current;
-};
-
-Status arena_create(Arena* arena, Size chunk_bytes) noexcept;
+Arena* arena_create(Size chunk_bytes) noexcept;
 Void arena_destroy(Arena* arena) noexcept;
 Void* arena_alloc(Arena* arena, Size bytes, Size align) noexcept;
 Char* arena_dup(Arena* arena, const Char* src, U32 len) noexcept;
