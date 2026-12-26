@@ -314,8 +314,8 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
     pe::ir_set_stmt_a_atom(&program, halt, one);
     pe::ir_set_sprite_entry(&program, sprite, frame_stmt);
     pe::ir_set_main_sprite(&program, sprite);
-    ASSERT_EQ(pe::program_layout_classes(&program), pe::Status::Ok);
     pe::ArcState state{};
+    ASSERT_EQ(pe::program_layout_classes(&state, &program), pe::Status::Ok);
     *pe::arc_program(&state) = program;
     ASSERT_EQ(pe::program_bta(&state, nullptr), pe::Status::Ok);
     program = *pe::arc_program(&state);

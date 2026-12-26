@@ -1,3 +1,4 @@
+#include "pe/api.hpp"
 #include "pe/ir.hpp"
 #include "ir_store.hpp"
 #include "pe/sym.hpp"
@@ -349,8 +350,8 @@ IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) n
     return ir_slot_from_idx(id);
 }
 
-Status program_layout_classes(Program* program) noexcept {
-    if (program == nullptr) return Status::BadArg;
+Status program_layout_classes(ArcState* st, Program* program) noexcept {
+    if (st == nullptr || program == nullptr) return Status::BadArg;
     for (U32 c = 0; c < program->class_count; ++c) program->class_slot_count[c] = 0;
     for (U32 i = 0; i < program->slot_count; ++i) {
         U32 sprite = program->slot_sprite[i];
@@ -366,8 +367,8 @@ Status program_layout_classes(Program* program) noexcept {
 
 static Bool stmt_is_term(U8 op) noexcept { return op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Return) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Jmp) || op == static_cast<U8>(StmtOp::Br); }
 
-Status program_validate(const Program* program) noexcept {
-    if (program == nullptr) return Status::BadArg;
+Status program_validate(ArcState* st, const Program* program) noexcept {
+    if (st == nullptr || program == nullptr) return Status::BadArg;
     SymId main_name = program->syms == nullptr ? SymId{} : sym_find(program->syms, "main", 4);
     if (sym_none(main_name)) return Status::BadArg;
     IrSpriteId main = program_find_sprite(program, main_name);
@@ -390,7 +391,7 @@ Status program_validate(const Program* program) noexcept {
         if (!ir_routine_none(program_find_routine(program, program->sprite_name[s]))) return Status::BadArg;
     }
     for (U32 b = 0; b < program->buf_count; ++b) {
-        if (program->syms == nullptr || sym_index(program->syms, program->buf_name[b]) == id_none()) return Status::BadArg;
+        if (program->syms == nullptr || sym_none(program->buf_name[b]) || sym_none(sym_find(program->syms, sym_text(program->syms, program->buf_name[b]), sym_len(program->syms, program->buf_name[b])))) return Status::BadArg;
         for (U32 o = 0; o < b; ++o) {
             if (program->buf_name[o] == program->buf_name[b]) return Status::BadArg;
         }

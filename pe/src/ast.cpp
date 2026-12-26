@@ -874,8 +874,8 @@ AstSlotId ast_add_slot(Ast* ast, SymId sprite, SymId var_name) noexcept {
     return ast_slot_from_idx(id);
 }
 
-Status ast_layout_classes(Ast* ast) noexcept {
-    if (ast == nullptr) return Status::BadArg;
+Status ast_layout_classes(ArcState* st, Ast* ast) noexcept {
+    if (st == nullptr || ast == nullptr) return Status::BadArg;
     for (U32 c = 0; c < ast->class_count; ++c) ast->class_slot_count[c] = 0;
     for (U32 i = 0; i < ast->slot_count; ++i) {
         U32 sprite = ast->slot_sprite[i];

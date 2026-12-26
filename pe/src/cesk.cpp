@@ -148,6 +148,10 @@ static Status env_bind_key(Cesk* m, EnvKey key, StoreAddr addr) noexcept {
 
 static Status env_bind(Cesk* m, SymId name, StoreAddr addr) noexcept { return env_bind_key(m, env_key_sym(name), addr); }
 
+static U32 cesk_store_index(StoreAddr addr) noexcept { return static_cast<U32>(piece_addr_payload(piece_addr_store(addr))); }
+
+static StoreAddr cesk_store_addr(U32 idx) noexcept { return store_addr_piece(piece_addr_from_payload(static_cast<I64>(idx))); }
+
 static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     Cell cell{v.data, v.kind};
     PieceRoot next{};
@@ -156,13 +160,13 @@ static Status store_alloc(Cesk* m, Value v, U32* addr) noexcept {
     if (st != Status::Ok) return st;
     m->store_root = next;
     m->store_count = piece_length(&ext_of(m)->store, m->store_root);
-    if (addr != nullptr) *addr = piece_addr_get(at);
+    if (addr != nullptr) *addr = static_cast<U32>(piece_addr_payload(at));
     return Status::Ok;
 }
 
 static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
     Cell cell{};
-    Status st = piece_get(&ext_of(m)->store, m->store_root, piece_addr(addr), &cell);
+    Status st = piece_get(&ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell);
     if (st != Status::Ok) return st;
     out->data = cell.data;
     out->kind = cell.kind;
@@ -172,7 +176,7 @@ static Status store_read(Cesk* m, U32 addr, Value* out) noexcept {
 static Status store_write(Cesk* m, U32 addr, Value v) noexcept {
     Cell cell{v.data, v.kind};
     PieceRoot next{};
-    Status st = piece_set(&ext_of(m)->store, m->store_root, piece_addr(addr), cell, &next);
+    Status st = piece_set(&ext_of(m)->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), cell, &next);
     if (st != Status::Ok) return st;
     m->store_root = next;
     return Status::Ok;
@@ -182,7 +186,7 @@ static Status bind_value(Cesk* m, SymId local, Value v) noexcept {
     U32 addr = 0;
     Status st = store_alloc(m, v, &addr);
     if (st != Status::Ok) return st;
-    return env_bind(m, local, store_addr(addr));
+    return env_bind(m, local, cesk_store_addr(addr));
 }
 
 static Status snap_push_env(Cesk* m, U32* begin, U32* count) noexcept {
@@ -284,7 +288,7 @@ static Status collect_env_root(Cesk* m, EnvRoot root, U32* count) noexcept {
         at = ext->env_stack[--sp];
         if (n >= ext->env_live_cap) return Status::Full;
         ext->env_keys[n] = env_node_key(&ext->env, at);
-        ext->env_addrs[n] = store_addr_get(env_node_addr(&ext->env, at));
+        ext->env_addrs[n] = cesk_store_index(env_node_addr(&ext->env, at));
         ++n;
         at = env_right(&ext->env, at);
     }
@@ -315,7 +319,7 @@ static Status rebuild_env_from_snapshot(Cesk* m, const EnvKey* keys, const U32* 
     EnvRoot root = env_root_none();
     for (U32 i = 0; i < count; ++i) {
         EnvRoot next = env_root_none();
-        if (env_insert(&ext->env, root, keys[i], store_addr(addrs[i]), &next) != Status::Ok) return Status::Full;
+        if (env_insert(&ext->env, root, keys[i], cesk_store_addr(addrs[i]), &next) != Status::Ok) return Status::Full;
         root = next;
     }
     *new_root = root;
@@ -374,7 +378,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 neu = next;
         for (U32 i = 0; i < span && base + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(&ext->store, m->store_root, piece_addr(base + i), &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(&ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = cell;
             ext->compact_map[base + i] = next;
             ++next;
@@ -431,7 +435,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 neu = next;
         for (U32 i = 0; i < len && base + i < m->store_count; ++i) {
             Cell cell{};
-            if (piece_get(&ext->store, m->store_root, piece_addr(base + i), &cell) != Status::Ok) return Status::Runtime;
+            if (piece_get(&ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(base + i)), &cell) != Status::Ok) return Status::Runtime;
             ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
             ext->compact_map[base + i] = next;
             ++next;
@@ -444,7 +448,7 @@ static Status compact_store(Cesk* m) noexcept {
         U32 addr = ext->env_addrs[i];
         if (addr >= m->store_count || ext->compact_map[addr] != id_none()) continue;
         Cell cell{};
-        if (piece_get(&ext->store, m->store_root, piece_addr(addr), &cell) != Status::Ok) return Status::Runtime;
+        if (piece_get(&ext->store, m->store_root, piece_addr_from_payload(static_cast<I64>(addr)), &cell) != Status::Ok) return Status::Runtime;
         ext->compact_cells[next] = remap_frame_cell(old_base, new_base, ext->frame_base_n, cell);
         ext->compact_map[addr] = next;
         ++next;
@@ -538,7 +542,7 @@ static Void atom_eval_bool(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
 static Void atom_eval_local(Cesk* m, IrAtomId atom, AtomJobs* jobs) noexcept {
     SymId name = ir_atom_name(m->program, atom);
     StoreAddr found = env_lookup(m, name);
-    U32 addr = store_addr_get(found);
+    U32 addr = cesk_store_index(found);
     if (store_addr_none(found) || addr >= m->store_count) {
         m->status = Status::Runtime;
         return;
@@ -558,7 +562,7 @@ static Bool slot_addr_on_frame(Cesk* m, IrSlotId slot, SymId frame_name, U32* ad
     if (!slot_private_here(m, slot) || sym_none(frame_name)) return false;
     StoreAddr found = env_lookup(m, frame_name);
     if (store_addr_none(found)) return false;
-    U32 cell = store_addr_get(found);
+    U32 cell = cesk_store_index(found);
     Value frame{};
     if (store_read(m, cell, &frame) != Status::Ok) return false;
     if (frame.kind != static_cast<U8>(ValKind::Frame) || frame.data < 0) return false;
@@ -612,7 +616,7 @@ static Bool enter_frame_instance(Cesk* m, Value frame) noexcept {
 static Status bind_sprite_slots(Cesk* m) noexcept {
     if (m->unit_kind != static_cast<U8>(UnitKind::Sprite)) return Status::Ok;
     for (IrSlotId slot = ir_sprite_slot_first(m->program, m->sprite); !ir_slot_none(slot); slot = ir_sprite_slot_next(m->program, m->sprite, slot)) {
-        if (env_bind_key(m, env_key_slot(slot), store_addr(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
+        if (env_bind_key(m, env_key_slot(slot), cesk_store_addr(slot_field_addr(m, slot))) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
@@ -1717,12 +1721,14 @@ static Status cesk_loop(Cesk* m, JobLists* jobs, Value* result) noexcept {
     return Status::Ok;
 }
 
-static Status cesk_run_slots_tables(const Program* program, Arena* arena, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
-    if (program == nullptr || arena == nullptr || result == nullptr) return Status::BadArg;
+static Status cesk_run_slots_tables(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
+    if (st == nullptr || program == nullptr || result == nullptr) return Status::BadArg;
+    Arena* arena = arc_arena(st);
+    if (arena == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
     if (ext == nullptr) return Status::Full;
-    Status st = cesk_init(&ext->cesk, ext, program, arena, args, argc, binds, bind_count);
-    if (st != Status::Ok) return st;
+    Status init = cesk_init(&ext->cesk, ext, program, arena, args, argc, binds, bind_count);
+    if (init != Status::Ok) return init;
     JobLists jobs{};
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
         jobs.ids[k] = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId), alignof(IrStmtId)));
@@ -1731,12 +1737,14 @@ static Status cesk_run_slots_tables(const Program* program, Arena* arena, const 
     return cesk_loop(&ext->cesk, &jobs, result);
 }
 
-static Status cesk_run_trace_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
-    if (program == nullptr || arena == nullptr || result == nullptr || n == nullptr) return Status::BadArg;
+static Status cesk_run_trace_tables(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
+    if (st == nullptr || program == nullptr || result == nullptr || n == nullptr) return Status::BadArg;
+    Arena* arena = arc_arena(st);
+    if (arena == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
     if (ext == nullptr) return Status::Full;
-    Status st = cesk_init(&ext->cesk, ext, program, arena, args, argc, nullptr, 0);
-    if (st != Status::Ok) return st;
+    Status init = cesk_init(&ext->cesk, ext, program, arena, args, argc, nullptr, 0);
+    if (init != Status::Ok) return init;
     ext->trace = trace;
     ext->trace_cap = cap;
     ext->trace_n = 0;
@@ -1745,45 +1753,47 @@ static Status cesk_run_trace_tables(const Program* program, Arena* arena, const 
         jobs.ids[k] = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId), alignof(IrStmtId)));
         if (jobs.ids[k] == nullptr) return Status::Full;
     }
-    st = cesk_loop(&ext->cesk, &jobs, result);
+    init = cesk_loop(&ext->cesk, &jobs, result);
     *n = ext->trace_n;
-    return st;
+    return init;
 }
 
-static Status cesk_run_kont_peak_tables(const Program* program, Arena* arena, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
-    if (program == nullptr || arena == nullptr || result == nullptr || peak == nullptr) return Status::BadArg;
+static Status cesk_run_kont_peak_tables(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
+    if (st == nullptr || program == nullptr || result == nullptr || peak == nullptr) return Status::BadArg;
+    Arena* arena = arc_arena(st);
+    if (arena == nullptr) return Status::BadArg;
     MachineExt* ext = static_cast<MachineExt*>(arena_alloc(arena, sizeof(MachineExt), alignof(MachineExt)));
     if (ext == nullptr) return Status::Full;
-    Status st = cesk_init(&ext->cesk, ext, program, arena, args, argc, nullptr, 0);
-    if (st != Status::Ok) return st;
+    Status init = cesk_init(&ext->cesk, ext, program, arena, args, argc, nullptr, 0);
+    if (init != Status::Ok) return init;
     JobLists jobs{};
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
         jobs.ids[k] = static_cast<IrStmtId*>(arena_alloc(arena, sizeof(IrStmtId), alignof(IrStmtId)));
         if (jobs.ids[k] == nullptr) return Status::Full;
     }
-    st = cesk_loop(&ext->cesk, &jobs, result);
+    init = cesk_loop(&ext->cesk, &jobs, result);
     *peak = ext->kont_peak;
-    return st;
+    return init;
 }
 
 Status cesk_run(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_slots_tables(program, &st->arena, args, argc, nullptr, 0, result);
+    return cesk_run_slots_tables(st, program, args, argc, nullptr, 0, result);
 }
 
 Status cesk_run_slots(ArcState* st, const Program* program, const Value* args, U32 argc, const Bind* binds, U32 bind_count, Value* result) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_slots_tables(program, &st->arena, args, argc, binds, bind_count, result);
+    return cesk_run_slots_tables(st, program, args, argc, binds, bind_count, result);
 }
 
 Status cesk_run_trace(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, IrStmtId* trace, U32 cap, U32* n) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_trace_tables(program, &st->arena, args, argc, result, trace, cap, n);
+    return cesk_run_trace_tables(st, program, args, argc, result, trace, cap, n);
 }
 
 Status cesk_run_kont_peak(ArcState* st, const Program* program, const Value* args, U32 argc, Value* result, U32* peak) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return cesk_run_kont_peak_tables(program, &st->arena, args, argc, result, peak);
+    return cesk_run_kont_peak_tables(st, program, args, argc, result, peak);
 }
 
 } // namespace pe

@@ -2,6 +2,9 @@
 #include "pe/ir.hpp"
 #include "pe/sym.hpp"
 #include "env_store.hpp"
+#include "piece_store.hpp"
+#include "sym_store.hpp"
+#include "ir_store.hpp"
 
 namespace pe {
 
@@ -135,11 +138,15 @@ EnvKey env_key(U32 bits) noexcept { return env_key_from_bits(bits); }
 StoreAddr store_addr(U32 idx) noexcept { return store_addr_from_idx(idx); }
 EnvRoot env_root_none() noexcept { return EnvRoot{}; }
 
-EnvKey env_key_sym(SymId name) noexcept { return env_key(name_key(name)); }
+EnvKey env_key_sym(SymId name) noexcept { return env_key_from_bits(sym_off(name)); }
 
-EnvKey env_key_slot(IrSlotId slot) noexcept { return env_key(ir_slot_key(slot)); }
+EnvKey env_key_slot(IrSlotId slot) noexcept { return ir_slot_none(slot) ? EnvKey{} : env_key_from_bits(0x40000000u + ir_slot_idx(slot)); }
 
 U32 store_addr_get(StoreAddr addr) noexcept { return store_addr_idx(addr); }
+
+StoreAddr store_addr_piece(PieceAddr addr) noexcept { return store_addr_from_idx(piece_addr_idx(addr)); }
+
+PieceAddr piece_addr_store(StoreAddr addr) noexcept { return piece_addr_from_idx(store_addr_idx(addr)); }
 
 Bool env_root_live(const Env* env, EnvRoot root) noexcept { return env != nullptr && !env_none(root) && env_root_idx(root) < env->count; }
 

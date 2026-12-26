@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pe/mem.hpp"
+#include "pe/piece.hpp"
 
 namespace pe {
 
@@ -54,6 +55,8 @@ struct Env {
 
 Status env_init(Env* env, Arena* arena) noexcept;
 StoreAddr env_find(const Env* env, EnvRoot root, EnvKey key) noexcept;
+StoreAddr store_addr_piece(PieceAddr addr) noexcept;
+PieceAddr piece_addr_store(StoreAddr addr) noexcept;
 Status env_insert(Env* env, EnvRoot root, EnvKey key, StoreAddr addr, EnvRoot* next_root) noexcept;
 U32 env_count(const Env* env) noexcept;
 EnvRoot env_left(const Env* env, EnvRoot root) noexcept;

@@ -607,8 +607,8 @@ static Status print_stmt(Printer* printer, const Program* program, IrStmtId pc, 
     return puts(printer, "?\n");
 }
 
-static Status print_program_tables(const Program* program, Printer* printer) noexcept {
-    if (program == nullptr || printer == nullptr) return Status::BadArg;
+static Status print_program_tables(ArcState* st, const Program* program, Printer* printer) noexcept {
+    if (st == nullptr || program == nullptr || printer == nullptr) return Status::BadArg;
     Status ready = printer_ready(printer);
     if (ready != Status::Ok) return ready;
     printer->saved_root = printer->root;
@@ -880,23 +880,23 @@ static Status print_flag_table(const Program* program, Printer* printer) noexcep
     return Status::Ok;
 }
 
-static Status print_division_tables(const Program* program, Printer* printer) noexcept {
-    if (program == nullptr || printer == nullptr) return Status::BadArg;
+static Status print_division_tables(ArcState* st, const Program* program, Printer* printer) noexcept {
+    if (st == nullptr || program == nullptr || printer == nullptr) return Status::BadArg;
     Status ready = printer_ready(printer);
     if (ready != Status::Ok) return ready;
     printer->saved_root = printer->root;
     printer->root = PieceRoot{};
     printer->len = 0;
     if (printer->buf != nullptr && printer->cap != 0) printer->buf[0] = 0;
-    Status st = puts(printer, "division\n");
-    if (st != Status::Ok) return st;
+    Status printed = puts(printer, "division\n");
+    if (printed != Status::Ok) return printed;
     return print_flag_table(program, printer);
 }
 
-static Status print_residual_tables(const Program* program, Printer* printer) noexcept {
-    if (program == nullptr || printer == nullptr) return Status::BadArg;
-    Status st = print_program_tables(program, printer);
-    if (st != Status::Ok) return st;
+static Status print_residual_tables(ArcState* st, const Program* program, Printer* printer) noexcept {
+    if (st == nullptr || program == nullptr || printer == nullptr) return Status::BadArg;
+    Status printed = print_program_tables(st, program, printer);
+    if (printed != Status::Ok) return printed;
     return print_flag_table(program, printer);
 }
 
@@ -920,17 +920,17 @@ Status print_flatten(const Printer* printer, PieceRoot root, Char* out, U32 cap,
 
 Status print_program(ArcState* st, const Program* program, Printer* printer) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return print_program_tables(program, printer);
+    return print_program_tables(st, program, printer);
 }
 
 Status print_division(ArcState* st, const Program* program, Printer* printer) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return print_division_tables(program, printer);
+    return print_division_tables(st, program, printer);
 }
 
 Status print_residual(ArcState* st, const Program* program, Printer* printer) noexcept {
     if (st == nullptr) return Status::BadArg;
-    return print_residual_tables(program, printer);
+    return print_residual_tables(st, program, printer);
 }
 
 } // namespace pe

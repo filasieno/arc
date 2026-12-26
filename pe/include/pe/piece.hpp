@@ -65,6 +65,7 @@ Status piece_get(const PieceTable* table, PieceRoot root, PieceAddr addr, Cell* 
 Status piece_set(PieceTable* table, PieceRoot root, PieceAddr addr, Cell value, PieceRoot* next_root) noexcept;
 Status piece_push(PieceTable* table, PieceRoot root, Cell value, PieceRoot* next_root, PieceAddr* addr) noexcept;
 U32 piece_length(const PieceTable* table, PieceRoot root) noexcept;
+PieceAddr piece_store_end(const PieceTable* table, PieceRoot root) noexcept;
 Status piece_rebuild(PieceTable* table, const Cell* cells, U32 count, PieceRoot* root) noexcept;
 Status piece_load_text(PieceTable* table, const Char* text, U32 len) noexcept;
 Status piece_append_text(PieceTable* table, PieceRoot root, const Char* text, U32 len, PieceRoot* next_root) noexcept;
@@ -72,9 +73,10 @@ Status piece_flatten_text(const PieceTable* table, PieceRoot root, Char* out, U3
 Bool piece_root_none(PieceRoot id) noexcept;
 Bool piece_addr_none(PieceAddr id) noexcept;
 PieceRoot piece_table_root(const PieceTable* table) noexcept;
-PieceAddr piece_addr(U32 idx) noexcept;
+PieceAddr piece_addr_begin() noexcept;
 PieceAddr piece_addr_add(PieceAddr addr, U32 n) noexcept;
-U32 piece_addr_get(PieceAddr addr) noexcept;
+PieceAddr piece_addr_from_payload(I64 value) noexcept;
+I64 piece_addr_payload(PieceAddr addr) noexcept;
 Bool operator==(PieceRoot a, PieceRoot b) noexcept;
 Bool operator!=(PieceRoot a, PieceRoot b) noexcept;
 Bool operator==(PieceAddr a, PieceAddr b) noexcept;

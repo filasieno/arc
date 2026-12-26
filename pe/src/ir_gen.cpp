@@ -326,8 +326,8 @@ static IrStmtId stmt_map_get(const IdMap* map, AstStmtId stmt) noexcept {
 }
 static Void stmt_map_set(IdMap* map, AstStmtId stmt, IrStmtId ir) noexcept { ast_stmt_map_set(map, stmt, &ir); }
 
-static Status ir_lower(Ast* ast, Program* program, ParseError* error) noexcept {
-    if (ast == nullptr || program == nullptr) return Status::BadArg;
+static Status ir_lower(ArcState* st, Ast* ast, Program* program, ParseError* error) noexcept {
+    if (st == nullptr || ast == nullptr || program == nullptr) return Status::BadArg;
     IdMap map{};
     IdMap body{};
     if (ast_stmt_map_init(&map, ast, sizeof(IrStmtId)) != Status::Ok || ast_stmt_map_init(&body, ast, sizeof(IrStmtId)) != Status::Ok) return Status::Full;
@@ -430,7 +430,8 @@ static IrStmtId find_unit_label(const Program* program, IrStmtId entry, SymId na
     return found;
 }
 
-static Status resolve_calls(Program* program, ParseError* error) noexcept {
+static Status resolve_calls(ArcState* st, Program* program, ParseError* error) noexcept {
+    if (st == nullptr || program == nullptr) return Status::BadArg;
     for (IrStmtId i = ir_stmt_first(program); !ir_stmt_none(i); i = ir_next_stmt(program, i)) {
         U8 op = ir_stmt_op(program, i);
         if (op == static_cast<U8>(StmtOp::Call)) {
@@ -1141,7 +1142,8 @@ static IrSlotId ir_slot_matching(const Ast* ast, const Program* program, AstSlot
     return ir_slot_none(ir) ? IrSlotId{} : ir;
 }
 
-static Status copy_decls(Ast* ast, Program* program) noexcept {
+static Status copy_decls(ArcState* st, Ast* ast, Program* program) noexcept {
+    if (st == nullptr || ast == nullptr || program == nullptr) return Status::BadArg;
     for (AstClassId c = ast_class_first(ast); !ast_class_none(c); c = ast_next_class(ast, c)) {
         IrClassId id = program_add_class(program, ast_class_name(ast, c));
         if (ir_class_none(id)) return Status::Full;
@@ -1218,11 +1220,11 @@ Status ir_gen(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
     Ast* ast = &st->ast;
     Program* program = &st->program;
-    Status copied = copy_decls(ast, program);
+    Status copied = copy_decls(st, ast, program);
     if (copied != Status::Ok) return copied;
-    Status lowered = ir_lower(ast, program, error);
+    Status lowered = ir_lower(st, ast, program, error);
     if (lowered != Status::Ok) return lowered;
-    Status calls = resolve_calls(program, error);
+    Status calls = resolve_calls(st, program, error);
     if (calls != Status::Ok) return calls;
     return program_resolve_labels(st, program, error);
 }

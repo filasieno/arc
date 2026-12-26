@@ -35,7 +35,7 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     if (timed != Status::Ok) return timed;
     SymId main_name = program_syms(&st->program) == nullptr ? SymId{} : sym_find(program_syms(&st->program), "main", 4);
     ir_set_main_sprite(&st->program, program_find_sprite(&st->program, main_name));
-    return program_validate(&st->program);
+    return program_validate(st, &st->program);
 }
 
 } // namespace pe

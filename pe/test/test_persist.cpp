@@ -18,11 +18,18 @@ TEST(Env, InsertKeepsPreviousRoot) {
     pe::EnvRoot root0 = pe::env_root_none();
     pe::EnvRoot root1 = pe::env_root_none();
     pe::EnvRoot root2 = pe::env_root_none();
-    ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key_sym(a), pe::store_addr(10), &root1), pe::Status::Ok);
-    ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key_sym(b), pe::store_addr(20), &root2), pe::Status::Ok);
-    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root1, pe::env_key_sym(a))), 10u);
+    pe::PieceTable table{};
+    ASSERT_EQ(pe::piece_init(&table, &arena), pe::Status::Ok);
+    pe::PieceRoot piece{};
+    pe::PieceAddr addr_a{};
+    pe::PieceAddr addr_b{};
+    ASSERT_EQ(pe::piece_push(&table, piece, pe::Cell{10, 0}, &piece, &addr_a), pe::Status::Ok);
+    ASSERT_EQ(pe::piece_push(&table, piece, pe::Cell{20, 0}, &piece, &addr_b), pe::Status::Ok);
+    ASSERT_EQ(pe::env_insert(&env, root0, pe::env_key_sym(a), pe::store_addr_piece(addr_a), &root1), pe::Status::Ok);
+    ASSERT_EQ(pe::env_insert(&env, root1, pe::env_key_sym(b), pe::store_addr_piece(addr_b), &root2), pe::Status::Ok);
+    EXPECT_TRUE(pe::env_find(&env, root1, pe::env_key_sym(a)) == pe::store_addr_piece(addr_a));
     EXPECT_TRUE(pe::store_addr_none(pe::env_find(&env, root1, pe::env_key_sym(b))));
-    EXPECT_EQ(pe::store_addr_get(pe::env_find(&env, root2, pe::env_key_sym(b))), 20u);
+    EXPECT_TRUE(pe::env_find(&env, root2, pe::env_key_sym(b)) == pe::store_addr_piece(addr_b));
     pe::arena_destroy(&arena);
 }
 
@@ -53,7 +60,7 @@ TEST(Piece, GrowthZerosNewCells) {
     EXPECT_EQ(grown.data, 20);
     ASSERT_EQ(pe::piece_load_text(&table, "abcd", 4), pe::Status::Ok);
     pe::Cell loaded{};
-    ASSERT_EQ(pe::piece_get(&table, pe::piece_table_root(&table), pe::piece_addr(0), &loaded), pe::Status::Ok);
+    ASSERT_EQ(pe::piece_get(&table, pe::piece_table_root(&table), pe::piece_addr_begin(), &loaded), pe::Status::Ok);
     EXPECT_EQ(loaded.data, static_cast<pe::I64>('a'));
     pe::arena_destroy(&arena);
 }
