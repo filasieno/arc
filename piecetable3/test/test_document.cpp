@@ -212,9 +212,13 @@ TEST(Document, CrAndCrLfQueries) {
     arc_state_destroy(state);
 }
 
+TEST(Document, MaxLinesIsZeroWhenStateIsNull) {
+    EXPECT_EQ(text_doc_max_lines(nullptr), 0u);
+}
+
 TEST(Document, OpenRejectsMoreThanFourLines) {
     ArcState* state = fresh();
-    EXPECT_EQ(text_doc_max_lines(), 4u);
+    EXPECT_EQ(text_doc_max_lines(state), 4u);
     EXPECT_TRUE(text_doc_is_none(text_doc_open(state, (const U8*)"a\nb\nc\nd\ne", 9, 0)));
     EXPECT_TRUE(text_doc_is_none(text_doc_open(state, (const U8*)"a\nb\nc\nd\n", 8, 0)));
     TextDocId id = text_doc_open(state, (const U8*)"a\nb\nc\nd", 7, 0);

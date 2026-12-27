@@ -285,9 +285,9 @@ TextNodeHdl text_slice_create(ArcState* state, SegmentPool* segs, TextNodeHdlPoo
     return hdl;
 }
 
-TextNodeHdl text_inline_create(SegmentPool* segs, TextNodeHdlPool* hdls, const U8* bytes, U8 len, U8 eol, U32 version) {
+TextNodeHdl text_inline_create(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, const U8* bytes, U8 len, U8 eol, U32 version) {
     TextNodeHdl none{};
-    if (segs == nullptr || hdls == nullptr || bytes == nullptr) return none;
+    if (state == nullptr || segs == nullptr || hdls == nullptr || bytes == nullptr) return none;
     if (len < 1u || len > 16u || line_eol_units(eol) == 0xffffffffu) return none;
     if (span_has_break(bytes, len)) return none;
     TextNodeHdl hdl = text_node_create(segs, hdls, TextNodeInline, kTextInlineBytes, version);
@@ -343,9 +343,9 @@ static bool fill_rope(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl,
     return true;
 }
 
-TextNodeHdl text_leaf_create(SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* children, U32 count, U32 version) {
+TextNodeHdl text_leaf_create(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* children, U32 count, U32 version) {
     TextNodeHdl none{};
-    if (segs == nullptr || hdls == nullptr || children == nullptr) return none;
+    if (state == nullptr || segs == nullptr || hdls == nullptr || children == nullptr) return none;
     if (count != 2u && count != 3u) return none;
     for (U32 i = 0; i < count; i++) {
         if (!rope_child_ok_leaf(segs, hdls, children[i])) return none;
@@ -359,8 +359,7 @@ TextNodeHdl text_leaf_create(SegmentPool* segs, TextNodeHdlPool* hdls, const Lin
 
 TextNodeHdl text_internal_create(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* children, U32 count, U32 version) {
     TextNodeHdl none{};
-    (void)state;
-    if (segs == nullptr || hdls == nullptr || children == nullptr) return none;
+    if (state == nullptr || segs == nullptr || hdls == nullptr || children == nullptr) return none;
     if (count != 2u && count != 3u) return none;
     U32 height = 0;
     for (U32 i = 0; i < count; i++) {
@@ -421,16 +420,21 @@ static TextNodeHdl vec_create(SegmentPool* segs, TextNodeHdlPool* hdls, const Li
     return hdl;
 }
 
-TextNodeHdl line_vec_leaf_create(SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* links, U32 count, U32 version) {
+TextNodeHdl line_vec_leaf_create(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* links, U32 count, U32 version) {
+    TextNodeHdl none{};
+    if (state == nullptr) return none;
     return vec_create(segs, hdls, links, count, version, true);
 }
 
-TextNodeHdl line_vec_inner_create(SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* links, U32 count, U32 version) {
+TextNodeHdl line_vec_inner_create(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, const LineLink* links, U32 count, U32 version) {
+    TextNodeHdl none{};
+    if (state == nullptr) return none;
     return vec_create(segs, hdls, links, count, version, false);
 }
 
-LineLink line_link_from_node(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl, U8 eol) {
+LineLink line_link_from_node(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl, U8 eol) {
     LineLink link{};
+    if (state == nullptr) return link;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr || line_eol_units(eol) == 0xffffffffu) return link;
     TextNodeType type = (TextNodeType)raw[0];
@@ -472,7 +476,8 @@ LineLink line_link_from_node(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeH
     return line_link_none();
 }
 
-U32 line_node_units(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+U32 line_node_units(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+    if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
     TextNodeType type = (TextNodeType)raw[0];
@@ -483,7 +488,8 @@ U32 line_node_units(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
     return 0;
 }
 
-U32 line_node_lines(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+U32 line_node_lines(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+    if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
     TextNodeType type = (TextNodeType)raw[0];
@@ -491,7 +497,8 @@ U32 line_node_lines(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
     return 0;
 }
 
-U32 line_node_count(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+U32 line_node_count(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+    if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
     TextNodeType type = (TextNodeType)raw[0];
@@ -501,7 +508,8 @@ U32 line_node_count(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
     return 0;
 }
 
-U8 line_node_class(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+U8 line_node_class(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
+    if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
     TextNodeType type = (TextNodeType)raw[0];
@@ -527,9 +535,9 @@ bool text_slice_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls,
     return true;
 }
 
-bool text_inline_check(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl, char* err, U32 err_cap) {
+bool text_inline_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl, char* err, U32 err_cap) {
     if (err != nullptr && err_cap != 0) err[0] = 0;
-    if (segs == nullptr || hdls == nullptr) return fail(err, err_cap, "null");
+    if (state == nullptr || segs == nullptr || hdls == nullptr) return fail(err, err_cap, "null");
     if (!header_ok(segs, hdls, hdl, TextNodeInline, kTextInlineBytes, err, err_cap)) return false;
     TextInline* node = (TextInline*)node_bytes(segs, hdls, hdl);
     if (node->len < 1u || node->len > 16u) return fail(err, err_cap, "inline len");
@@ -639,7 +647,7 @@ bool line_link_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, 
     TextNodeType type = text_node_hdl_type(hdls, segs, hdl);
     if (link.kind == LineLinkInline) {
         if (type != TextNodeInline) return fail(err, err_cap, "inline type");
-        if (!text_inline_check(segs, hdls, hdl, err, err_cap)) return false;
+        if (!text_inline_check(state, segs, hdls, hdl, err, err_cap)) return false;
         TextInline* node = (TextInline*)node_bytes(segs, hdls, hdl);
         U32 expect = (U32)node->units + (rope_child ? 0u : line_eol_units(link.eol));
         if (link.units != expect) return fail(err, err_cap, "inline units");

@@ -46,11 +46,11 @@ static U8 eol_of(const U8* text, U64 n, U64* i) {
     return LineEolNone;
 }
 
-static LineLink rope_child(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
-    LineLink link = line_link_from_node(segs, hdls, hdl, LineEolNone);
+static LineLink rope_child(ArcState* state, TextNodeHdl hdl) {
+    LineLink link = line_link_from_node(state, state->text.segs, state->text.hdls, hdl, LineEolNone);
     link.eol = 0;
     link.lines = 0;
-    link.units = line_node_units(segs, hdls, hdl);
+    link.units = line_node_units(state, state->text.segs, state->text.hdls, hdl);
     return link;
 }
 
@@ -69,9 +69,9 @@ static TextNodeHdl build_rope_level(ArcState* state, LineLink* items, U32 count,
         if (count - i == 4) take = 2;
         if (count - i < take) take = count - i;
         if (take < 2) take = 2;
-        TextNodeHdl node = leaves ? text_leaf_create(state->text.segs, state->text.hdls, items + i, take, version) : text_internal_create(state, state->text.segs, state->text.hdls, items + i, take, version);
+        TextNodeHdl node = leaves ? text_leaf_create(state, state->text.segs, state->text.hdls, items + i, take, version) : text_internal_create(state, state->text.segs, state->text.hdls, items + i, take, version);
         if (text_node_hdl_is_none(node)) return none;
-        parents[parent_count++] = rope_child(state->text.segs, state->text.hdls, node);
+        parents[parent_count++] = rope_child(state, node);
         i += take;
     }
     if (parent_count == 1) return text_node_hdl_from_slot(state->text.hdls, parents[0].target);
@@ -81,13 +81,13 @@ static TextNodeHdl build_rope_level(ArcState* state, LineLink* items, U32 count,
 static LineLink make_line(ArcState* state, TextRecId rec, const U8* text, U32 start, U32 len, U8 eol, U32 version) {
     if (len == 0) return line_link_empty(eol);
     if (len <= 16u) {
-        TextNodeHdl inl = text_inline_create(state->text.segs, state->text.hdls, text + start, (U8)len, eol, version);
-        return line_link_from_node(state->text.segs, state->text.hdls, inl, eol);
+        TextNodeHdl inl = text_inline_create(state, state->text.segs, state->text.hdls, text + start, (U8)len, eol, version);
+        return line_link_from_node(state, state->text.segs, state->text.hdls, inl, eol);
     }
     U32 chunks = (len + 15u) / 16u;
     if (chunks == 1u) {
         TextNodeHdl slice = text_slice_create(state, state->text.segs, state->text.hdls, rec, start, len, eol, version);
-        return line_link_from_node(state->text.segs, state->text.hdls, slice, eol);
+        return line_link_from_node(state, state->text.segs, state->text.hdls, slice, eol);
     }
     LineLink kids[128];
     U32 n = 0;
@@ -96,11 +96,11 @@ static LineLink make_line(ArcState* state, TextRecId rec, const U8* text, U32 st
         U32 take = len - off;
         if (take > 16u) take = 16u;
         TextNodeHdl slice = text_slice_create(state, state->text.segs, state->text.hdls, rec, start + off, take, LineEolNone, version);
-        kids[n++] = rope_child(state->text.segs, state->text.hdls, slice);
+        kids[n++] = rope_child(state, slice);
         off += take;
     }
     TextNodeHdl rope = build_rope_level(state, kids, n, version, true);
-    return line_link_from_node(state->text.segs, state->text.hdls, rope, eol);
+    return line_link_from_node(state, state->text.segs, state->text.hdls, rope, eol);
 }
 
 static U32 count_lines(const U8* text, U64 bytes) {
@@ -122,7 +122,8 @@ static U32 count_lines(const U8* text, U64 bytes) {
     return lines;
 }
 
-U32 text_doc_max_lines() {
+U32 text_doc_max_lines(ArcState* state) {
+    if (state == nullptr) return 0;
     return 4;
 }
 
@@ -139,7 +140,7 @@ static bool line_matches(ArcState* state, LineLink link, const U8* text, U32 sta
 }
 
 static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, const U8* text, U64 bytes, U32 version) {
-    if (count_lines(text, bytes) > text_doc_max_lines()) return false;
+    if (count_lines(text, bytes) > text_doc_max_lines(state)) return false;
     TextRecId rec = text_rec_none();
     if (bytes != 0) {
         rec = text_rec_alloc(state, bytes);
@@ -171,7 +172,7 @@ static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, con
         lines += 1u;
         if (i >= bytes && eol == LineEolNone) break;
         if (i >= bytes) {
-            if (lines >= text_doc_max_lines()) return false;
+            if (lines >= text_doc_max_lines(state)) return false;
             links[lines] = line_link_empty(LineEolNone);
             lines += 1u;
             break;
@@ -181,7 +182,7 @@ static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, con
         links[0] = line_link_empty(LineEolNone);
         lines = 1;
     }
-    TextNodeHdl tree = line_vec_leaf_create(state->text.segs, state->text.hdls, links, lines, version);
+    TextNodeHdl tree = line_vec_leaf_create(state, state->text.segs, state->text.hdls, links, lines, version);
     if (text_node_hdl_is_none(tree)) return false;
     root->tree = tree.v;
     root->tree_gen = tree.gen;
@@ -283,7 +284,7 @@ TextDocId text_doc_open(ArcState* state, const U8* text, U64 bytes, U32 version)
     TextDocId none = text_doc_none();
     if (state == nullptr) return none;
     if (text == nullptr && bytes != 0) return none;
-    if (count_lines(text, bytes) > text_doc_max_lines()) return none;
+    if (count_lines(text, bytes) > text_doc_max_lines(state)) return none;
     TextDocId id = text_doc_alloc(state);
     if (text_doc_is_none(id)) return none;
     TextDocRoot* root = current_root(state, id);
@@ -307,7 +308,7 @@ bool text_doc_close(ArcState* state, TextDocId id) {
 bool text_doc_change_full(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version) {
     if (state == nullptr || !text_doc_live(state, id)) return false;
     if (text == nullptr && bytes != 0) return false;
-    if (count_lines(text, bytes) > text_doc_max_lines()) return false;
+    if (count_lines(text, bytes) > text_doc_max_lines(state)) return false;
     if (!text_doc_add_version(state, id)) return false;
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;

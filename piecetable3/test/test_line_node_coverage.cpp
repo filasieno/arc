@@ -61,7 +61,7 @@ static void expect_tree_broken(Fixture* f, TextNodeHdl root, const char* msg) {
 
 static TextNodeHdl leaf4_empty(Fixture* f) {
     LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
-    return line_vec_leaf_create(f->segs, f->hdls, links, 2, 1);
+    return line_vec_leaf_create(f->state, f->segs, f->hdls, links, 2, 1);
 }
 
 TEST(LineNodeCoverage, NullCheckRejectsMissingState) {
@@ -70,7 +70,7 @@ TEST(LineNodeCoverage, NullCheckRejectsMissingState) {
     EXPECT_FALSE(line_tree_check(nullptr, f.segs, f.hdls, text_node_hdl_none(), err, 80));
     EXPECT_FALSE(line_link_check(nullptr, f.segs, f.hdls, line_link_empty(LineEolNone), false, err, 80));
     EXPECT_FALSE(text_slice_check(nullptr, f.segs, f.hdls, text_node_hdl_none(), err, 80));
-    EXPECT_FALSE(text_inline_check(nullptr, f.hdls, text_node_hdl_none(), err, 80));
+    EXPECT_FALSE(text_inline_check(nullptr, f.segs, f.hdls, text_node_hdl_none(), err, 80));
     EXPECT_FALSE(text_leaf_check(nullptr, f.segs, f.hdls, text_node_hdl_none(), err, 80));
     EXPECT_FALSE(text_internal_check(nullptr, f.segs, f.hdls, text_node_hdl_none(), err, 80));
     EXPECT_FALSE(line_vec_check(nullptr, f.segs, f.hdls, text_node_hdl_none(), true, err, 80));
@@ -209,7 +209,7 @@ TEST(LineNodeCoverage, InvariantsDetectSliceType) {
     Fixture f = fresh();
     TextRecId rec = rec_with(f.state, "abc");
     TextNodeHdl hdl = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 3, LineEolNone, 1);
-    LineLink link = line_link_from_node(f.segs, f.hdls, hdl, LineEolNone);
+    LineLink link = line_link_from_node(f.state, f.segs, f.hdls, hdl, LineEolNone);
     link.kind = LineLinkInline;
     expect_link_broken(&f, link, false, "inline type");
     drop(&f);
@@ -229,7 +229,7 @@ TEST(LineNodeCoverage, InvariantsDetectSlicePad) {
 TEST(LineNodeCoverage, InlineRejectsZeroLength) {
     Fixture f = fresh();
     const U8 text[] = {'a'};
-    EXPECT_TRUE(text_node_hdl_is_none(text_inline_create(f.segs, f.hdls, text, 0, LineEolNone, 1)));
+    EXPECT_TRUE(text_node_hdl_is_none(text_inline_create(f.state, f.segs, f.hdls, text, 0, LineEolNone, 1)));
     drop(&f);
 }
 
@@ -237,17 +237,17 @@ TEST(LineNodeCoverage, InlineRejectsLengthSeventeen) {
     Fixture f = fresh();
     U8 text[17];
     memset(text, 'a', 17);
-    EXPECT_TRUE(text_node_hdl_is_none(text_inline_create(f.segs, f.hdls, text, 17, LineEolNone, 1)));
+    EXPECT_TRUE(text_node_hdl_is_none(text_inline_create(f.state, f.segs, f.hdls, text, 17, LineEolNone, 1)));
     drop(&f);
 }
 
 TEST(LineNodeCoverage, InvariantsDetectInlineLen) {
     Fixture f = fresh();
     const U8 text[] = {'a', 'b'};
-    TextNodeHdl hdl = text_inline_create(f.segs, f.hdls, text, 2, LineEolNone, 1);
+    TextNodeHdl hdl = text_inline_create(f.state, f.segs, f.hdls, text, 2, LineEolNone, 1);
     ((TextInline*)node_ptr(&f, hdl))->len = 0;
     char err[80];
-    EXPECT_FALSE(text_inline_check(f.segs, f.hdls, hdl, err, 80));
+    EXPECT_FALSE(text_inline_check(f.state, f.segs, f.hdls, hdl, err, 80));
     EXPECT_STREQ(err, "inline len");
     drop(&f);
 }
@@ -255,10 +255,10 @@ TEST(LineNodeCoverage, InvariantsDetectInlineLen) {
 TEST(LineNodeCoverage, InvariantsDetectInlineNewline) {
     Fixture f = fresh();
     const U8 text[] = {'a', 'b'};
-    TextNodeHdl hdl = text_inline_create(f.segs, f.hdls, text, 2, LineEolNone, 1);
+    TextNodeHdl hdl = text_inline_create(f.state, f.segs, f.hdls, text, 2, LineEolNone, 1);
     ((TextInline*)node_ptr(&f, hdl))->bytes[1] = (U8)'\n';
     char err[80];
-    EXPECT_FALSE(text_inline_check(f.segs, f.hdls, hdl, err, 80));
+    EXPECT_FALSE(text_inline_check(f.state, f.segs, f.hdls, hdl, err, 80));
     EXPECT_STREQ(err, "inline newline");
     drop(&f);
 }
@@ -266,10 +266,10 @@ TEST(LineNodeCoverage, InvariantsDetectInlineNewline) {
 TEST(LineNodeCoverage, InvariantsDetectInlineUnits) {
     Fixture f = fresh();
     const U8 text[] = {'a', 'b'};
-    TextNodeHdl hdl = text_inline_create(f.segs, f.hdls, text, 2, LineEolNone, 1);
+    TextNodeHdl hdl = text_inline_create(f.state, f.segs, f.hdls, text, 2, LineEolNone, 1);
     ((TextInline*)node_ptr(&f, hdl))->units = 7;
     char err[80];
-    EXPECT_FALSE(text_inline_check(f.segs, f.hdls, hdl, err, 80));
+    EXPECT_FALSE(text_inline_check(f.state, f.segs, f.hdls, hdl, err, 80));
     EXPECT_STREQ(err, "inline units");
     drop(&f);
 }
@@ -277,10 +277,10 @@ TEST(LineNodeCoverage, InvariantsDetectInlineUnits) {
 TEST(LineNodeCoverage, InvariantsDetectInlinePad) {
     Fixture f = fresh();
     const U8 text[] = {'a'};
-    TextNodeHdl hdl = text_inline_create(f.segs, f.hdls, text, 1, LineEolNone, 1);
+    TextNodeHdl hdl = text_inline_create(f.state, f.segs, f.hdls, text, 1, LineEolNone, 1);
     ((TextInline*)node_ptr(&f, hdl))->bytes[3] = 'x';
     char err[80];
-    EXPECT_FALSE(text_inline_check(f.segs, f.hdls, hdl, err, 80));
+    EXPECT_FALSE(text_inline_check(f.state, f.segs, f.hdls, hdl, err, 80));
     EXPECT_STREQ(err, "inline pad");
     drop(&f);
 }
@@ -305,7 +305,7 @@ TEST(LineNodeCoverage, InvariantsDetectLeafLinkNamingVec) {
     Fixture f = fresh();
     TextNodeHdl child = leaf4_empty(&f);
     TextNodeHdl root = leaf4_empty(&f);
-    ((LineVec4Node*)node_ptr(&f, root))->links[0] = line_link_from_node(f.segs, f.hdls, child, LineEolNone);
+    ((LineVec4Node*)node_ptr(&f, root))->links[0] = line_link_from_node(f.state, f.segs, f.hdls, child, LineEolNone);
     expect_tree_broken(&f, root, "leaf link");
     drop(&f);
 }
@@ -355,10 +355,10 @@ TEST(LineNodeCoverage, InvariantsDetectInnerPayloadLink) {
     TextNodeHdl left = leaf4_empty(&f);
     TextNodeHdl right = leaf4_empty(&f);
     LineLink kids[2] = {
-        line_link_from_node(f.segs, f.hdls, left, LineEolNone),
-        line_link_from_node(f.segs, f.hdls, right, LineEolNone),
+        line_link_from_node(f.state, f.segs, f.hdls, left, LineEolNone),
+        line_link_from_node(f.state, f.segs, f.hdls, right, LineEolNone),
     };
-    TextNodeHdl root = line_vec_inner_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl root = line_vec_inner_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((LineVec4InnerNode*)node_ptr(&f, root))->links[0] = line_link_empty(LineEolLf);
     expect_tree_broken(&f, root, "inner link");
     drop(&f);
@@ -369,23 +369,23 @@ TEST(LineNodeCoverage, InvariantsDetectInnerOccupancyMin) {
     LineLink five[5];
     for (U32 i = 0; i < 5u; i++) five[i] = line_link_empty(LineEolLf);
     TextNodeHdl leaves[2] = {
-        line_vec_leaf_create(f.segs, f.hdls, five, 5, 1),
-        line_vec_leaf_create(f.segs, f.hdls, five, 5, 1),
+        line_vec_leaf_create(f.state, f.segs, f.hdls, five, 5, 1),
+        line_vec_leaf_create(f.state, f.segs, f.hdls, five, 5, 1),
     };
     LineLink kids[2] = {
-        line_link_from_node(f.segs, f.hdls, leaves[0], LineEolNone),
-        line_link_from_node(f.segs, f.hdls, leaves[1], LineEolNone),
+        line_link_from_node(f.state, f.segs, f.hdls, leaves[0], LineEolNone),
+        line_link_from_node(f.state, f.segs, f.hdls, leaves[1], LineEolNone),
     };
-    TextNodeHdl inner = line_vec_inner_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl inner = line_vec_inner_create(f.state, f.segs, f.hdls, kids, 2, 1);
     LineLink root_kids[2] = {
-        line_link_from_node(f.segs, f.hdls, inner, LineEolNone),
-        line_link_from_node(f.segs, f.hdls, inner, LineEolNone),
+        line_link_from_node(f.state, f.segs, f.hdls, inner, LineEolNone),
+        line_link_from_node(f.state, f.segs, f.hdls, inner, LineEolNone),
     };
-    TextNodeHdl root = line_vec_inner_create(f.segs, f.hdls, root_kids, 2, 1);
+    TextNodeHdl root = line_vec_inner_create(f.state, f.segs, f.hdls, root_kids, 2, 1);
     ((LineVec4InnerNode*)node_ptr(&f, inner))->count = 1;
     ((LineVec4InnerNode*)node_ptr(&f, inner))->links[1] = line_link_none();
-    ((LineVec4InnerNode*)node_ptr(&f, inner))->lines = line_node_lines(f.segs, f.hdls, leaves[0]);
-    ((LineVec4InnerNode*)node_ptr(&f, inner))->units = line_node_units(f.segs, f.hdls, leaves[0]);
+    ((LineVec4InnerNode*)node_ptr(&f, inner))->lines = line_node_lines(f.state, f.segs, f.hdls, leaves[0]);
+    ((LineVec4InnerNode*)node_ptr(&f, inner))->units = line_node_units(f.state, f.segs, f.hdls, leaves[0]);
     ((LineVec4InnerNode*)node_ptr(&f, root))->links[0].lines = ((LineVec4InnerNode*)node_ptr(&f, inner))->lines;
     ((LineVec4InnerNode*)node_ptr(&f, root))->links[0].units = ((LineVec4InnerNode*)node_ptr(&f, inner))->units;
     ((LineVec4InnerNode*)node_ptr(&f, root))->lines = ((LineVec4InnerNode*)node_ptr(&f, root))->links[0].lines + ((LineVec4InnerNode*)node_ptr(&f, root))->links[1].lines;
@@ -400,13 +400,13 @@ TEST(LineNodeCoverage, InvariantsDetectRopeLeafHeight) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextLeafNode*)node_ptr(&f, leaf))->height = 2;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -420,13 +420,13 @@ TEST(LineNodeCoverage, InvariantsDetectRopeChildEol) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextLeafNode*)node_ptr(&f, leaf))->child[0].eol = LineEolLf;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -440,13 +440,13 @@ TEST(LineNodeCoverage, InvariantsDetectRopeChildLines) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextLeafNode*)node_ptr(&f, leaf))->child[1].lines = 1;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -460,13 +460,13 @@ TEST(LineNodeCoverage, InvariantsDetectLeafChildKind) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextLeafNode*)node_ptr(&f, leaf))->child[0].kind = LineLinkEmpty;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -480,13 +480,13 @@ TEST(LineNodeCoverage, InvariantsDetectNode2Pad) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextLeafNode*)node_ptr(&f, leaf))->child[2] = kids[0];
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -500,13 +500,13 @@ TEST(LineNodeCoverage, InvariantsDetectLeafUnits) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextLeafNode*)node_ptr(&f, leaf))->units = 1;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -522,19 +522,19 @@ TEST(LineNodeCoverage, InvariantsDetectInternalChildKind) {
     for (U32 n = 0; n < 2u; n++) {
         TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u, 2, LineEolNone, 1);
         TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u + 2u, 2, LineEolNone, 1);
-        leaf_kids[n][0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+        leaf_kids[n][0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
         leaf_kids[n][0].lines = 0;
         leaf_kids[n][0].units = 2;
-        leaf_kids[n][1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+        leaf_kids[n][1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
         leaf_kids[n][1].lines = 0;
         leaf_kids[n][1].units = 2;
-        leaves[n] = text_leaf_create(f.segs, f.hdls, leaf_kids[n], 2, 1);
+        leaves[n] = text_leaf_create(f.state, f.segs, f.hdls, leaf_kids[n], 2, 1);
     }
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, leaves[0], LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, leaves[0], LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 4;
-    kids[1] = line_link_from_node(f.segs, f.hdls, leaves[1], LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, leaves[1], LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 4;
     TextNodeHdl inner = text_internal_create(f.state, f.segs, f.hdls, kids, 2, 1);
@@ -553,51 +553,51 @@ TEST(LineNodeCoverage, InvariantsDetectInternalBalance) {
     for (U32 n = 0; n < 2u; n++) {
         TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u, 2, LineEolNone, 1);
         TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u + 2u, 2, LineEolNone, 1);
-        leaf_kids[n][0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+        leaf_kids[n][0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
         leaf_kids[n][0].lines = 0;
         leaf_kids[n][0].units = 2;
-        leaf_kids[n][1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+        leaf_kids[n][1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
         leaf_kids[n][1].lines = 0;
         leaf_kids[n][1].units = 2;
-        leaves[n] = text_leaf_create(f.segs, f.hdls, leaf_kids[n], 2, 1);
+        leaves[n] = text_leaf_create(f.state, f.segs, f.hdls, leaf_kids[n], 2, 1);
     }
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, leaves[0], LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, leaves[0], LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 4;
-    kids[1] = line_link_from_node(f.segs, f.hdls, leaves[1], LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, leaves[1], LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 4;
     TextNodeHdl inner = text_internal_create(f.state, f.segs, f.hdls, kids, 2, 1);
     TextNodeHdl extra_a = text_slice_create(f.state, f.segs, f.hdls, rec, 8, 2, LineEolNone, 1);
     TextNodeHdl extra_b = text_slice_create(f.state, f.segs, f.hdls, rec, 10, 2, LineEolNone, 1);
     LineLink extra[2];
-    extra[0] = line_link_from_node(f.segs, f.hdls, extra_a, LineEolNone);
+    extra[0] = line_link_from_node(f.state, f.segs, f.hdls, extra_a, LineEolNone);
     extra[0].lines = 0;
     extra[0].units = 2;
-    extra[1] = line_link_from_node(f.segs, f.hdls, extra_b, LineEolNone);
+    extra[1] = line_link_from_node(f.state, f.segs, f.hdls, extra_b, LineEolNone);
     extra[1].lines = 0;
     extra[1].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, extra, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, extra, 2, 1);
     LineLink pair[2];
-    pair[0] = line_link_from_node(f.segs, f.hdls, leaves[0], LineEolNone);
+    pair[0] = line_link_from_node(f.state, f.segs, f.hdls, leaves[0], LineEolNone);
     pair[0].lines = 0;
     pair[0].units = 4;
-    pair[1] = line_link_from_node(f.segs, f.hdls, leaf, LineEolNone);
+    pair[1] = line_link_from_node(f.state, f.segs, f.hdls, leaf, LineEolNone);
     pair[1].lines = 0;
     pair[1].units = 4;
     TextNodeHdl other = text_internal_create(f.state, f.segs, f.hdls, pair, 2, 1);
     ASSERT_FALSE(text_node_hdl_is_none(other));
     LineLink tall[2];
-    tall[0] = line_link_from_node(f.segs, f.hdls, inner, LineEolNone);
+    tall[0] = line_link_from_node(f.state, f.segs, f.hdls, inner, LineEolNone);
     tall[0].lines = 0;
     tall[0].units = 8;
-    tall[1] = line_link_from_node(f.segs, f.hdls, other, LineEolNone);
+    tall[1] = line_link_from_node(f.state, f.segs, f.hdls, other, LineEolNone);
     tall[1].lines = 0;
     tall[1].units = 8;
     TextNodeHdl root = text_internal_create(f.state, f.segs, f.hdls, tall, 2, 1);
     ASSERT_FALSE(text_node_hdl_is_none(root));
-    ((TextInternalNode*)node_ptr(&f, root))->child[1] = line_link_from_node(f.segs, f.hdls, leaf, LineEolNone);
+    ((TextInternalNode*)node_ptr(&f, root))->child[1] = line_link_from_node(f.state, f.segs, f.hdls, leaf, LineEolNone);
     ((TextInternalNode*)node_ptr(&f, root))->child[1].lines = 0;
     ((TextInternalNode*)node_ptr(&f, root))->child[1].units = 4;
     ((TextInternalNode*)node_ptr(&f, root))->units = 12;
@@ -615,19 +615,19 @@ TEST(LineNodeCoverage, InvariantsDetectInternalHeight) {
     for (U32 n = 0; n < 2u; n++) {
         TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u, 2, LineEolNone, 1);
         TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u + 2u, 2, LineEolNone, 1);
-        leaf_kids[n][0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+        leaf_kids[n][0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
         leaf_kids[n][0].lines = 0;
         leaf_kids[n][0].units = 2;
-        leaf_kids[n][1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+        leaf_kids[n][1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
         leaf_kids[n][1].lines = 0;
         leaf_kids[n][1].units = 2;
-        leaves[n] = text_leaf_create(f.segs, f.hdls, leaf_kids[n], 2, 1);
+        leaves[n] = text_leaf_create(f.state, f.segs, f.hdls, leaf_kids[n], 2, 1);
     }
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, leaves[0], LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, leaves[0], LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 4;
-    kids[1] = line_link_from_node(f.segs, f.hdls, leaves[1], LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, leaves[1], LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 4;
     TextNodeHdl inner = text_internal_create(f.state, f.segs, f.hdls, kids, 2, 1);
@@ -646,19 +646,19 @@ TEST(LineNodeCoverage, InvariantsDetectInternalUnits) {
     for (U32 n = 0; n < 2u; n++) {
         TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u, 2, LineEolNone, 1);
         TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, n * 4u + 2u, 2, LineEolNone, 1);
-        leaf_kids[n][0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+        leaf_kids[n][0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
         leaf_kids[n][0].lines = 0;
         leaf_kids[n][0].units = 2;
-        leaf_kids[n][1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+        leaf_kids[n][1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
         leaf_kids[n][1].lines = 0;
         leaf_kids[n][1].units = 2;
-        leaves[n] = text_leaf_create(f.segs, f.hdls, leaf_kids[n], 2, 1);
+        leaves[n] = text_leaf_create(f.state, f.segs, f.hdls, leaf_kids[n], 2, 1);
     }
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, leaves[0], LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, leaves[0], LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 4;
-    kids[1] = line_link_from_node(f.segs, f.hdls, leaves[1], LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, leaves[1], LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 4;
     TextNodeHdl inner = text_internal_create(f.state, f.segs, f.hdls, kids, 2, 1);
@@ -675,18 +675,18 @@ TEST(LineNodeCoverage, InvariantsDetectSliceRopeEol) {
     TextNodeHdl a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolLf, 1);
     TextNodeHdl b = text_slice_create(f.state, f.segs, f.hdls, rec, 2, 2, LineEolNone, 1);
     LineLink kids[2];
-    kids[0] = line_link_from_node(f.segs, f.hdls, a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    kids[1] = line_link_from_node(f.segs, f.hdls, b, LineEolNone);
+    kids[1] = line_link_from_node(f.state, f.segs, f.hdls, b, LineEolNone);
     kids[1].lines = 0;
     kids[1].units = 2;
-    EXPECT_TRUE(text_node_hdl_is_none(text_leaf_create(f.segs, f.hdls, kids, 2, 1)));
+    EXPECT_TRUE(text_node_hdl_is_none(text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1)));
     TextNodeHdl leaf_ok_a = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 2, LineEolNone, 1);
-    kids[0] = line_link_from_node(f.segs, f.hdls, leaf_ok_a, LineEolNone);
+    kids[0] = line_link_from_node(f.state, f.segs, f.hdls, leaf_ok_a, LineEolNone);
     kids[0].lines = 0;
     kids[0].units = 2;
-    TextNodeHdl leaf = text_leaf_create(f.segs, f.hdls, kids, 2, 1);
+    TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
     ((TextSlice*)node_ptr(&f, leaf_ok_a))->eol = LineEolLf;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
@@ -698,7 +698,7 @@ TEST(LineNodeCoverage, InvariantsDetectLineUnitsIncludeEnding) {
     Fixture f = fresh();
     TextRecId rec = rec_with(f.state, "abc");
     TextNodeHdl hdl = text_slice_create(f.state, f.segs, f.hdls, rec, 0, 3, LineEolNone, 1);
-    LineLink link = line_link_from_node(f.segs, f.hdls, hdl, LineEolCrLf);
+    LineLink link = line_link_from_node(f.state, f.segs, f.hdls, hdl, LineEolCrLf);
     link.units = 3;
     expect_link_broken(&f, link, false, "slice units");
     drop(&f);
@@ -716,7 +716,7 @@ TEST(LineNodeCoverage, CreateRejectsSeventeenLinks) {
     Fixture f = fresh();
     LineLink links[17];
     for (U32 i = 0; i < 17u; i++) links[i] = line_link_empty(LineEolNone);
-    EXPECT_TRUE(text_node_hdl_is_none(line_vec_leaf_create(f.segs, f.hdls, links, 17, 1)));
+    EXPECT_TRUE(text_node_hdl_is_none(line_vec_leaf_create(f.state, f.segs, f.hdls, links, 17, 1)));
     drop(&f);
 }
 

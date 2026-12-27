@@ -20,7 +20,7 @@ struct TextPos {
     I64 character;
 };
 
-U32 text_doc_max_lines();
+U32 text_doc_max_lines(ArcState* state);
 TextDocId text_doc_open(ArcState* state, const U8* text, U64 bytes, U32 version);
 bool text_doc_close(ArcState* state, TextDocId id);
 bool text_doc_change_full(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version);
