@@ -30,6 +30,10 @@ Follow Data-Oriented Design. Access paths first. Process homogeneous tables. Do 
 
 Do not leak data structure internals. Container layout lives in private store headers. Public headers expose an incomplete type, the opaque pointer, and the API. ID types remain public value types so callers can keep them on the stack. Only the owning container may read or write layout fields, SoA columns, or raw ID indexes. External code uses typed IDs, accessors, and first/next/empty. Do not publish column pointers, count-as-ID cursors, or unwrap helpers that expose the internal index.
 
+## Identifiers
+
+Never use an integer as an ID. Always use a specific type such as `NodeId` or `AstId`. That type contains an integer or a pointer.
+
 ## Tree algorithms
 
 Forbid recursion in tree algorithms. Walk, search, insert, delete, split, merge, rebalance, and validate with an explicit stack.
