@@ -9,6 +9,10 @@ struct Store;
 
 Store* store_create(ArcState* state);
 bool store_open(ArcState* state, TextDocId id, Version version, Encoding encoding, const U8* text, U64 bytes, U64 declared_size);
+PieceId store_piece_alloc(ArcState* state, TextDocId id, U64 bytes);
+U8* store_piece_data(ArcState* state, PieceId piece, U64* bytes);
+bool store_change_piece(ArcState* state, TextDocId id, Version version, Range range, PieceId piece);
+bool store_load_file(ArcState* state, TextDocId id, Version version, Encoding encoding, const char* path);
 bool store_change_full(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes);
 bool store_change_range(ArcState* state, TextDocId id, Version version, Range range, const U8* text, U64 bytes);
 bool store_close(ArcState* state, TextDocId id);

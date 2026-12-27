@@ -126,12 +126,10 @@ static void apply_edits(ArcState* state, const BenchData* data) {
     }
 }
 
-static constexpr U64 kTestArenaBytes = 256ull * 1024ull * 1024ull;
+static constexpr U64 kTestArenaBytes = 16ull * 1024ull * 1024ull;
 
 static ArcState* bench_state() {
-    ArcState* state = arc_state_create_cap(kTestArenaBytes);
-    arc_state_prefault(state);
-    return state;
+    return arc_state_create_cap(kTestArenaBytes);
 }
 
 static void apply_edit(ArcState* state, const BenchEdit* edit, U32 index) {
@@ -312,11 +310,27 @@ static void dump_latencies(const char* name, const char* path, const BenchData* 
     }
 }
 
+static const char* take_fixture_arg(int* argc, char** argv) {
+    for (int i = 1; i < *argc; i++) {
+        const char* arg = argv[i];
+        U64 n = (U64)strlen(arg);
+        if (n > 5 && strcmp(arg + n - 5, ".json") == 0) {
+            for (int j = i; j + 1 < *argc; j++) argv[j] = argv[j + 1];
+            (*argc)--;
+            return arg;
+        }
+    }
+    return nullptr;
+}
+
 int main(int argc, char** argv) {
+    const char* fixture = take_fixture_arg(&argc, argv);
     BenchData thousand{};
     BenchData twenty{};
-    if (load_named(&thousand, "bench/edits-1000.json")) report_memory("textdoc-1000-edits", &thousand);
-    if (load_named(&twenty, "bench/edits-20k-multiline-deletes.json")) report_memory("textdoc-20k-multiline-deletes", &twenty);
+    bool want_thousand = !fixture || strstr(fixture, "edits-1000.json");
+    bool want_twenty = !fixture || strstr(fixture, "edits-20k-multiline-deletes.json");
+    if (want_thousand && load_named(&thousand, fixture && want_thousand ? fixture : "bench/edits-1000.json")) report_memory("textdoc-1000-edits", &thousand);
+    if (want_twenty && load_named(&twenty, fixture && want_twenty ? fixture : "bench/edits-20k-multiline-deletes.json")) report_memory("textdoc-20k-multiline-deletes", &twenty);
     ::benchmark::Initialize(&argc, argv);
     if (::benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
     ::benchmark::RunSpecifiedBenchmarks();

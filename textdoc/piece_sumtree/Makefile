@@ -37,7 +37,7 @@ build/test_textdoc: $(MOD_DEBUG_OBJS) $(COMMON_OBJS) ../test/test_textdoc.cpp ..
 	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW $(GTEST_CFLAGS) $(MOD_DEBUG_OBJS) $(COMMON_OBJS) ../test/test_textdoc.cpp ../test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
 
 test: all
-	./build/test_textdoc
+	bash ../harness/run-gtest-isolated.sh ./build/test_textdoc
 	cd .. && node harness/client.mjs --server textdoc
 	cd .. && node harness/client.mjs --compare
 	cd .. && node harness/data-driven.mjs

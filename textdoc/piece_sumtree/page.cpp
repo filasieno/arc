@@ -47,7 +47,13 @@ LineMark text_mark(const U8* s, U64 n) {
 LineMark piece_mark(Store* store, const SumPiece& piece) {
     U64 n = 0;
     const U8* s = sum_piece_text(store, piece, &n);
-    return text_mark(s, n);
+    if (piece.embed_len || !s || n == 0) return text_mark(s, n);
+    LineMark m{};
+    m.present = 1;
+    m.starts_lf = s[0] == '\n';
+    m.ends_cr = s[n - 1] == '\r';
+    m.breaks = sum_piece_break_count(store, piece);
+    return m;
 }
 
 LineMark node_mark(const U8* n) {

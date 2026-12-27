@@ -100,31 +100,18 @@ I64 clamp_offset_ver(Store* store, DocVer* ver, Position position) {
     return (I64)offset;
 }
 
-static void scan_units_lines(const U8* text, U64 bytes, U64* units, U64* lines) {
-    *units = 0;
-    *lines = 1;
-    U64 i = 0;
-    while (i < bytes) {
-        if (text[i] == '\r' || text[i] == '\n') {
-            (*lines)++;
-            if (text[i] == '\r' && i + 1 < bytes && text[i + 1] == '\n') {
-                *units += 2;
-                i += 2;
-            } else {
-                *units += 1;
-                i += 1;
-            }
-        } else {
-            U32 w = utf8_unit_width(text, i, bytes);
-            U32 len = utf8_is_wtf8_surrogate(text, i, bytes) ? 3 : utf8_seq_len(text[i]);
-            if (i + len > bytes) len = 1;
-            *units += w;
-            i += len;
-        }
-    }
+bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes) {
+    if (bytes > kMaxDocBytes) return false;
+    if (doc->sentinel.next == nullptr) doc_init_roots(doc);
+    U32 buf = buf_alloc(store, doc->id, text, bytes, version);
+    return publish_from_buf(store, doc, version, buf);
 }
 
-bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes) {
+bool publish_from_buf(Store* store, Doc* doc, Version version, U32 buf) {
+    if (buf >= store->buf_count) return false;
+    buf_index(store, buf);
+    TextBuf* held = &store->bufs[buf];
+    U64 bytes = held->bytes;
     if (bytes > kMaxDocBytes) return false;
     store->write_version = version;
     store->last_version = version;
@@ -141,19 +128,15 @@ bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, 
         ver->line_count = 1;
         return true;
     }
-    U64 units = 0;
-    U64 lines = 0;
-    scan_units_lines(text, bytes, &units, &lines);
-    ver->units = units;
-    ver->line_count = lines;
     if (bytes <= 4096) {
+        ver->units = held->units;
+        ver->line_count = held->line_count;
         ver->form = DocForm::Page;
         ver->page_cap = page_cap_for(bytes);
-        ver->page = alloc_page(store, doc->id, version, text, bytes);
+        ver->page = alloc_page(store, doc->id, version, held->data, bytes);
         retain_page(store, ver->page);
         return true;
     }
-    U32 buf = buf_alloc(store, doc->id, text, bytes, version);
     SumPiece piece = make_buf_piece(store, buf, 0, (U32)bytes);
     ver->form = DocForm::Tree;
     ver->piece_root = build_tree_from_pieces(store, &piece, 1);

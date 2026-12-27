@@ -12,7 +12,7 @@
 
 using namespace textdoc;
 
-static constexpr U64 kArenaBytes = 256ull * 1024ull * 1024ull;
+static constexpr U64 kArenaBytes = 16ull * 1024ull * 1024ull;
 
 static U64 now_ns() {
     timespec ts{};
@@ -100,7 +100,6 @@ int main(int argc, char** argv) {
     U32 reps = (U32)reps_v;
 
     ArcState* warm = arc_state_create_cap(kArenaBytes);
-    arc_state_prefault(warm);
     store_open(warm, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)initial->str, initial->str_len, initial->str_len);
     for (U32 i = 0; i < edits->item_count; i++) apply_edit(warm, edits->items[i], i, collect);
     U64 final_bytes = store_bytes(warm, TextDocId{1});
@@ -113,7 +112,6 @@ int main(int argc, char** argv) {
     U64 n = 0;
     for (U32 r = 0; r < reps; r++) {
         ArcState* state = arc_state_create_cap(kArenaBytes);
-        arc_state_prefault(state);
         store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)initial->str, initial->str_len, initial->str_len);
         for (U32 i = 0; i < edits->item_count; i++) {
             arc_state_reset_scratch(state);
@@ -145,7 +143,6 @@ int main(int argc, char** argv) {
         FILE* answers = argc > 4 ? fopen(argv[4], "w") : nullptr;
         for (U32 r = 0; r < reps; r++) {
             ArcState* state = arc_state_create_cap(kArenaBytes);
-            arc_state_prefault(state);
             store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)initial->str, initial->str_len, initial->str_len);
             for (U32 i = 0; i < edits->item_count; i++) apply_edit(state, edits->items[i], i, collect);
             for (U32 i = 0; i < queries->item_count; i++) {
