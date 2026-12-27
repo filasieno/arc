@@ -1,0 +1,49 @@
+CXX ?= clang++
+CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc -I../pe/include -I../pe/src -DTEXTDOC_DEBUG_SLOW -DPE_DEBUG=1
+GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
+GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
+
+PE_SRCS = ../pe/src/ecs/arena.cpp ../pe/src/mem.cpp
+LIB_SRCS = src/state.cpp src/store.cpp src/text_rec.cpp $(PE_SRCS)
+LIB_OBJS = $(patsubst src/%.cpp,build/%.o,$(filter src/%.cpp,$(LIB_SRCS))) build/ecs_arena.o build/pe_mem.o
+
+.PHONY: all test coverage clean
+
+all: build/test_piecetable3
+
+build:
+	mkdir -p build
+
+HDRS = include/piecetable3/state.hpp include/piecetable3/text_rec.hpp include/piecetable3/types.hpp src/text_rec_store.hpp
+
+build/%.o: src/%.cpp $(HDRS) | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/ecs_arena.o: ../pe/src/ecs/arena.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/pe_mem.o: ../pe/src/mem.cpp | build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/test_piecetable3: $(LIB_OBJS) test/test_store.cpp test/test_coverage.cpp test/test_main.cpp | build
+	$(CXX) $(CXXFLAGS) $(GTEST_CFLAGS) $(LIB_OBJS) test/test_store.cpp test/test_coverage.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
+
+test: all
+	./build/test_piecetable3
+
+COV_FLAGS = -std=c++20 -O0 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc -I../pe/include -I../pe/src -DTEXTDOC_DEBUG_SLOW -DPE_DEBUG=1 -DPIECETABLE3_COVERAGE -fprofile-instr-generate -fcoverage-mapping -U_FORTIFY_SOURCE
+
+coverage:
+	mkdir -p build/cov
+	$(CXX) $(COV_FLAGS) -c src/state.cpp -o build/cov/state.o
+	$(CXX) $(COV_FLAGS) -c src/store.cpp -o build/cov/store.o
+	$(CXX) $(COV_FLAGS) -c src/text_rec.cpp -o build/cov/text_rec.o
+	$(CXX) $(COV_FLAGS) -c ../pe/src/ecs/arena.cpp -o build/cov/ecs_arena.o
+	$(CXX) $(COV_FLAGS) -c ../pe/src/mem.cpp -o build/cov/pe_mem.o
+	$(CXX) $(COV_FLAGS) $(GTEST_CFLAGS) build/cov/state.o build/cov/store.o build/cov/text_rec.o build/cov/ecs_arena.o build/cov/pe_mem.o test/test_store.cpp test/test_coverage.cpp test/test_main.cpp -o build/cov/test_piecetable3 $(GTEST_LIBS) -lgtest
+	LLVM_PROFILE_FILE=build/cov/%p.profraw ./build/cov/test_piecetable3
+	llvm-profdata merge -sparse build/cov/*.profraw -o build/cov/test.profdata
+	llvm-cov report build/cov/test_piecetable3 -instr-profile=build/cov/test.profdata src/state.cpp src/store.cpp src/text_rec.cpp
+
+clean:
+	rm -rf build

@@ -12,6 +12,7 @@ pe/build/*.gcno
 textdoc/build
 textdoc/oracle/node_modules
 textdoc/src/*.o
+piecetable3/build
 
 # dots
 .config.mk
