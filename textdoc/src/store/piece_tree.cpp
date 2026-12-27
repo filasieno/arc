@@ -37,7 +37,7 @@ void release_leaf_records(Store* store, NodeId id) {
         U8* slot = n + 16 + i * 32;
         if (slot[0] == 0x80) continue;
         RecordId rec{get_u32(slot + 1)};
-        if (rec.v < store->record_count && store->records[rec.v].refs > 0) store->records[rec.v].refs--;
+        release_record_ref(store, rec);
     }
 }
 
@@ -580,150 +580,17 @@ NodeId piece_replace_units(Store* store, TextDocId doc, NodeId root, U64 start, 
 }
 
 static NodeId piece_replace_units_raw(Store* store, TextDocId doc, NodeId root, U64 start, U64 end, const Piece* added, U32 added_count) {
-    Path path{};
-    U32 leaf_index = 0;
-    U64 local = 0;
-    U64 leaf_base = 0;
-    piece_seek_units(store, root, start, &path, &leaf_index, &local, &leaf_base);
-    Path end_path{};
-    U32 end_index = 0;
-    U64 end_local = 0;
-    U64 end_base = 0;
-    piece_seek_units(store, root, end, &end_path, &end_index, &end_local, &end_base);
-    U8 same_leaf = path.frames[path.depth - 1].node.v == end_path.frames[end_path.depth - 1].node.v;
-    if (same_leaf) {
-        Piece old_pieces[kPieceLeafCap];
-        U32 old_count = read_piece_leaf(store, path.frames[path.depth - 1].node, old_pieces);
-        Piece next[kPieceLeafCap + 64];
-        U32 next_count = splice_piece_list(store, doc, old_pieces, old_count, leaf_base, start, end, added, added_count, next);
-        Piece merged[kPieceLeafCap + 64];
-        U32 merged_count = merge_inline_pieces(store, doc, store->write_version, next, next_count, merged);
-        return piece_rebalance_at(store, piece_rewrite_one_leaf(store, root, &path, merged, merged_count), start);
-    }
-
-    path_writable(store, &path);
-    piece_seek_units(store, path.frames[0].node, end, &end_path, &end_index, &end_local, &end_base);
-    path_writable(store, &end_path);
-
-    Piece start_old[kPieceLeafCap];
-    U32 start_count = read_piece_leaf(store, path.frames[path.depth - 1].node, start_old);
-    Piece start_next[kPieceLeafCap + 64];
-    U32 start_next_count = 0;
-    U64 seen = leaf_base;
-    U8 placed = 0;
-    for (U32 i = 0; i < start_count; i++) {
-        Piece p = start_old[i];
-        U64 piece_end = seen + p.unit_len;
-        if (piece_end <= start) {
-            start_next[start_next_count++] = p;
-            seen = piece_end;
-            continue;
-        }
-        if (seen < start) {
-            Piece prefix = piece_prefix_units(store, doc, store->write_version, p, start - seen);
-            if (prefix.unit_len) start_next[start_next_count++] = prefix;
-        }
-        if (!placed) {
-            for (U32 a = 0; a < added_count; a++) start_next[start_next_count++] = added[a];
-            placed = 1;
-        }
-        break;
-    }
-    if (!placed) {
-        for (U32 a = 0; a < added_count; a++) start_next[start_next_count++] = added[a];
-    }
-    Piece start_merged[kPieceLeafCap + 64];
-    start_next_count = merge_inline_pieces(store, doc, store->write_version, start_next, start_next_count, start_merged);
-    memcpy(start_next, start_merged, sizeof(Piece) * start_next_count);
-
-    Piece end_old[kPieceLeafCap];
-    U32 end_count = read_piece_leaf(store, end_path.frames[end_path.depth - 1].node, end_old);
-    Piece end_next[kPieceLeafCap + 8];
-    U32 end_next_count = 0;
-    seen = end_base;
-    for (U32 i = 0; i < end_count; i++) {
-        Piece p = end_old[i];
-        U64 piece_end = seen + p.unit_len;
-        if (seen >= end) {
-            end_next[end_next_count++] = p;
-        } else if (piece_end > end) {
-            Piece suffix = piece_suffix_units(store, doc, store->write_version, p, end - seen);
-            if (suffix.unit_len) end_next[end_next_count++] = suffix;
-        }
-        seen = piece_end;
-    }
-    Piece end_merged[kPieceLeafCap + 8];
-    end_next_count = merge_inline_pieces(store, doc, store->write_version, end_next, end_next_count, end_merged);
-    memcpy(end_next, end_merged, sizeof(Piece) * end_next_count);
-
-    NodeId start_leaf = path.frames[path.depth - 1].node;
-    NodeId end_leaf = end_path.frames[end_path.depth - 1].node;
-    if (start_next_count + end_next_count <= kPieceLeafCap) {
-        Piece joined[kPieceLeafCap * 2];
-        U32 joined_count = 0;
-        for (U32 i = 0; i < start_next_count; i++) joined[joined_count++] = start_next[i];
-        for (U32 i = 0; i < end_next_count; i++) joined[joined_count++] = end_next[i];
-        Piece merged[kPieceLeafCap];
-        U32 merged_count = merge_inline_pieces(store, doc, store->write_version, joined, joined_count, merged);
-        piece_leaf_write(store, start_leaf, merged, merged_count);
-        start_next_count = merged_count;
-        end_next_count = 0;
-    } else {
-        if (start_next_count == 0) {
-            Piece empty{};
-            piece_leaf_write(store, start_leaf, &empty, 0);
-        } else if (start_next_count <= kPieceLeafCap) {
-            piece_leaf_write(store, start_leaf, start_next, start_next_count);
-        } else {
-            return piece_rebalance_at(store, piece_rewrite_one_leaf(store, root, &path, start_next, start_next_count), start);
-        }
-        if (end_next_count == 0) {
-            Piece empty{};
-            piece_leaf_write(store, end_leaf, &empty, 0);
-        } else {
-            piece_leaf_write(store, end_leaf, end_next, end_next_count);
-        }
-    }
-
-    U8 merged_edges = end_next_count == 0;
-    if (path.depth >= 2 && end_path.depth >= 2 && path.frames[path.depth - 2].node.v == end_path.frames[end_path.depth - 2].node.v) {
-        NodeId parent = writable(store, path.frames[path.depth - 2].node);
-        path.frames[path.depth - 2].node = parent;
-        end_path.frames[end_path.depth - 2].node = parent;
-        U32 left = path.frames[path.depth - 2].child;
-        U32 right = end_path.frames[end_path.depth - 2].child;
-        if (merged_edges && right > left) piece_drop_child_range(store, parent, left + 1, right);
-        else if (!merged_edges && right > left + 1) piece_drop_child_range(store, parent, left + 1, right - 1);
-        refresh_piece_path(store, &path);
-    } else {
-        if (path.depth >= 2) {
-            NodeId parent = writable(store, path.frames[path.depth - 2].node);
-            path.frames[path.depth - 2].node = parent;
-            U8* n = node_bytes(store, parent);
-            U32 left = path.frames[path.depth - 2].child;
-            if (left + 1 < n[1]) piece_drop_child_range(store, parent, left + 1, (U32)n[1] - 1);
-            refresh_piece_path(store, &path);
-        }
-        if (!merged_edges && end_path.depth >= 2) {
-            NodeId end_parent = writable(store, end_path.frames[end_path.depth - 2].node);
-            end_path.frames[end_path.depth - 2].node = end_parent;
-            U32 right = end_path.frames[end_path.depth - 2].child;
-            if (right > 0) piece_drop_child_range(store, end_parent, 0, right - 1);
-            refresh_piece_path(store, &end_path);
-        }
-        U32 join = piece_join_layer(&path, &end_path);
-        if (join + 1 < path.depth && join + 1 < end_path.depth) {
-            NodeId join_node = writable(store, path.frames[join].node);
-            U32 left = path.frames[join].child;
-            U32 right = end_path.frames[join].child;
-            if (right > left + 1) piece_drop_child_range(store, join_node, left + 1, right - 1);
-            path.frames[join].node = join_node;
-            refresh_piece_path(store, &path);
-        }
-    }
-    NodeId out = path.frames[0].node;
-    return piece_rebalance_at(store, piece_collapse_root(store, out), start);
+    U32 old_count = piece_count_of(store, root);
+    Piece* old_pieces = (Piece*)arena_alloc(temp_arena(store), sizeof(Piece) * (old_count ? old_count : 1), 8);
+    old_count = piece_collect(store, root, old_pieces, old_count ? old_count : 1);
+    U32 cap = old_count + added_count + 4;
+    Piece* next = (Piece*)arena_alloc(temp_arena(store), sizeof(Piece) * cap, 8);
+    U32 next_count = splice_piece_list(store, doc, old_pieces, old_count, 0, start, end, added, added_count, next);
+    Piece* merged = (Piece*)arena_alloc(temp_arena(store), sizeof(Piece) * cap, 8);
+    U32 merged_count = merge_inline_pieces(store, doc, store->write_version, next, next_count, merged);
+    return build_piece_tree_from_pieces(store, merged, merged_count);
 }
+
 
 static U8 piece_has_adjacent_inline(Store* store, NodeId root, U8* prev_inline) {
     U8* n = node_bytes(store, root);

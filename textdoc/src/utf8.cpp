@@ -1,104 +1,84 @@
 #include "textdoc/utf8.hpp"
 
+#include <simdutf.h>
+#include <string.h>
+
 namespace textdoc {
+
+static U64 ill_formed_span(const U8* in, U64 n, U64 i) {
+    U8 c = in[i];
+    U32 need = 0;
+    if ((c & 0xE0) == 0xC0) need = 1;
+    else if ((c & 0xF0) == 0xE0) need = 2;
+    else if ((c & 0xF8) == 0xF0) need = 3;
+    if (need == 0) return 1;
+    U32 avail = 1;
+    while (avail <= need && i + avail < n && (in[i + avail] & 0xC0) == 0x80) avail++;
+    if (avail <= need) return avail;
+    U32 cp = c & (need == 1 ? 0x1F : need == 2 ? 0x0F : 0x07);
+    for (U32 k = 1; k <= need; k++) cp = (cp << 6) | (in[i + k] & 0x3F);
+    if ((need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) || (need == 3 && cp < 0x10000) || cp > 0x10FFFF) return 1;
+    return need + 1;
+}
+
+U8 utf8_is_wtf8_surrogate(const U8* s, U64 i, U64 n) {
+    return i + 2 < n && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && (s[i + 2] & 0xC0) == 0x80;
+}
 
 U64 utf8_decode_replace(const U8* in, U64 n, U8* out, U64 cap) {
     U64 i = 0;
     U64 o = 0;
     while (i < n) {
-        U8 c = in[i];
-        U32 cp = 0;
-        U32 need = 0;
-        if (c < 0x80) {
-            cp = c;
-            need = 0;
-        } else if ((c & 0xE0) == 0xC0) {
-            cp = c & 0x1F;
-            need = 1;
-        } else if ((c & 0xF0) == 0xE0) {
-            cp = c & 0x0F;
-            need = 2;
-        } else if ((c & 0xF8) == 0xF0) {
-            cp = c & 0x07;
-            need = 3;
-        } else {
-            cp = 0xFFFD;
-            need = 0;
-            i++;
+        simdutf::result scan = simdutf::validate_utf8_with_errors((const char*)in + i, (size_t)(n - i));
+        U64 good = scan.is_ok() ? (n - i) : (U64)scan.count;
+        if (good > cap - o) good = cap - o;
+        if (good) memcpy(out + o, in + i, good);
+        o += good;
+        i += good;
+        if (scan.is_ok() || i >= n || o >= cap) return o;
+        if (utf8_is_wtf8_surrogate(in, i, n)) {
             if (o + 3 > cap) return o;
-            out[o++] = 0xEF;
-            out[o++] = 0xBF;
-            out[o++] = 0xBD;
+            memcpy(out + o, in + i, 3);
+            o += 3;
+            i += 3;
             continue;
         }
-        if (i + need >= n && need > 0) {
-            cp = 0xFFFD;
-            i = n;
-        } else {
-            bool bad = false;
-            for (U32 k = 1; k <= need; k++) {
-                U8 cc = in[i + k];
-                if ((cc & 0xC0) != 0x80) {
-                    bad = true;
-                    break;
-                }
-                cp = (cp << 6) | (cc & 0x3F);
-            }
-            if (bad || (need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) || (need == 3 && cp < 0x10000) || cp > 0x10FFFF) {
-                cp = 0xFFFD;
-                i++;
-            } else {
-                i += need + 1;
-            }
-        }
-        if (cp < 0x80) {
-            if (o + 1 > cap) return o;
-            out[o++] = (U8)cp;
-        } else if (cp < 0x800) {
-            if (o + 2 > cap) return o;
-            out[o++] = (U8)(0xC0 | (cp >> 6));
-            out[o++] = (U8)(0x80 | (cp & 0x3F));
-        } else if (cp < 0x10000) {
-            if (o + 3 > cap) return o;
-            out[o++] = (U8)(0xE0 | (cp >> 12));
-            out[o++] = (U8)(0x80 | ((cp >> 6) & 0x3F));
-            out[o++] = (U8)(0x80 | (cp & 0x3F));
-        } else {
-            if (o + 4 > cap) return o;
-            out[o++] = (U8)(0xF0 | (cp >> 18));
-            out[o++] = (U8)(0x80 | ((cp >> 12) & 0x3F));
-            out[o++] = (U8)(0x80 | ((cp >> 6) & 0x3F));
-            out[o++] = (U8)(0x80 | (cp & 0x3F));
-        }
+        U64 span = ill_formed_span(in, n, i);
+        if (o + 3 > cap) return o;
+        out[o++] = 0xEF;
+        out[o++] = 0xBF;
+        out[o++] = 0xBD;
+        i += span;
     }
     return o;
 }
 
-static U64 ascii_prefix(const U8* s, U64 n, U64 i) {
-    while (i + 8 <= n) {
-        U64 word = 0;
-        __builtin_memcpy(&word, s + i, 8);
-        if (word & 0x8080808080808080ull) break;
-        i += 8;
-    }
-    while (i < n && s[i] < 0x80) i++;
-    return i;
-}
-
 U64 utf16_units(const U8* s, U64 n) {
-    U64 i = ascii_prefix(s, n, 0);
-    U64 units = i;
+    U64 i = 0;
+    U64 units = 0;
+    while (i < n) {
+        simdutf::utf8_result scan = simdutf::validate_utf8_with_counts((const char*)s + i, (size_t)(n - i));
+        units += scan.utf16_length();
+        i += scan.input_count;
+        if (scan.error == simdutf::SUCCESS || i >= n) return units;
+        if (utf8_is_wtf8_surrogate(s, i, n)) {
+            units += 1;
+            i += 3;
+            continue;
+        }
+        break;
+    }
     while (i < n) {
         U8 c = s[i];
         U32 len = 1;
         U32 cp = c;
-        if (c >= 0xF0) {
+        if (c >= 0xF0 && i + 3 < n) {
             len = 4;
             cp = ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
-        } else if (c >= 0xE0) {
+        } else if (c >= 0xE0 && i + 2 < n) {
             len = 3;
             cp = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
-        } else if (c >= 0xC0) {
+        } else if (c >= 0xC0 && i + 1 < n) {
             len = 2;
             cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
         }
@@ -111,10 +91,6 @@ U64 utf16_units(const U8* s, U64 n) {
         i += len;
     }
     return units;
-}
-
-U8 utf8_is_wtf8_surrogate(const U8* s, U64 i, U64 n) {
-    return i + 2 < n && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && (s[i + 2] & 0xC0) == 0x80;
 }
 
 U32 utf8_unit_width(const U8* s, U64 i, U64 n) {
@@ -147,20 +123,34 @@ U64 encoding_units(Encoding encoding, const U8* s, U64 n) {
 
 U64 utf16_to_byte(const U8* s, U64 n, U64 units) {
     U64 i = 0;
-    U64 ascii_cap = units < n ? units : n;
-    i = ascii_prefix(s, ascii_cap, 0);
-    U64 seen = i;
+    U64 seen = 0;
+    while (i < n && seen < units) {
+        simdutf::utf8_result scan = simdutf::validate_utf8_with_counts((const char*)s + i, (size_t)(n - i));
+        U64 prefix_units = scan.utf16_length();
+        if (seen + prefix_units < units) {
+            seen += prefix_units;
+            i += scan.input_count;
+            if (scan.error == simdutf::SUCCESS || i >= n) return i;
+            if (utf8_is_wtf8_surrogate(s, i, n)) {
+                seen += 1;
+                i += 3;
+                continue;
+            }
+            break;
+        }
+        break;
+    }
     while (i < n && seen < units) {
         U8 c = s[i];
         U32 len = 1;
         U32 cp = c;
-        if (c >= 0xF0) {
+        if (c >= 0xF0 && i + 3 < n) {
             len = 4;
             cp = ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
-        } else if (c >= 0xE0) {
+        } else if (c >= 0xE0 && i + 2 < n) {
             len = 3;
             cp = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
-        } else if (c >= 0xC0) {
+        } else if (c >= 0xC0 && i + 1 < n) {
             len = 2;
             cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
         }
@@ -170,6 +160,7 @@ U64 utf16_to_byte(const U8* s, U64 n, U64 units) {
         if (seen + add > units) return i;
         seen += add;
         i += len;
+        if (i > n) return n;
     }
     return i;
 }

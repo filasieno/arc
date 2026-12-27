@@ -101,6 +101,8 @@ const invalidCases = [
   { name: 'bad-continuation', raw: Buffer.from([0xe2, 0x28, 0xa1]) },
   { name: 'mixed-invalid', raw: Buffer.concat([Buffer.from('a'), Buffer.from([0xff]), Buffer.from('b')]) },
   { name: 'invalid-then-newline', raw: Buffer.concat([Buffer.from([0xff]), Buffer.from('\\nX')]) },
+  { name: 'truncated-lead-then-space', raw: Buffer.from([0xe0, 0x20]) },
+  { name: 'illegal-continuation-then-ascii', raw: Buffer.from([0xe2, 0x82, 0x61]) },
 ];
 
 async function queryBoth(oracle, ours, name) {
@@ -213,6 +215,29 @@ async function runInvalid(oracle, ours, spec) {
   await queryBoth(oracle, ours, spec.name + ' after insert');
 }
 
+async function runTreeMidSurrogate(oracle, ours) {
+  const text = Array.from({ length: 1200 }, () => 'a𐐀b').join('\n');
+  const create = { op: 'create', id: 1, version: 0, text };
+  const oracleCreate = await oracle.request(create);
+  const ourCreate = await ours.request(create);
+  if (JSON.stringify(oracleCreate) !== JSON.stringify(ourCreate)) {
+    throw new Error('tree-mid-surrogate create mismatch ' + JSON.stringify({ oracleCreate, ourCreate }));
+  }
+  await queryBoth(oracle, ours, 'tree-mid-surrogate');
+  const update = {
+    op: 'update',
+    id: 1,
+    version: 1,
+    changes: [{ text: 'x', range: { start: { line: 5, character: 2 }, end: { line: 5, character: 2 } } }],
+  };
+  const oracleUpdate = await oracle.request(update);
+  const ourUpdate = await ours.request(update);
+  if (JSON.stringify(oracleUpdate) !== JSON.stringify(ourUpdate)) {
+    throw new Error('tree-mid-surrogate update mismatch ' + JSON.stringify({ oracleUpdate, ourUpdate }));
+  }
+  await queryBoth(oracle, ours, 'tree-mid-surrogate after insert');
+}
+
 async function main() {
   const oracleChild = launch('oracle');
   const ourChild = launch('textdoc');
@@ -236,6 +261,13 @@ async function main() {
       failed++;
       console.error('fail ' + spec.name + ': ' + err.message);
     }
+  }
+  try {
+    await runTreeMidSurrogate(oracle, ours);
+    console.log('ok tree-mid-surrogate');
+  } catch (err) {
+    failed++;
+    console.error('fail tree-mid-surrogate: ' + err.message);
   }
   for (const spec of invalidCases) {
     try {

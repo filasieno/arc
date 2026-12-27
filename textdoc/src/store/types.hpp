@@ -105,6 +105,9 @@ struct Store {
     Record* records;
     U32 record_count;
     U32 record_cap;
+    U32* record_free;
+    U32 record_free_count;
+    U32 record_free_cap;
     Segment* segments;
     U32 segment_count;
     U32 segment_cap;

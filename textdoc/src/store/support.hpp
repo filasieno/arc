@@ -44,6 +44,7 @@ void retain_tree_records_unique(Store* store, NodeId root, U8* seen);
 void release_tree_records(Store* store, NodeId root);
 void retain_page(Store* store, PageId id);
 void release_page(Store* store, PageId id);
+void release_record_ref(Store* store, RecordId id);
 const U8* page_bytes(Store* store, DocVer* ver, U64* bytes);
 U32 page_cap_for(U64 bytes);
 PageId alloc_page_for_demote(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes);

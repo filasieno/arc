@@ -11,8 +11,10 @@
 namespace textdoc {
 
 bool store_close(ArcState* state, TextDocId id) {
-    Doc* doc = find_doc(S(state), id);
+    Store* store = S(state);
+    Doc* doc = find_doc(store, id);
     if (!doc) return false;
+    clear_roots(store, doc);
     doc->open = 0;
     return true;
 }
