@@ -26,6 +26,7 @@ struct PieceId { U32 v; };
 struct PageId { U32 v; };
 
 enum class Encoding : U8 { Utf16 = 0, Utf8 = 1, Utf32 = 2 };
+enum class Status : U8 { Ok = 0, Failed = 1 };
 enum class TextDocumentSyncKind : I32 { None = 0, Full = 1, Incremental = 2 };
 enum class DocForm : U8 { Empty = 0, Page = 1, Tree = 2 };
 
@@ -77,6 +78,8 @@ struct Piece {
     Cursor end;
     U64 unit_len;
     U32 line_feed_cnt;
+    U8 inline_size;
+    U8 inline_text[9];
 };
 
 struct Chunk {
@@ -118,6 +121,14 @@ struct StoreStats {
     U32 live_records;
     U32 segment_count;
     U32 empty_segments;
+    U32 collectible_records;
+    U32 gc_white;
+    U32 gc_grey;
+    U32 gc_black;
+    U32 mutable_nodes;
 };
+
+enum class GcColor : U8 { White = 0, Grey = 1, Black = 2 };
+enum class GcPhase : U8 { Idle = 0, Mark = 1, SweepNodes = 2, SweepRecords = 3 };
 
 }

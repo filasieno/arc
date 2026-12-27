@@ -24,11 +24,29 @@ static JsonValue* make(Parser* p, JsonKind kind) {
 
 static JsonValue* parse_value(Parser* p);
 
+static U64 string_decoded_cap(Parser* p) {
+    U64 i = p->i;
+    U64 n = 0;
+    while (i < p->n && p->s[i] != '"') {
+        if (p->s[i] == '\\' && i + 1 < p->n) {
+            if (p->s[i + 1] == 'u') {
+                n += 3;
+                i += 6;
+            } else {
+                n += 1;
+                i += 2;
+            }
+        } else {
+            n += 1;
+            i += 1;
+        }
+    }
+    return n + 1;
+}
+
 static JsonValue* parse_string(Parser* p) {
     p->i++;
-    U64 start = p->i;
-    U64 cap = p->n - start + 1;
-    char* out = (char*)arena_alloc(p->arena, cap, 1);
+    char* out = (char*)arena_alloc(p->arena, string_decoded_cap(p), 1);
     U32 o = 0;
     while (p->i < p->n && p->s[p->i] != '"') {
         U8 c = p->s[p->i++];
@@ -82,6 +100,15 @@ static JsonValue* parse_number(Parser* p) {
         n = n * 10 + (p->s[p->i] - '0');
         p->i++;
     }
+    if (p->i < p->n && p->s[p->i] == '.') {
+        p->i++;
+        while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9') p->i++;
+    }
+    if (p->i < p->n && (p->s[p->i] == 'e' || p->s[p->i] == 'E')) {
+        p->i++;
+        if (p->i < p->n && (p->s[p->i] == '+' || p->s[p->i] == '-')) p->i++;
+        while (p->i < p->n && p->s[p->i] >= '0' && p->s[p->i] <= '9') p->i++;
+    }
     JsonValue* v = make(p, JsonKind::Number);
     v->num = sign * n;
     return v;
@@ -90,14 +117,24 @@ static JsonValue* parse_number(Parser* p) {
 static JsonValue* parse_array(Parser* p) {
     p->i++;
     JsonValue* v = make(p, JsonKind::Array);
-    JsonValue* tmp[256];
+    U32 cap = 16;
     U32 count = 0;
+    JsonValue** tmp = (JsonValue**)arena_alloc(p->arena, sizeof(JsonValue*) * cap, 8);
     skip(p);
     if (p->i < p->n && p->s[p->i] == ']') {
         p->i++;
+        v->items = tmp;
+        v->item_count = 0;
         return v;
     }
     while (p->i < p->n) {
+        if (count == cap) {
+            U32 next_cap = cap * 2;
+            JsonValue** next = (JsonValue**)arena_alloc(p->arena, sizeof(JsonValue*) * next_cap, 8);
+            memcpy(next, tmp, sizeof(JsonValue*) * count);
+            tmp = next;
+            cap = next_cap;
+        }
         tmp[count++] = parse_value(p);
         skip(p);
         if (p->i < p->n && p->s[p->i] == ',') {
@@ -111,9 +148,8 @@ static JsonValue* parse_array(Parser* p) {
         }
         break;
     }
-    v->items = (JsonValue**)arena_alloc(p->arena, sizeof(JsonValue*) * (count ? count : 1), 8);
+    v->items = tmp;
     v->item_count = count;
-    for (U32 i = 0; i < count; i++) v->items[i] = tmp[i];
     return v;
 }
 
@@ -194,6 +230,12 @@ const char* json_str(JsonValue* obj, const char* key, const char* fallback) {
     JsonValue* v = json_get(obj, key);
     if (!v || v->kind != JsonKind::String) return fallback;
     return v->str;
+}
+
+U32 json_str_len(JsonValue* obj, const char* key) {
+    JsonValue* v = json_get(obj, key);
+    if (!v || v->kind != JsonKind::String) return 0;
+    return v->str_len;
 }
 
 I64 json_i64(JsonValue* obj, const char* key, I64 fallback) {

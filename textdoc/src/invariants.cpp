@@ -72,12 +72,7 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     if (lf != stats.lf_lf || cr != stats.lf_cr || crlf != stats.lf_crlf) return fail(err, err_cap, "EOL counts disagree with scan");
     if (max_line != stats.max_line_units) return fail(err, err_cap, "max_line_units disagrees with scan");
     if (stats.bytes == 0 && stats.form != DocForm::Empty) return fail(err, err_cap, "empty document is not Empty form");
-    if (stats.bytes > 0 && stats.bytes <= 4096 && stats.form != DocForm::Page) return fail(err, err_cap, "small document is not Page form");
-    if (stats.bytes > 4096 && stats.form != DocForm::Tree) return fail(err, err_cap, "large document is not Tree form");
-    if (stats.form == DocForm::Page) {
-        if (stats.page_version.v != stats.version.v) return fail(err, err_cap, "page version disagrees with document version");
-        if (stats.page_cap < stats.bytes) return fail(err, err_cap, "page capacity is smaller than bytes");
-    }
+    if (stats.bytes > 0 && stats.form != DocForm::Tree) return fail(err, err_cap, "non-empty document is not Tree form");
     if (stats.form == DocForm::Tree) {
         if (stats.piece_units != stats.units) return fail(err, err_cap, "piece root units disagree with document units");
         if (stats.line_units != stats.units) return fail(err, err_cap, "line root units disagree with document units");
@@ -130,11 +125,29 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     U64 walked = 0;
     Version version = store_version(state, id);
     if (store_snapshot_first(state, id, version, &chunk, &cursor)) {
+        U8 prev_embedded = 0;
+        if (chunk.record.v == 0xFFFFFFFFu) {
+            if (!chunk.bytes || chunk.len == 0 || chunk.len >= 10) return fail(err, err_cap, "embedded snapshot chunk size is outside 1..9");
+            prev_embedded = 1;
+        } else if (store_record_doc(state, chunk.record).v != id.v) {
+            return fail(err, err_cap, "piece record belongs to another document");
+        }
         walked += chunk.len;
-        while (store_snapshot_next(state, id, version, &chunk, &cursor)) walked += chunk.len;
+        while (store_snapshot_next(state, id, version, &chunk, &cursor)) {
+            if (chunk.record.v == 0xFFFFFFFFu) {
+                if (!chunk.bytes || chunk.len == 0 || chunk.len >= 10) return fail(err, err_cap, "embedded snapshot chunk size is outside 1..9");
+                if (prev_embedded) return fail(err, err_cap, "adjacent embedded snapshot chunks were not merged");
+                prev_embedded = 1;
+            } else {
+                if (store_record_doc(state, chunk.record).v != id.v) return fail(err, err_cap, "piece record belongs to another document");
+                prev_embedded = 0;
+            }
+            walked += chunk.len;
+        }
     }
     if (walked != stats.bytes) return fail(err, err_cap, "snapshot chunks do not cover the document bytes");
     if (stats.live_versions == 0) return fail(err, err_cap, "no live version");
+    if (!store_check_tree_invariants(state, id, err, err_cap)) return false;
     return true;
 }
 

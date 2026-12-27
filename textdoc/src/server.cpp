@@ -67,6 +67,17 @@ static void append_json_string(U8* out, U32* n, const U8* s, U32 len) {
             append_str(out, n, "\\r");
         } else if (c == '\t') {
             append_str(out, n, "\\t");
+        } else if (c < 0x20) {
+            char hex[7];
+            hex[0] = '\\';
+            hex[1] = 'u';
+            const char* digits = "0123456789abcdef";
+            hex[2] = '0';
+            hex[3] = '0';
+            hex[4] = digits[(c >> 4) & 0xF];
+            hex[5] = digits[c & 0xF];
+            hex[6] = 0;
+            append_str(out, n, hex);
         } else if (utf8_is_wtf8_surrogate(s, i, len)) {
             U32 unit = 0xD800 + (((s[i + 1] & 0x3F) - 0x20) << 6) + (s[i + 2] & 0x3F);
             char hex[7];
@@ -122,7 +133,7 @@ static void handle(ArcState* state, Arena* scratch, JsonValue* req, U8* body, U3
     };
     if (strcmp(op, "create") == 0 || strcmp(op, "didOpen") == 0) {
         const char* text = json_str(req, "text", "");
-        U64 bytes = strlen(text);
+        U64 bytes = json_has(req, "text") ? json_str_len(req, "text") : 0;
         U64 declared = (U64)json_i64(req, "declaredSize", (I64)bytes);
         Encoding enc = read_encoding(req);
         if (enc != Encoding::Utf16) {
@@ -164,7 +175,7 @@ static void handle(ArcState* state, Arena* scratch, JsonValue* req, U8* body, U3
                 JsonValue* ch = changes->items[i];
                 const char* text = json_str(ch, "text", "");
                 ev[i].text = (const U8*)text;
-                ev[i].bytes = strlen(text);
+                ev[i].bytes = json_has(ch, "text") ? json_str_len(ch, "text") : 0;
                 ev[i].has_range = json_has(ch, "range") ? 1 : 0;
                 ev[i].range = ev[i].has_range ? read_range(json_get(ch, "range")) : Range{};
             }
