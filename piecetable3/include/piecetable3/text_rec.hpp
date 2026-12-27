@@ -5,6 +5,13 @@
 
 namespace piecetable3 {
 
+struct TextRecStats {
+    U32 free_blocks;
+    U32 live_blocks;
+    U64 used_bytes;
+    U64 unused_bytes;
+};
+
 TextRecId text_rec_none();
 bool text_rec_is_none(TextRecId id);
 TextRecId text_rec_alloc(ArcState* state, U64 size);
@@ -24,6 +31,7 @@ U32 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U32 i
 U32 text_rec_table_cap(ArcState* state);
 U32 text_rec_table_used(ArcState* state);
 U32 text_rec_table_free(ArcState* state);
+bool text_rec_stats(ArcState* state, TextRecStats* out);
 bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap);
 
 }

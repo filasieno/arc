@@ -14,7 +14,9 @@ all: build/test_piecetable3
 build:
 	mkdir -p build
 
-build/%.o: src/%.cpp | build
+HDRS = include/piecetable3/state.hpp include/piecetable3/text_rec.hpp include/piecetable3/types.hpp src/text_rec_store.hpp
+
+build/%.o: src/%.cpp $(HDRS) | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 build/ecs_arena.o: ../pe/src/ecs/arena.cpp | build

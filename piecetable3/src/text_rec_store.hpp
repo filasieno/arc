@@ -28,6 +28,10 @@ struct TextRecTable {
     U32 left;
     U32 right;
     U32 free_head;
+    U32 free_blocks;
+    U32 live_blocks;
+    U64 used_bytes;
+    U64 unused_bytes;
 };
 
 struct ArcState {

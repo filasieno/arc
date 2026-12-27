@@ -167,6 +167,13 @@ TEST(Coverage, RecordApisRejectNullAndInvalidIds) {
     EXPECT_EQ(text_rec_table_cap(nullptr), 0u);
     EXPECT_EQ(text_rec_table_used(nullptr), 0u);
     EXPECT_EQ(text_rec_table_free(nullptr), 0u);
+    EXPECT_FALSE(text_rec_stats(nullptr, nullptr));
+    EXPECT_FALSE(text_rec_stats(state, nullptr));
+    TextRecStats stats{};
+    EXPECT_FALSE(text_rec_stats(nullptr, &stats));
+    EXPECT_TRUE(text_rec_stats(state, &stats));
+    EXPECT_EQ(stats.used_bytes, 0u);
+    EXPECT_EQ(stats.unused_bytes, 4096u);
     EXPECT_GT(text_rec_table_cap(state), 0u);
     arc_state_destroy(state);
 }
@@ -278,6 +285,7 @@ TEST(Coverage, SlotGenerationWrapsToOne) {
     TextRecId b = text_rec_alloc(state, 16);
     ASSERT_TRUE(text_rec_free(state, a));
     ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_TRUE(text_rec_compact(state));
     ASSERT_GT(state->table.free, 0u);
     TextRec* rec = (TextRec*)state->table.arena->ptr;
     TextRecId x = text_rec_alloc(state, 16);
@@ -289,6 +297,7 @@ TEST(Coverage, SlotGenerationWrapsToOne) {
     EXPECT_EQ(c.v, slot);
     ASSERT_TRUE(text_rec_free(state, x));
     ASSERT_TRUE(text_rec_free(state, c));
+    ASSERT_TRUE(text_rec_compact(state));
     EXPECT_EQ(rec[slot].gen, 1u);
     arc_state_destroy(state);
 }
@@ -448,6 +457,7 @@ TEST(Coverage, InvariantsDetectBrokenFreeList) {
     TextRecId b = text_rec_alloc(state, 16);
     ASSERT_TRUE(text_rec_free(state, a));
     ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_TRUE(text_rec_compact(state));
     ASSERT_GT(state->table.free, 0u);
     TextRec* rec = (TextRec*)state->table.arena->ptr;
     U32 head = state->table.free_head;
@@ -476,6 +486,29 @@ TEST(Coverage, InvariantsDetectDeadTreeIndex) {
     arc_state_destroy(state);
 }
 
+TEST(Coverage, InvariantsDetectBrokenStats) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 32)));
+    U32 free_blocks = state->table.free_blocks;
+    state->table.free_blocks = free_blocks + 1u;
+    expect_broken(state, "block stats");
+    state->table.free_blocks = free_blocks;
+    U32 live_blocks = state->table.live_blocks;
+    state->table.live_blocks = live_blocks + 1u;
+    expect_broken(state, "block stats");
+    state->table.live_blocks = live_blocks;
+    U64 used_bytes = state->table.used_bytes;
+    state->table.used_bytes = used_bytes + 1u;
+    expect_broken(state, "byte stats");
+    state->table.used_bytes = used_bytes;
+    U64 unused_bytes = state->table.unused_bytes;
+    state->table.unused_bytes = unused_bytes + 1u;
+    expect_broken(state, "byte stats");
+    state->table.unused_bytes = unused_bytes;
+    arc_state_destroy(state);
+}
+
 TEST(Coverage, DebugSlowTrapsOnBrokenTree) {
     reset_hooks();
     ASSERT_DEATH({
@@ -492,6 +525,7 @@ TEST(Coverage, StaleAndDeadRecordIdsAreRejected) {
     TextRecId b = text_rec_alloc(state, 16);
     ASSERT_TRUE(text_rec_free(state, a));
     ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_TRUE(text_rec_compact(state));
     EXPECT_EQ(text_rec_size(state, b), 0u);
     TextRecId c = text_rec_alloc(state, 16);
     ASSERT_FALSE(text_rec_is_none(c));
@@ -532,15 +566,12 @@ TEST(Coverage, CompactStepWalksPastAdjacentZeroRecords) {
     ASSERT_FALSE(text_rec_is_none(a));
     ASSERT_FALSE(text_rec_is_none(b));
     ASSERT_FALSE(text_rec_is_none(c));
-    TextRec* rec = (TextRec*)state->table.arena->ptr;
-    rec[a.v].refcount = 0;
-    rec[b.v].refcount = 0;
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_free(state, b));
     ASSERT_TRUE(text_rec_compact_step(state));
-    EXPECT_EQ(text_rec_off(state, a), 0u);
-    EXPECT_EQ(text_rec_off(state, c), 8u);
-    rec[a.v].refcount = 0;
-    rec[b.v].refcount = 0;
-    rec[c.v].refcount = 1;
+    EXPECT_EQ(text_rec_refcount(state, a), 0u);
+    EXPECT_EQ(text_rec_refcount(state, b), 0u);
+    EXPECT_EQ(text_rec_off(state, c), 16u);
     arc_state_destroy(state);
 }
 

@@ -18,6 +18,16 @@ static void check_table(ArcState* state) {
     EXPECT_TRUE(text_rec_check_invariants(state, err, 80)) << err;
 }
 
+static void check_bytes(ArcState* state, U64 used, U64 unused, U32 free_blocks, U32 live_blocks) {
+    TextRecStats stats{};
+    ASSERT_TRUE(text_rec_stats(state, &stats));
+    EXPECT_EQ(stats.used_bytes, used);
+    EXPECT_EQ(stats.unused_bytes, unused);
+    EXPECT_EQ(stats.free_blocks, free_blocks);
+    EXPECT_EQ(stats.live_blocks, live_blocks);
+    EXPECT_EQ(stats.used_bytes + stats.unused_bytes, textdoc_doc_store_size(state));
+}
+
 static U32 walk_count(ArcState* state) {
     U32 n = 0;
     TextRecId id = text_rec_iter_first(state);
@@ -50,6 +60,7 @@ TEST(DocStore, CreateStartsWithWildBlock) {
     EXPECT_EQ(text_rec_refcount(state, wild), 0u);
     EXPECT_EQ(text_rec_off(state, wild), 0u);
     EXPECT_EQ(text_rec_size(state, wild), 4096u);
+    check_bytes(state, 0u, 4096u, 1u, 0u);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -118,6 +129,7 @@ TEST(TextRec, AllocSplitsWildAndKeepsRemainderUsed) {
     TextRecId wild = text_rec_rightmost(state);
     EXPECT_EQ(text_rec_refcount(state, wild), 0u);
     EXPECT_EQ(text_rec_off(state, wild), 100u);
+    check_bytes(state, 100u, 3996u, 1u, 1u);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -162,17 +174,28 @@ TEST(TextRec, FreeLeavesZeroRefcountRecordUsed) {
     arc_state_destroy(state);
 }
 
-TEST(TextRec, FreeMergesAdjacentZeroRecords) {
+TEST(TextRec, FreeOnlyReducesRefcountAndLeavesAdjacentZeros) {
     ArcState* state = fresh();
     TextRecId a = text_rec_alloc(state, 40);
     TextRecId b = text_rec_alloc(state, 40);
     ASSERT_TRUE(text_rec_free(state, a));
     ASSERT_TRUE(text_rec_free(state, b));
-    EXPECT_EQ(text_rec_table_used(state), 1u);
-    EXPECT_EQ(text_rec_table_free(state), 2u);
-    TextRecId wild = text_rec_leftmost(state);
-    EXPECT_EQ(text_rec_refcount(state, wild), 0u);
-    EXPECT_EQ(text_rec_size(state, wild), textdoc_doc_store_size(state));
+    EXPECT_EQ(text_rec_refcount(state, a), 0u);
+    EXPECT_EQ(text_rec_refcount(state, b), 0u);
+    EXPECT_EQ(text_rec_table_used(state), 3u);
+    EXPECT_EQ(text_rec_table_free(state), 0u);
+    check_bytes(state, 0u, 4096u, 3u, 0u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, FreeRejectsDoubleFree) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 40);
+    ASSERT_TRUE(text_rec_free(state, a));
+    EXPECT_FALSE(text_rec_free(state, a));
+    EXPECT_EQ(text_rec_refcount(state, a), 0u);
+    check_bytes(state, 0u, 4096u, 2u, 0u);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -188,10 +211,11 @@ TEST(TextRec, FreeDoesNotMergeAcrossLiveRecord) {
     EXPECT_EQ(text_rec_refcount(state, b), 1u);
     EXPECT_EQ(text_rec_off(state, a), 0u);
     EXPECT_EQ(text_rec_off(state, b), 16u);
-    EXPECT_EQ(text_rec_table_used(state), 3u);
-    EXPECT_EQ(text_rec_table_free(state), 1u);
+    EXPECT_EQ(text_rec_table_used(state), 4u);
+    EXPECT_EQ(text_rec_table_free(state), 0u);
     EXPECT_EQ(text_rec_refcount(state, text_rec_rightmost(state)), 0u);
-    EXPECT_EQ(text_rec_off(state, text_rec_rightmost(state)), 32u);
+    EXPECT_EQ(text_rec_off(state, text_rec_rightmost(state)), 48u);
+    check_bytes(state, 16u, 4080u, 3u, 1u);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -205,7 +229,8 @@ TEST(TextRec, RetainKeepsRecordUntilLastFree) {
     EXPECT_EQ(text_rec_refcount(state, a), 1u);
     ASSERT_TRUE(text_rec_free(state, a));
     EXPECT_EQ(text_rec_refcount(state, a), 0u);
-    EXPECT_EQ(text_rec_table_used(state), 1u);
+    EXPECT_EQ(text_rec_table_used(state), 2u);
+    check_bytes(state, 0u, 4096u, 2u, 0u);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -271,6 +296,7 @@ TEST(TextRec, FullCompactPacksLiveRecordsAndWild) {
     EXPECT_EQ(text_rec_refcount(state, wild), 0u);
     EXPECT_EQ(text_rec_off(state, wild), 16u);
     EXPECT_EQ(text_rec_table_used(state), 3u);
+    check_bytes(state, 16u, textdoc_doc_store_size(state) - 16u, 1u, 2u);
     char out_a[8];
     char out_c[8];
     ASSERT_EQ(text_rec_read(state, a, 0, out_a, 8), 8u);
@@ -410,6 +436,7 @@ TEST(TextRec, AllocAlwaysTakesFromWildBlock) {
     EXPECT_EQ(text_rec_off(state, b), 50u);
     EXPECT_EQ(text_rec_off(state, c), 100u);
     EXPECT_EQ(text_rec_off(state, text_rec_rightmost(state)), 150u);
+    check_bytes(state, 100u, 3996u, 2u, 2u);
     check_table(state);
     arc_state_destroy(state);
 }
