@@ -42,8 +42,8 @@ static bool doc_table_grow(TextDocTable* table, U32 need) {
     U64 old = table->arena->cap;
     if (!text_store_probe_alloc(target - old)) return false;
     if (pe::ecs_arena_resize(table->arena, target) != pe::Status::Ok) return false;
-    if (!text_store_commit_pages(table->arena->ptr, old, table->arena->cap - old)) return false;
     table->arena->used = table->arena->cap;
+    if (!text_store_commit_pages(table->arena->ptr, old, table->arena->cap - old)) return false;
     table->cap = (U32)(table->arena->cap / sizeof(TextDocRootRec));
     return true;
 }
@@ -265,64 +265,53 @@ U32 text_doc_root_table_free(ArcState* state) {
     return free;
 }
 
-bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap) {
-    if (state == nullptr || state->doc_table.arena == nullptr || state->root_table.arena == nullptr) {
+static bool doc_arena_ok(const TextDocTable* table, char* err, U32 err_cap) {
+    if (table->arena == nullptr || table->arena->ptr == nullptr) {
+        err_set(err, err_cap, "doc arena");
+        return false;
+    }
+    if (table->arena->fd < 0 || table->arena->cap < 4096u || (table->arena->cap & 4095u) != 0 || table->arena->used != table->arena->cap) {
+        err_set(err, err_cap, "doc arena");
+        return false;
+    }
+    if (table->cap == 0 || table->cap > (U32)(table->arena->cap / sizeof(TextDocRootRec)) || table->slots == 0 || table->slots > table->cap) {
+        err_set(err, err_cap, "doc cap");
+        return false;
+    }
+    return true;
+}
+
+bool text_doc_table_check_invariants(ArcState* state, char* err, U32 err_cap) {
+    if (err != nullptr && err_cap != 0) err[0] = 0;
+    if (state == nullptr) {
         err_set(err, err_cap, "null");
         return false;
     }
     const TextDocTable* docs_table = &state->doc_table;
-    const TextDocRootTable* roots_table = &state->root_table;
-    if (docs_table->slots == 0 || roots_table->slots == 0) {
-        err_set(err, err_cap, "reserved");
-        return false;
-    }
+    if (!doc_arena_ok(docs_table, err, err_cap)) return false;
     const TextDocRootRec* rec = docs(docs_table);
-    if (rec[0].gen != 0 || rec[0].live != 0) {
+    if (rec[0].gen != 0 || rec[0].live != 0 || rec[0].versions != 0 || rec[0].root != text_doc_none_index() || rec[0].next_free != text_doc_none_index()) {
         err_set(err, err_cap, "doc reserved");
-        return false;
-    }
-    if (text_doc_root_gen(roots_table, 0) != 0 || text_doc_root_slot_version(roots_table, 0) != 0) {
-        err_set(err, err_cap, "root reserved");
         return false;
     }
     U32 live_docs = 0;
     U32 free_docs = 0;
-    U32 live_roots = 0;
     for (U32 i = 1; i < docs_table->slots; i++) {
         if (rec[i].live != 0) {
             live_docs += 1u;
-            if (rec[i].gen == 0 || rec[i].versions == 0 || !text_doc_root_live(roots_table, rec[i].root)) {
+            if (rec[i].gen == 0 || rec[i].versions == 0 || rec[i].root == text_doc_none_index() || rec[i].root == text_doc_reserved_index() || rec[i].next_free != text_doc_none_index()) {
                 err_set(err, err_cap, "doc live");
                 return false;
             }
-            U32 cur = rec[i].root;
-            U32 seen = 0;
-            U32 newest = text_doc_root_version(roots_table, cur);
-            do {
-                if (text_doc_root_gen(roots_table, cur) == 0) {
-                    err_set(err, err_cap, "root live");
-                    return false;
-                }
-                U32 next = text_doc_root_next(roots_table, cur);
-                U32 prev = text_doc_root_prev(roots_table, cur);
-                if (text_doc_root_prev(roots_table, next) != cur || text_doc_root_next(roots_table, prev) != cur) {
-                    err_set(err, err_cap, "root links");
-                    return false;
-                }
-                if (text_doc_root_version(roots_table, cur) > newest) {
-                    err_set(err, err_cap, "root version");
-                    return false;
-                }
-                live_roots += 1u;
-                seen += 1u;
-                cur = prev;
-            } while (cur != rec[i].root && seen <= rec[i].versions);
-            if (seen != rec[i].versions) {
-                err_set(err, err_cap, "root circle");
+        } else if (rec[i].gen != 0) {
+            free_docs += 1u;
+            if (rec[i].versions != 0 || rec[i].root != text_doc_none_index()) {
+                err_set(err, err_cap, "doc free");
                 return false;
             }
-        } else {
-            if (rec[i].gen != 0) free_docs += 1u;
+        } else if (rec[i].versions != 0 || rec[i].root != text_doc_none_index() || rec[i].next_free != text_doc_none_index()) {
+            err_set(err, err_cap, "doc retired");
+            return false;
         }
     }
     U32 free_walk = 0;
@@ -339,29 +328,84 @@ bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap) {
         }
         head = rec[head].next_free;
     }
-    U32 root_free_walk = 0;
-    head = roots_table->free_head;
-    while (head != text_doc_none_index()) {
-        if (head == 0 || head >= roots_table->slots || text_doc_root_live(roots_table, head) || text_doc_root_gen(roots_table, head) == 0) {
-            err_set(err, err_cap, "root free list");
-            return false;
-        }
-        root_free_walk += 1u;
-        if (root_free_walk > roots_table->slots) {
-            err_set(err, err_cap, "root free cycle");
-            return false;
-        }
-        head = text_doc_root_next_free(roots_table, head);
-    }
     if (live_docs != docs_table->used || free_walk != docs_table->free || free_docs != docs_table->free) {
         err_set(err, err_cap, "doc stats");
         return false;
     }
-    if (live_roots != roots_table->used || root_free_walk != roots_table->free) {
+    return true;
+}
+
+bool text_doc_root_table_check_invariants(ArcState* state, char* err, U32 err_cap) {
+    if (state == nullptr) {
+        if (err != nullptr && err_cap != 0) err[0] = 0;
+        err_set(err, err_cap, "null");
+        return false;
+    }
+    return text_doc_root_table_invariants(&state->root_table, err, err_cap);
+}
+
+bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap) {
+    if (err != nullptr && err_cap != 0) err[0] = 0;
+    if (state == nullptr || state->doc_table.arena == nullptr || state->root_table.arena == nullptr) {
+        err_set(err, err_cap, "null");
+        return false;
+    }
+    if (state->doc_table.slots == 0 || state->root_table.slots == 0) {
+        err_set(err, err_cap, "reserved");
+        return false;
+    }
+    if (!text_doc_table_check_invariants(state, err, err_cap)) return false;
+    if (state->root_table.arena->ptr == nullptr || state->root_table.cap == 0 || state->root_table.slots > state->root_table.cap) {
+        return text_doc_root_table_invariants(&state->root_table, err, err_cap);
+    }
+    const TextDocRootRec* rec = docs(&state->doc_table);
+    U32 live_roots = 0;
+    for (U32 i = 1; i < state->doc_table.slots; i++) {
+        if (rec[i].live == 0) continue;
+        if (!text_doc_root_live(&state->root_table, rec[i].root)) {
+            err_set(err, err_cap, "doc live");
+            return false;
+        }
+        if (text_doc_root_version(&state->root_table, rec[i].root) != rec[i].versions) {
+            err_set(err, err_cap, "doc version");
+            return false;
+        }
+        U32 current = rec[i].root;
+        U32 cur = current;
+        for (U32 seen = 0; seen < rec[i].versions; seen++) {
+            if (!text_doc_root_live(&state->root_table, cur)) {
+                err_set(err, err_cap, "doc live");
+                return false;
+            }
+            for (U32 j = 1; j < i; j++) {
+                if (rec[j].live == 0) continue;
+                U32 other = rec[j].root;
+                U32 walk = other;
+                for (U32 steps = 0; steps < rec[j].versions; steps++) {
+                    if (walk == cur) {
+                        err_set(err, err_cap, "root owner");
+                        return false;
+                    }
+                    walk = text_doc_root_prev(&state->root_table, walk);
+                }
+            }
+            live_roots += 1u;
+            cur = text_doc_root_prev(&state->root_table, cur);
+            if (seen + 1u < rec[i].versions && cur == current) {
+                err_set(err, err_cap, "root circle");
+                return false;
+            }
+        }
+        if (cur != current) {
+            err_set(err, err_cap, "root circle");
+            return false;
+        }
+    }
+    if (live_roots != state->root_table.used) {
         err_set(err, err_cap, "root stats");
         return false;
     }
-    return true;
+    return text_doc_root_table_invariants(&state->root_table, err, err_cap);
 }
 
 void text_doc_debug_check(ArcState* state, const char* when) {

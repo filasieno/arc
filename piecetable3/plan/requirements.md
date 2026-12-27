@@ -192,6 +192,8 @@ The root contains everything required to access one document version and is mana
 
 Generation 0 is reserved as an invalid id. Slot 0 stays free and is never added to the free list. A free root is tagged by version 0, because LSP version 0 does not exist. The root record size is a power of two so later fields can be added in place.
 
+`TextDocTable` and `TextDocRootTable` each have invariant checks. The checks cover arena geometry, reserved slot 0, live and free record fields, free-list membership, generation, version circles, and used/free counts. A live document version count equals the number of roots in its circle, the document version equals the pointed root version, and walking exactly that many previous roots returns to the current root. A combined check also requires every live root to belong to exactly one document. `TEXTDOC_DEBUG_SLOW` runs the combined check on public entry and exit.
+
 ## Non-goals for this first version
 
 - Replacing the running `textdoc/` server

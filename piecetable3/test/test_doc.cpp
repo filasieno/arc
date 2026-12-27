@@ -18,8 +18,15 @@ static ArcState* fresh() {
 
 static void check_docs(ArcState* state) {
     char err[80];
-    err[0] = 0;
+    err[0] = 'x';
+    EXPECT_TRUE(text_doc_table_check_invariants(state, err, 80)) << err;
+    EXPECT_STREQ(err, "");
+    err[0] = 'x';
+    EXPECT_TRUE(text_doc_root_table_check_invariants(state, err, 80)) << err;
+    EXPECT_STREQ(err, "");
+    err[0] = 'x';
     EXPECT_TRUE(text_doc_check_invariants(state, err, 80)) << err;
+    EXPECT_STREQ(err, "");
 }
 
 TEST(TextDoc, CreateStartsBothTablesAt4KExtent) {
@@ -153,6 +160,28 @@ TEST(TextDoc, AddVersionBuildsCircularPreviousList) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, VersionCountEqualsRootCountAndWalkReturns) {
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    EXPECT_EQ(text_doc_versions(state, id), 3u);
+    EXPECT_EQ(text_doc_version(state, id), text_doc_versions(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 current = docs[id.v].root;
+    EXPECT_EQ(text_doc_root_version(&state->root_table, current), text_doc_version(state, id));
+    U32 cur = current;
+    U32 seen = 0;
+    do {
+        seen += 1u;
+        cur = text_doc_root_prev(&state->root_table, cur);
+    } while (cur != current && seen < text_doc_versions(state, id));
+    EXPECT_EQ(seen, 3u);
+    EXPECT_EQ(cur, current);
+    check_docs(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, FreeReleasesEveryVersionRoot) {
     ArcState* state = fresh();
     TextDocId id = text_doc_alloc(state);
@@ -173,6 +202,15 @@ TEST(TextDoc, FreeRootIsTaggedByVersionZero) {
     ASSERT_TRUE(text_doc_free(state, id));
     EXPECT_FALSE(text_doc_root_live(&state->root_table, root));
     EXPECT_EQ(text_doc_root_version(&state->root_table, root), 0u);
+    check_docs(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CheckInvariantsAcceptHealthyTables) {
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_doc_add_version(state, id));
     check_docs(state);
     arc_state_destroy(state);
 }

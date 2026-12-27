@@ -336,9 +336,11 @@ TEST(TextDocCoverage, AddVersionRejectsMaxVersion) {
     TextDocId id = text_doc_alloc(state);
     TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
     TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    piecetable3_test_skip_doc_check = 1;
     roots[docs[id.v].root].version = 0xffffffffu;
     EXPECT_FALSE(text_doc_add_version(state, id));
     roots[docs[id.v].root].version = 1;
+    reset_hooks();
     arc_state_destroy(state);
 }
 
@@ -642,7 +644,7 @@ TEST(TextDocCoverage, InvariantsRejectVersionCountMismatch) {
     ASSERT_TRUE(text_doc_add_version(state, id));
     TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
     docs[id.v].versions = 1;
-    expect_broken(state, "root circle");
+    expect_broken(state, "doc version");
     docs[id.v].versions = 2;
     arc_state_destroy(state);
 }
@@ -952,7 +954,7 @@ TEST(TextDocCoverage, InvariantsRejectBrokenNextPrevLinks) {
     U32 next = roots[root].next;
     U32 prev = roots[next].prev;
     roots[next].prev = next;
-    expect_broken(state, "root links");
+    expect_broken(state, "root circle");
     roots[next].prev = prev;
     arc_state_destroy(state);
 }
@@ -967,7 +969,7 @@ TEST(TextDocCoverage, InvariantsRejectBrokenPrevLinks) {
     U32 root = docs[id.v].root;
     U32 prev = roots[root].prev;
     roots[root].prev = root;
-    expect_broken(state, "root links");
+    expect_broken(state, "root circle");
     roots[root].prev = prev;
     arc_state_destroy(state);
 }
@@ -980,7 +982,7 @@ TEST(TextDocCoverage, InvariantsRejectShortVersionWalk) {
     ASSERT_TRUE(text_doc_add_version(state, id));
     TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
     docs[id.v].versions = 1;
-    expect_broken(state, "root circle");
+    expect_broken(state, "doc version");
     docs[id.v].versions = 3;
     arc_state_destroy(state);
 }
@@ -1052,8 +1054,12 @@ TEST(TextDocCoverage, InvariantsRejectLiveRootOnFreeList) {
     ASSERT_TRUE(text_doc_free(state, id));
     TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
     roots[root].version = 1;
+    roots[root].prev = root;
+    roots[root].next = root;
     expect_broken(state, "root free list");
     roots[root].version = 0;
+    roots[root].prev = text_doc_none_index();
+    roots[root].next = text_doc_none_index();
     arc_state_destroy(state);
 }
 
@@ -1102,10 +1108,15 @@ TEST(TextDocCoverage, InvariantsRejectFreeDocCountMismatch) {
     ASSERT_FALSE(text_doc_is_none(b));
     ASSERT_TRUE(text_doc_free(state, a));
     TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root_b = docs[b.v].root;
     docs[b.v].live = 0;
+    docs[b.v].versions = 0;
+    docs[b.v].root = text_doc_none_index();
     state->doc_table.used = 0;
     expect_broken(state, "doc stats");
     docs[b.v].live = 1;
+    docs[b.v].versions = 1;
+    docs[b.v].root = root_b;
     state->doc_table.used = 1;
     arc_state_destroy(state);
 }
@@ -1119,4 +1130,822 @@ TEST(TextDocCoverage, InvariantsRejectRootFreeCountMismatch) {
     expect_broken(state, "root stats");
     state->root_table.free = 1;
     arc_state_destroy(state);
+}
+
+static void expect_doc_table_broken(ArcState* state, const char* msg) {
+    char err[80];
+    err[0] = 0;
+    EXPECT_FALSE(text_doc_table_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, msg);
+}
+
+static void expect_root_table_broken(ArcState* state, const char* msg) {
+    char err[80];
+    err[0] = 0;
+    EXPECT_FALSE(text_doc_root_table_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, msg);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectNullState) {
+    reset_hooks();
+    char err[8];
+    err[0] = 0;
+    EXPECT_FALSE(text_doc_table_check_invariants(nullptr, err, 8));
+    EXPECT_STREQ(err, "null");
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectNullState) {
+    reset_hooks();
+    char err[8];
+    err[0] = 0;
+    EXPECT_FALSE(text_doc_root_table_check_invariants(nullptr, err, 8));
+    EXPECT_STREQ(err, "null");
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectBadArenaFd) {
+    reset_hooks();
+    ArcState* state = fresh();
+    I32 fd = state->docs.fd;
+    state->docs.fd = -1;
+    expect_doc_table_broken(state, "doc arena");
+    state->docs.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectBadArenaFd) {
+    reset_hooks();
+    ArcState* state = fresh();
+    I32 fd = state->roots.fd;
+    state->roots.fd = -1;
+    expect_root_table_broken(state, "root arena");
+    state->roots.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectCapMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 cap = state->doc_table.cap;
+    state->doc_table.cap = (U32)(state->docs.cap / sizeof(TextDocRootRec)) + 1u;
+    expect_doc_table_broken(state, "doc cap");
+    state->doc_table.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectCapMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 cap = state->root_table.cap;
+    state->root_table.cap = (U32)(state->roots.cap / sizeof(TextDocRoot)) + 1u;
+    expect_root_table_broken(state, "root cap");
+    state->root_table.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectSlotsPastCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 slots = state->doc_table.slots;
+    state->doc_table.slots = state->doc_table.cap + 1u;
+    expect_doc_table_broken(state, "doc cap");
+    state->doc_table.slots = slots;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectSlotsPastCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 slots = state->root_table.slots;
+    state->root_table.slots = state->root_table.cap + 1u;
+    expect_root_table_broken(state, "root cap");
+    state->root_table.slots = slots;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectReservedNextFree) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[0].next_free = 1;
+    expect_doc_table_broken(state, "doc reserved");
+    docs[0].next_free = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectReservedNextFree) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[0].next_free = 1;
+    expect_root_table_broken(state, "root reserved");
+    roots[0].next_free = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectLiveNextFree) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[id.v].next_free = id.v;
+    expect_doc_table_broken(state, "doc live");
+    docs[id.v].next_free = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectUnclearedFreeRecord) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[id.v].versions = 1;
+    expect_doc_table_broken(state, "doc free");
+    docs[id.v].versions = 0;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectRetiredLeftoverRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId first = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, first));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[first.v].gen = 0xffffffffu;
+    TextDocId wrapped = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, wrapped));
+    docs[first.v].root = 1;
+    expect_doc_table_broken(state, "doc retired");
+    docs[first.v].root = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectLiveNextFree) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[docs[id.v].root].next_free = docs[id.v].root;
+    expect_root_table_broken(state, "root live");
+    roots[docs[id.v].root].next_free = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectLinkedFreeRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    ASSERT_TRUE(text_doc_free(state, id));
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[root].prev = root;
+    expect_root_table_broken(state, "root free");
+    roots[root].prev = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectRetiredLeftoverLink) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[root].gen = 0xffffffffu;
+    ASSERT_TRUE(text_doc_free(state, id));
+    roots[root].next = root;
+    expect_root_table_broken(state, "root retired");
+    roots[root].next = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectVersionCircleThatClosesEarly) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    roots[root].version = 2;
+    expect_root_table_broken(state, "root version");
+    roots[root].version = 1;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectVersionGap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 prev = roots[root].prev;
+    roots[prev].version = 3;
+    expect_root_table_broken(state, "root version");
+    roots[prev].version = 1;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectCurrentRootThatIsNotNewest) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 newest = docs[id.v].root;
+    docs[id.v].root = roots[newest].prev;
+    expect_broken(state, "doc version");
+    docs[id.v].root = newest;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectSharedRootCircle) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId a = text_doc_alloc(state);
+    TextDocId b = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root_b = docs[b.v].root;
+    docs[b.v].root = docs[a.v].root;
+    expect_broken(state, "root owner");
+    docs[b.v].root = root_b;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectOrphanLiveRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    U32 orphan = text_doc_root_alloc(&state->root_table, 1);
+    ASSERT_NE(orphan, text_doc_none_index());
+    expect_broken(state, "root stats");
+    ASSERT_TRUE(text_doc_root_free(&state->root_table, orphan));
+    ASSERT_TRUE(text_doc_live(state, id));
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectOpenCircle) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 next = roots[root].next;
+    roots[root].next = root;
+    roots[root].prev = root;
+    expect_root_table_broken(state, "root circle");
+    roots[root].next = next;
+    roots[root].prev = next;
+    roots[next].next = root;
+    roots[next].prev = root;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectNullRootPointer) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U8* ptr = state->roots.ptr;
+    state->roots.ptr = nullptr;
+    expect_broken(state, "root arena");
+    state->roots.ptr = ptr;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectZeroRootCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 cap = state->root_table.cap;
+    state->root_table.cap = 0;
+    expect_broken(state, "root cap");
+    state->root_table.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectRootSlotsPastCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 slots = state->root_table.slots;
+    state->root_table.slots = state->root_table.cap + 1u;
+    expect_broken(state, "root cap");
+    state->root_table.slots = slots;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectCircleShorterThanVersionCount) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 current = docs[id.v].root;
+    U32 mid = roots[current].prev;
+    U32 oldest = roots[mid].prev;
+    roots[current].prev = mid;
+    roots[mid].next = current;
+    roots[mid].prev = current;
+    roots[current].next = mid;
+    expect_broken(state, "root circle");
+    roots[current].prev = mid;
+    roots[current].next = oldest;
+    roots[mid].prev = oldest;
+    roots[mid].next = current;
+    roots[oldest].prev = current;
+    roots[oldest].next = mid;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectWalkThatMissesCurrentRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 newest = docs[id.v].root;
+    U32 mid = roots[newest].prev;
+    docs[id.v].root = mid;
+    docs[id.v].versions = 2;
+    expect_broken(state, "root circle");
+    docs[id.v].root = newest;
+    docs[id.v].versions = 3;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, CombinedInvariantsRejectDeadRootDuringVersionWalk) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 current = docs[id.v].root;
+    U32 prev = roots[current].prev;
+    roots[prev].version = 0;
+    expect_broken(state, "doc live");
+    roots[prev].version = 1;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectNullArena) {
+    reset_hooks();
+    ArcState* state = fresh();
+    pe::EcsArena* arena = state->doc_table.arena;
+    state->doc_table.arena = nullptr;
+    expect_doc_table_broken(state, "doc arena");
+    state->doc_table.arena = arena;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectNullArenaPointer) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U8* ptr = state->docs.ptr;
+    state->docs.ptr = nullptr;
+    expect_doc_table_broken(state, "doc arena");
+    state->docs.ptr = ptr;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectSmallArenaCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 cap = state->docs.cap;
+    state->docs.cap = 2048;
+    expect_doc_table_broken(state, "doc arena");
+    state->docs.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectUnalignedArenaCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 cap = state->docs.cap;
+    state->docs.cap = 4097;
+    expect_doc_table_broken(state, "doc arena");
+    state->docs.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectArenaUsedMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 used = state->docs.used;
+    state->docs.used = 0;
+    expect_doc_table_broken(state, "doc arena");
+    state->docs.used = used;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectZeroCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 cap = state->doc_table.cap;
+    state->doc_table.cap = 0;
+    expect_doc_table_broken(state, "doc cap");
+    state->doc_table.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectZeroSlots) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 slots = state->doc_table.slots;
+    state->doc_table.slots = 0;
+    expect_doc_table_broken(state, "doc cap");
+    state->doc_table.slots = slots;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectReservedVersions) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[0].versions = 1;
+    expect_doc_table_broken(state, "doc reserved");
+    docs[0].versions = 0;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectReservedRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[0].root = 1;
+    expect_doc_table_broken(state, "doc reserved");
+    docs[0].root = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectLiveNoneRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    docs[id.v].root = text_doc_none_index();
+    expect_doc_table_broken(state, "doc live");
+    docs[id.v].root = root;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectLiveReservedRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    docs[id.v].root = text_doc_reserved_index();
+    expect_doc_table_broken(state, "doc live");
+    docs[id.v].root = root;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectFreeRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[id.v].root = 1;
+    expect_doc_table_broken(state, "doc free");
+    docs[id.v].root = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectRetiredVersions) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId first = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, first));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[first.v].gen = 0xffffffffu;
+    TextDocId wrapped = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, wrapped));
+    docs[first.v].versions = 1;
+    expect_doc_table_broken(state, "doc retired");
+    docs[first.v].versions = 0;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectRetiredNextFree) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId first = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, first));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    docs[first.v].gen = 0xffffffffu;
+    TextDocId wrapped = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_free(state, wrapped));
+    docs[first.v].next_free = 1;
+    expect_doc_table_broken(state, "doc retired");
+    docs[first.v].next_free = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectNullErrorBuffer) {
+    reset_hooks();
+    ArcState* state = fresh();
+    I32 fd = state->docs.fd;
+    state->docs.fd = -1;
+    EXPECT_FALSE(text_doc_table_check_invariants(state, nullptr, 8));
+    state->docs.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, DocTableInvariantsRejectZeroErrorCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    char err[8];
+    err[0] = 'x';
+    I32 fd = state->docs.fd;
+    state->docs.fd = -1;
+    EXPECT_FALSE(text_doc_table_check_invariants(state, err, 0));
+    EXPECT_EQ(err[0], 'x');
+    state->docs.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectNullArena) {
+    reset_hooks();
+    ArcState* state = fresh();
+    pe::EcsArena* arena = state->root_table.arena;
+    state->root_table.arena = nullptr;
+    expect_root_table_broken(state, "root arena");
+    state->root_table.arena = arena;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectSmallArenaCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 cap = state->roots.cap;
+    state->roots.cap = 2048;
+    expect_root_table_broken(state, "root arena");
+    state->roots.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectUnalignedArenaCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 cap = state->roots.cap;
+    state->roots.cap = 4097;
+    expect_root_table_broken(state, "root arena");
+    state->roots.cap = cap;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectArenaUsedMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 used = state->roots.used;
+    state->roots.used = 0;
+    expect_root_table_broken(state, "root arena");
+    state->roots.used = used;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectZeroSlots) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 slots = state->root_table.slots;
+    state->root_table.slots = 0;
+    expect_root_table_broken(state, "root cap");
+    state->root_table.slots = slots;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectPrevPastSlots) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 prev = roots[root].prev;
+    roots[root].prev = state->root_table.slots;
+    expect_root_table_broken(state, "root links");
+    roots[root].prev = prev;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectNextPastSlots) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 next = roots[root].next;
+    roots[root].next = state->root_table.slots;
+    expect_root_table_broken(state, "root links");
+    roots[root].next = next;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectPrevFreeRoot) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 prev = roots[root].prev;
+    roots[root].prev = text_doc_reserved_index();
+    expect_root_table_broken(state, "root links");
+    roots[root].prev = prev;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectBrokenPrevNextLink) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 prev = roots[root].prev;
+    U32 next = roots[prev].next;
+    roots[prev].next = prev;
+    expect_root_table_broken(state, "root links");
+    roots[prev].next = next;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectFreeNextLink) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    ASSERT_TRUE(text_doc_free(state, id));
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[root].next = root;
+    expect_root_table_broken(state, "root free");
+    roots[root].next = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectRetiredPrevLink) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[root].gen = 0xffffffffu;
+    ASSERT_TRUE(text_doc_free(state, id));
+    roots[root].prev = root;
+    expect_root_table_broken(state, "root retired");
+    roots[root].prev = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectRetiredNextFree) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    U32 root = docs[id.v].root;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    roots[root].gen = 0xffffffffu;
+    ASSERT_TRUE(text_doc_free(state, id));
+    roots[root].next_free = root;
+    expect_root_table_broken(state, "root retired");
+    roots[root].next_free = text_doc_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectCircleWalkPastSlots) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId a = text_doc_alloc(state);
+    TextDocId b = text_doc_alloc(state);
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root_a = docs[a.v].root;
+    U32 root_b = docs[b.v].root;
+    U32 next_a = roots[root_a].next;
+    roots[root_a].next = root_b;
+    roots[root_b].next = root_b;
+    expect_root_table_broken(state, "root circle");
+    roots[root_a].next = next_a;
+    roots[root_b].next = root_b;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectVersionWalkThatMissesNewest) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 newest = docs[id.v].root;
+    U32 mid = roots[newest].prev;
+    roots[newest].version = 2;
+    roots[mid].version = 1;
+    expect_root_table_broken(state, "root version");
+    roots[newest].version = 3;
+    roots[mid].version = 2;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectLiveCountMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    state->root_table.used = 1;
+    expect_root_table_broken(state, "root stats");
+    state->root_table.used = 0;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectFreeRecordCountMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    U32 root = ((TextDocRootRec*)state->docs.ptr)[id.v].root;
+    ASSERT_TRUE(text_doc_free(state, id));
+    state->root_table.free = 0;
+    state->root_table.free_head = text_doc_none_index();
+    expect_root_table_broken(state, "root stats");
+    state->root_table.free = 1;
+    state->root_table.free_head = root;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectNullErrorBuffer) {
+    reset_hooks();
+    ArcState* state = fresh();
+    I32 fd = state->roots.fd;
+    state->roots.fd = -1;
+    EXPECT_FALSE(text_doc_root_table_check_invariants(state, nullptr, 8));
+    state->roots.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectZeroErrorCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    char err[8];
+    err[0] = 'x';
+    I32 fd = state->roots.fd;
+    state->roots.fd = -1;
+    EXPECT_FALSE(text_doc_root_table_check_invariants(state, err, 0));
+    EXPECT_EQ(err[0], 'x');
+    state->roots.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableInvariantsTruncateErrorText) {
+    reset_hooks();
+    ArcState* state = fresh();
+    char err[2];
+    err[0] = 0;
+    I32 fd = state->roots.fd;
+    state->roots.fd = -1;
+    EXPECT_FALSE(text_doc_root_table_check_invariants(state, err, 2));
+    EXPECT_EQ(err[1], 0);
+    state->roots.fd = fd;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableCheckRejectsNullStateWithNullErrorBuffer) {
+    reset_hooks();
+    EXPECT_FALSE(text_doc_root_table_check_invariants(nullptr, nullptr, 8));
+}
+
+TEST(TextDocCoverage, RootTableInvariantsRejectPrevNextMismatch) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextDocId id = text_doc_alloc(state);
+    ASSERT_TRUE(text_doc_add_version(state, id));
+    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
+    TextDocRoot* roots = (TextDocRoot*)state->roots.ptr;
+    U32 root = docs[id.v].root;
+    U32 prev = roots[root].prev;
+    roots[root].prev = root;
+    expect_root_table_broken(state, "root links");
+    roots[root].prev = prev;
+    arc_state_destroy(state);
+}
+
+TEST(TextDocCoverage, RootTableCheckRejectsNullStateWithZeroErrorCap) {
+    reset_hooks();
+    char err[8];
+    err[0] = 'x';
+    EXPECT_FALSE(text_doc_root_table_check_invariants(nullptr, err, 0));
+    EXPECT_EQ(err[0], 'x');
 }

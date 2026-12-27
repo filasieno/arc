@@ -63,6 +63,7 @@ U32 text_doc_root_next(const TextDocRootTable* table, U32 index);
 bool text_doc_root_link(TextDocRootTable* table, U32 current, U32 added);
 bool text_doc_root_unlink_all(TextDocRootTable* table, U32 current, U32 versions);
 U32 text_doc_root_next_free(const TextDocRootTable* table, U32 index);
+bool text_doc_root_table_invariants(const TextDocRootTable* table, char* err, U32 err_cap);
 void text_doc_debug_check(ArcState* state, const char* when);
 
 }

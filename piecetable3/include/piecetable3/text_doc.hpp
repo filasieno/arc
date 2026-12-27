@@ -20,6 +20,8 @@ U32 text_doc_table_free(ArcState* state);
 U32 text_doc_root_table_cap(ArcState* state);
 U32 text_doc_root_table_used(ArcState* state);
 U32 text_doc_root_table_free(ArcState* state);
+bool text_doc_table_check_invariants(ArcState* state, char* err, U32 err_cap);
+bool text_doc_root_table_check_invariants(ArcState* state, char* err, U32 err_cap);
 bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap);
 
 }
