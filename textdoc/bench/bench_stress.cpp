@@ -27,6 +27,51 @@ static Range edit_range(JsonValue* item) {
     return Range{{json_i64(start, "line", 0), json_i64(start, "character", 0)}, {json_i64(end, "line", 0), json_i64(end, "character", 0)}};
 }
 
+static void sort_samples(U64* samples, U64 n) {
+    for (U64 a = 1; a < n; a++) {
+        U64 key = samples[a];
+        U64 b = a;
+        while (b > 0 && samples[b - 1] > key) {
+            samples[b] = samples[b - 1];
+            b--;
+        }
+        samples[b] = key;
+    }
+}
+
+static void print_latency(const char* name, U64* samples, U64 n) {
+    sort_samples(samples, n);
+    U64 sum = 0;
+    for (U64 i = 0; i < n; i++) sum += samples[i];
+    printf("\"%s\":{\"ops\":%llu,\"avg_ns\":%llu,\"median_ns\":%llu}", name, (unsigned long long)n,
+           (unsigned long long)(n ? sum / n : 0), (unsigned long long)(n ? samples[n / 2] : 0));
+}
+
+static U64 run_query(ArcState* state, JsonValue* query, U8* out, U64 cap, FILE* answers) {
+    JsonValue* op = json_get(query, "op");
+    const char* name = op && op->kind == JsonKind::String ? op->str : "";
+    if (strcmp(name, "offsetAt") == 0) {
+        Position p{json_i64(query, "line", 0), json_i64(query, "character", 0)};
+        I64 offset = store_offset_at(state, TextDocId{1}, p);
+        if (answers) fprintf(answers, "offset %lld\n", (long long)offset);
+        return (U64)offset;
+    }
+    if (strcmp(name, "positionAt") == 0) {
+        I64 offset = json_i64(query, "offset", 0);
+        Position p = store_position_at(state, TextDocId{1}, offset);
+        if (answers) fprintf(answers, "position %lld %lld\n", (long long)p.line, (long long)p.character);
+        return (U64)(p.line + p.character);
+    }
+    Range range = edit_range(query);
+    U64 n = store_get_text_range(state, TextDocId{1}, range, out, cap);
+    if (answers) {
+        fprintf(answers, "read %llu ", (unsigned long long)n);
+        for (U64 i = 0; i < n; i++) fprintf(answers, "%02x", out[i]);
+        fprintf(answers, "\n");
+    }
+    return n;
+}
+
 static void apply_edit(ArcState* state, JsonValue* item, U32 index, U8 collect) {
     JsonValue* text = json_get(item, "text");
     const U8* bytes = text && text->kind == JsonKind::String ? (const U8*)text->str : (const U8*)"";
@@ -80,26 +125,51 @@ int main(int argc, char** argv) {
         if (store_bytes(state, TextDocId{1}) != final_bytes) return 2;
         arc_state_destroy(state);
     }
-    for (U64 a = 1; a < n; a++) {
-        U64 key = samples[a];
-        U64 b = a;
-        while (b > 0 && samples[b - 1] > key) {
-            samples[b] = samples[b - 1];
-            b--;
-        }
-        samples[b] = key;
-    }
-    U64 sum = 0;
-    for (U64 i = 0; i < n; i++) sum += samples[i];
     if (argc > 3) {
         FILE* out = fopen(argv[3], "wb");
         if (!out) return 1;
         if (wrote) fwrite(text, 1, wrote, out);
         fclose(out);
     }
-    printf("{\"mode\":\"%s\",\"ops\":%llu,\"avg_ns\":%llu,\"median_ns\":%llu,\"final_bytes\":%llu}\n",
-           collect ? "commit" : "nocommit", (unsigned long long)n,
-           (unsigned long long)(n ? sum / n : 0), (unsigned long long)(n ? samples[n / 2] : 0),
-           (unsigned long long)wrote);
+    printf("{\"mode\":\"%s\",", collect ? "commit" : "nocommit");
+    print_latency("edit", samples, n);
+
+    JsonValue* queries = json_get(root, "queries");
+    if (queries && queries->kind == JsonKind::Array && queries->item_count > 0) {
+        U64 qn = (U64)queries->item_count * reps;
+        U64* offset_samples = (U64*)arena_alloc(parse, sizeof(U64) * qn, 8);
+        U64* position_samples = (U64*)arena_alloc(parse, sizeof(U64) * qn, 8);
+        U64* read_samples = (U64*)arena_alloc(parse, sizeof(U64) * qn, 8);
+        U64 offset_n = 0, position_n = 0, read_n = 0;
+        U8* slice = (U8*)arena_alloc(parse, 4096, 1);
+        FILE* answers = argc > 4 ? fopen(argv[4], "w") : nullptr;
+        for (U32 r = 0; r < reps; r++) {
+            ArcState* state = arc_state_create_cap(kArenaBytes);
+            arc_state_prefault(state);
+            store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)initial->str, initial->str_len, initial->str_len);
+            for (U32 i = 0; i < edits->item_count; i++) apply_edit(state, edits->items[i], i, collect);
+            for (U32 i = 0; i < queries->item_count; i++) {
+                JsonValue* query = queries->items[i];
+                JsonValue* op = json_get(query, "op");
+                const char* name = op && op->kind == JsonKind::String ? op->str : "";
+                arc_state_reset_scratch(state);
+                U64 t0 = now_ns();
+                run_query(state, query, slice, 4096, r == 0 ? answers : nullptr);
+                U64 t1 = now_ns();
+                if (strcmp(name, "offsetAt") == 0) offset_samples[offset_n++] = t1 - t0;
+                else if (strcmp(name, "positionAt") == 0) position_samples[position_n++] = t1 - t0;
+                else read_samples[read_n++] = t1 - t0;
+            }
+            arc_state_destroy(state);
+        }
+        if (answers) fclose(answers);
+        printf(",");
+        print_latency("offsetAt", offset_samples, offset_n);
+        printf(",");
+        print_latency("positionAt", position_samples, position_n);
+        printf(",");
+        print_latency("read", read_samples, read_n);
+    }
+    printf(",\"final_bytes\":%llu}\n", (unsigned long long)wrote);
     return 0;
 }
