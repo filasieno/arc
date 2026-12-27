@@ -280,7 +280,7 @@ TEST(Coverage, InternalInitAndCoverRejectBadArgs) {
     arc_state_destroy(state);
 }
 
-TEST(Coverage, SlotGenerationWrapsToOne) {
+TEST(Coverage, SlotGenerationWrapRetiresSlot) {
     reset_hooks();
     ArcState* state = fresh();
     TextRecId a = text_rec_alloc(state, 16);
@@ -300,7 +300,13 @@ TEST(Coverage, SlotGenerationWrapsToOne) {
     ASSERT_TRUE(text_rec_free(state, x));
     ASSERT_TRUE(text_rec_free(state, c));
     ASSERT_TRUE(text_rec_compact(state));
-    EXPECT_EQ(rec[slot].gen, 1u);
+    EXPECT_EQ(rec[slot].gen, 0u);
+    EXPECT_EQ(rec[slot].live, 0u);
+    TextRecId again = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(again));
+    EXPECT_NE(again.v, slot);
+    ASSERT_TRUE(text_rec_free(state, again));
+    ASSERT_TRUE(text_rec_compact(state));
     arc_state_destroy(state);
 }
 
@@ -617,8 +623,9 @@ TEST(Coverage, CompactStepWalksPastAdjacentZeroRecords) {
     ASSERT_TRUE(text_rec_free(state, a));
     ASSERT_TRUE(text_rec_free(state, b));
     ASSERT_TRUE(text_rec_compact_step(state));
+    EXPECT_EQ(text_rec_size(state, a), 16u);
     EXPECT_EQ(text_rec_refcount(state, a), 0u);
-    EXPECT_EQ(text_rec_refcount(state, b), 0u);
+    EXPECT_EQ(text_rec_size(state, b), 0u);
     EXPECT_EQ(text_rec_off(state, c), 16u);
     arc_state_destroy(state);
 }

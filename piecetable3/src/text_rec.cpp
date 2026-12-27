@@ -261,7 +261,8 @@ static void rec_slot_free(TextRecTable* table, U32 id) {
     rec->off = 0;
     rec->size = 0;
     rec->gen += 1u;
-    if (rec->gen == 0) rec->gen = 1;
+    rec->next_free = text_rec_none_index();
+    if (rec->gen == 0) return;
     rec->next_free = table->free_head;
     table->free_head = id;
     table->free += 1u;
