@@ -1,0 +1,172 @@
+# Piece table 3 requirements
+
+Piece table 3 starts with pieces only. Line indexes, queries, and later store work sit on top of this piece layer.
+
+The old piece table stays in `textdoc/`. This document is the contract for `piecetable3/`.
+
+## Scope for the first version
+
+- Store document text as pieces of bytes.
+- Index those pieces with UTF-16 unit offsets, because VS Code and the default LSP encoding count UTF-16 code units.
+- Open and replace document text from the JSON-RPC wire.
+- Keep the old `textdoc/` store, tests, harness, and oracle unchanged.
+
+## Storage identity with the wire
+
+**After JSON string decode, stored piece bytes must be the document bytes from the wire. Unescaped UTF-8 text is stored as the same bytes that sat between the JSON quotes.**
+
+This is required for fast open of large documents. A 40 MB open cannot afford a second encoding of the file.
+
+The store keeps UTF-8 document bytes. UTF-16 is an index over those bytes. The store does not keep a UTF-16 copy, a UTF-32 copy, or a rewritten UTF-8 copy of the document. JSON decode may unescape `"`, `\`, and `\uXXXX`. It must not transcode the document.
+
+On open:
+
+1. Read the framed JSON-RPC body.
+2. Locate the document `text` string.
+3. Materialize the JSON-decoded UTF-8 bytes of that string.
+4. Install those bytes as the document piece, or as the original buffer piece.
+5. Scan those same bytes once to count UTF-16 units and record piece metadata.
+
+The scan may write counts, line-break tallies, and piece bounds. The scan must leave every stored text byte unchanged.
+
+Forbidden on open of a large document:
+
+- `utf8_decode_replace` or any pass that rewrites invalid sequences to U+FFFD in the stored piece
+- UTF-8 to UTF-16 conversion of the document body
+- UTF-8 to WTF-8 conversion of the whole document
+- A second full-document buffer whose bytes differ from the decoded wire text
+
+One copy of the decoded text is allowed when the receive buffer cannot stay alive. That copy must be byte-identical to the decoded wire text.
+
+## UTF-8 JSON-RPC wire
+
+### Framing
+
+The language-server transport is JSON-RPC 2.0. LSP frames each message as:
+
+```
+Content-Length: <n>\r\n
+Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n
+\r\n
+<n bytes of UTF-8 JSON>
+```
+
+`charset=utf-8` is the only encoding LSP accepts. The current `textdoc` harness uses a 4-byte little-endian length plus the same UTF-8 JSON body. Piece table 3 treats both framings as a byte length plus a UTF-8 JSON body.
+
+The JSON body is a sequence of UTF-8 bytes. JSON-RPC itself adds no extra Unicode rules beyond JSON.
+
+### Document text on the wire
+
+LSP and the current harness send document text as a JSON string:
+
+- `textDocument/didOpen` → `textDocument.text`
+- `textDocument/didChange` → `contentChanges[].text`
+- harness `create` / `update` → `text`
+
+JSON strings are Unicode. For interchange, RFC 8259 requires the JSON text to be UTF-8 as defined by RFC 3629.
+
+Two wire forms of that string matter:
+
+| Wire form | Example in the JSON body | Decoded document bytes |
+| --- | --- | --- |
+| Unescaped UTF-8 | `"a𐐀b"` as `61 F0 90 90 80 62` | `61 F0 90 90 80 62` |
+| JSON escapes | `"a\\nb"`, `"\\u20AC"`, `"\\uD834\\uDD1E"` | newline, `E2 82 AC`, `F0 9D 84 9E` |
+
+Unescaped document text is the common large-open case. Source files rarely need JSON escapes except for `"`, `\`, and control bytes.
+
+### Decode rule
+
+The stored document is the JSON-decoded string, not the raw escaped spelling.
+
+- Bytes that are not `"` , `\`, or a control that JSON already escaped are copied through unchanged.
+- `\"`, `\\`, `\/`, `\n`, `\r`, `\t`, `\b`, `\f` become the one decoded byte.
+- `\uXXXX` becomes the UTF-8 encoding of that BMP code unit, except for a valid surrogate pair.
+- A valid pair `\uD800-\uDBFF` followed by `\uDC00-\uDFFF` becomes the 4-byte UTF-8 encoding of the supplementary code point.
+- An unpaired `\uD800-\uDFFF` is kept as one UTF-16 unit. The stored form of that unit is the 3-byte WTF-8 encoding of that surrogate. That is the only allowed expansion, and it applies only to that unit.
+
+After this decode, the stored piece bytes are the document. Later reads return those bytes. The store does not decode them again into another encoding.
+
+### Fast open path
+
+For a large `didOpen` / `create` body:
+
+1. Parse the JSON far enough to find the `text` string bounds.
+2. If that string contains no `\`, the decoded text is the contiguous slice of the receive buffer between the quotes.
+3. Keep that slice as the original piece. Do not rewrite it. Do not transcode it.
+4. If the string contains `\`, decode only the escaped spans into the piece buffer. Unescaped spans are copied or sliced through unchanged.
+5. Count UTF-16 units from the stored bytes. Do not build a UTF-16 document.
+
+The original piece is immutable. Later edits add new pieces. They do not rewrite the opened buffer.
+
+### Invalid UTF-8 on the wire
+
+RFC 3629 UTF-8 is 1 to 4 bytes per Unicode scalar and does not encode U+D800..U+DFFF.
+
+If the JSON body contains invalid UTF-8, including a truncated sequence, CESU-8, or a raw WTF-8 surrogate (`ED A0 80`):
+
+- The receive path may reject the message as invalid JSON text.
+- If the bytes are accepted as document text, the store keeps those exact bytes.
+- The UTF-16 scan must still produce a defined unit count for every stored byte, without rewriting the piece.
+
+The open path must not replace those bytes with U+FFFD in storage. Replacement would make the stored document differ from the wire and would force a full rewrite of a large open.
+
+### Outbound text
+
+A `getText` or equivalent response writes the stored piece bytes back into a JSON string.
+
+- Valid UTF-8 bytes are emitted as UTF-8.
+- `"`, `\`, and control bytes are JSON-escaped.
+- A stored WTF-8 unpaired surrogate is emitted as `\uXXXX` for that UTF-16 unit.
+- The response body is UTF-8 JSON.
+
+The outbound encoder may escape. It must not change the stored piece.
+
+## UTF-16 index over UTF-8 storage
+
+VS Code `Position.character` counts UTF-16 code units. The VS Code language client advertises only `utf-16`.
+
+Counting rules over stored bytes:
+
+| Stored sequence | UTF-16 units |
+| --- | --- |
+| 1-byte UTF-8 | 1 |
+| 2-byte UTF-8 | 1 |
+| 3-byte UTF-8, including a WTF-8 surrogate | 1 |
+| 4-byte UTF-8 | 2 |
+| Invalid byte kept from the wire | 1 |
+
+Each piece stores:
+
+- byte start and byte length in its record
+- UTF-16 `unit_len` for that span
+
+The piece table sums `unit_len`. A seek to UTF-16 offset `N` walks those sums, then converts the remaining units inside the hit piece to a byte offset by scanning that piece’s stored bytes.
+
+ASCII pieces are the fast path: byte length equals UTF-16 unit length.
+
+### Mid-pair offsets
+
+In `a𐐀b`, UTF-16 offsets are `0,1,2,3,4`. Offset `2` sits between the two UTF-16 units of `𐐀`. Valid UTF-8 stores `𐐀` as four bytes and has no byte address for that midpoint.
+
+When an edit cuts a 4-byte character between its UTF-16 units:
+
+1. Leave the original UTF-8 piece bytes unchanged.
+2. Replace only the cut character with the two WTF-8 surrogate units.
+3. Index each of those units as 1 UTF-16 unit.
+
+That rewrite is local to the cut character. It is not an open-time conversion of the document.
+
+## Piece invariants
+
+- A piece is a byte span of one record, or a short inline payload.
+- Piece bytes are the document bytes.
+- Concatenating pieces in order yields the document.
+- The sum of piece `unit_len` values equals the document UTF-16 length.
+- The original open piece keeps the decoded wire bytes for the life of that version.
+
+## Non-goals for this first version
+
+- Replacing the running `textdoc/` server
+- A line tree
+- UTF-8 or UTF-32 position encodings
+- Glyph or grapheme indexes
