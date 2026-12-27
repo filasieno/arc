@@ -26,6 +26,7 @@ struct PieceId { U32 v; };
 struct PageId { U32 v; };
 
 enum class Encoding : U8 { Utf16 = 0, Utf8 = 1, Utf32 = 2 };
+enum class Status : U8 { Ok = 0, Failed = 1 };
 enum class TextDocumentSyncKind : I32 { None = 0, Full = 1, Incremental = 2 };
 enum class DocForm : U8 { Empty = 0, Page = 1, Tree = 2 };
 

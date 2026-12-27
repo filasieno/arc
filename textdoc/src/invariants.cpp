@@ -72,19 +72,7 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     if (lf != stats.lf_lf || cr != stats.lf_cr || crlf != stats.lf_crlf) return fail(err, err_cap, "EOL counts disagree with scan");
     if (max_line != stats.max_line_units) return fail(err, err_cap, "max_line_units disagrees with scan");
     if (stats.bytes == 0 && stats.form != DocForm::Empty) return fail(err, err_cap, "empty document is not Empty form");
-    if (stats.bytes > 0 && stats.bytes <= 4096 && stats.form != DocForm::Page) return fail(err, err_cap, "small document is not Page form");
-    if (stats.bytes > 4096 && stats.form != DocForm::Tree) return fail(err, err_cap, "large document is not Tree form");
-    if (stats.form == DocForm::Page) {
-        if (stats.page_version.v != stats.version.v) return fail(err, err_cap, "page version disagrees with document version");
-        if (stats.page_cap < stats.bytes) return fail(err, err_cap, "page capacity is smaller than bytes");
-        U8 legal = 0;
-        for (U32 i = 0; i < 6; i++) {
-            if (stats.page_cap == kPageCaps[i]) legal = 1;
-        }
-        if (!legal) return fail(err, err_cap, "page capacity is not a vector size");
-        if (stats.page_cap > 128 && stats.bytes <= stats.page_cap / 4) return fail(err, err_cap, "page capacity did not shrink");
-        if (stats.page_cap < 512 && stats.page_cap != 128 && stats.page_cap != 256) return fail(err, err_cap, "sub-512 page capacity is not 128 or 256");
-    }
+    if (stats.bytes > 0 && stats.form != DocForm::Tree) return fail(err, err_cap, "non-empty document is not Tree form");
     if (stats.form == DocForm::Tree) {
         if (stats.piece_units != stats.units) return fail(err, err_cap, "piece root units disagree with document units");
         if (stats.line_units != stats.units) return fail(err, err_cap, "line root units disagree with document units");
@@ -146,6 +134,7 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     }
     if (walked != stats.bytes) return fail(err, err_cap, "snapshot chunks do not cover the document bytes");
     if (stats.live_versions == 0) return fail(err, err_cap, "no live version");
+    if (!store_check_tree_invariants(state, id, err, err_cap)) return false;
     return true;
 }
 

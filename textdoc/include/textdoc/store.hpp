@@ -13,6 +13,7 @@ bool store_change_full(ArcState* state, TextDocId id, Version version, const U8*
 bool store_change_range(ArcState* state, TextDocId id, Version version, Range range, const U8* text, U64 bytes);
 bool store_close(ArcState* state, TextDocId id);
 bool store_save(ArcState* state, TextDocId id);
+Status store_commit(ArcState* state, TextDocId id);
 bool store_has(ArcState* state, TextDocId id);
 Version store_version(ArcState* state, TextDocId id);
 U64 store_line_count(ArcState* state, TextDocId id);
@@ -42,6 +43,7 @@ TextRootId store_piece_root(ArcState* state, TextDocId id, Version version);
 TextRootId store_line_root(ArcState* state, TextDocId id, Version version);
 bool store_stats(ArcState* state, TextDocId id, StoreStats* stats);
 bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_cap);
+bool store_check_tree_invariants(ArcState* state, TextDocId id, char* err, U64 err_cap);
 TextDocId store_record_doc(ArcState* state, RecordId record);
 
 }

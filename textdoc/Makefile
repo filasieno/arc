@@ -25,7 +25,10 @@ build/textdoc-server: $(OBJS)
 	$(CXX) $(CXXFLAGS) $(OBJS) -o $@ $(LDFLAGS)
 
 build/test_textdoc: $(LIB_OBJS) test/test_textdoc.cpp test/test_main.cpp | build
-	$(CXX) $(CXXFLAGS) $(GTEST_CFLAGS) $(LIB_OBJS) test/test_textdoc.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
+	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW $(GTEST_CFLAGS) build/arena.o build/utf8.o build/json.o build/state.o build/store_debug.o build/messages.o build/invariants.o test/test_textdoc.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
+
+build/store_debug.o: src/store.cpp | build
+	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW -c $< -o $@
 
 build/bench_textdoc: $(LIB_OBJS) bench/bench_textdoc.cpp | build
 	$(CXX) -std=c++20 -O2 -g -Wall -Wextra -Iinclude $(BENCH_CFLAGS) $(LIB_OBJS) bench/bench_textdoc.cpp -o $@ $(BENCH_LIBS) -lbenchmark -lpthread
