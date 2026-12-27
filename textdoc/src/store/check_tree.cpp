@@ -152,6 +152,11 @@ bool store_check_tree_invariants(ArcState* state, TextDocId id, char* err, U64 e
             if (ver->bytes != 0 || ver->units != 0 || ver->line_count != 1) return tree_fail(err, err_cap, "empty version has tree state");
             continue;
         }
+        if (ver->form == DocForm::Page) {
+            if (ver->bytes == 0 || ver->bytes > 4096) return tree_fail(err, err_cap, "page version size is outside the page range");
+            if (ver->page_cap < ver->bytes) return tree_fail(err, err_cap, "page capacity is smaller than bytes");
+            continue;
+        }
         if (ver->form != DocForm::Tree) return tree_fail(err, err_cap, "live version is neither empty nor a tree");
         U32 leaf_depth = 0xFFFFFFFFu;
         U32 pieces = 0;

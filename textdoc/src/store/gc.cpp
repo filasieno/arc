@@ -113,7 +113,10 @@ static U32 gc_sweep_nodes_budget(Store* store, U32 budget) {
     U32 done = 0;
     while (done < budget && store->sweep_node < store->node_count) {
         U32 id = store->sweep_node++;
-        if (store->node_color[id] == (U8)GcColor::White) node_free_push(store, id);
+        if (store->node_color[id] == (U8)GcColor::White) {
+            release_leaf_records(store, NodeId{id});
+            node_free_push(store, id);
+        }
         done++;
     }
     if (store->sweep_node >= store->node_count) {
@@ -179,6 +182,7 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
         if (r->ver.live && r->ver.version.v <= limit) {
             r->ver.live = 0;
             if (r->ver.form == DocForm::Tree) release_tree_records(store, r->ver.piece_root);
+            if (r->ver.form == DocForm::Page) release_page(store, r->ver.page);
             r->prev->next = r->next;
             r->next->prev = r->prev;
             doc->ver_count--;
@@ -187,11 +191,14 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
         r = next;
     }
     for (U32 i = 0; i < store->record_count; i++) store->records[i].refs = 0;
+    U8* seen = (U8*)arena_alloc(temp_arena(store), store->node_count + 1, 1);
+    memset(seen, 0, store->node_count + 1);
     for (U32 d = 0; d < store->doc_count; d++) {
         Doc* live_doc = &store->docs[d];
         for (Root* live = doc_head(live_doc); live; live = live->next == &live_doc->sentinel ? nullptr : live->next) {
-            if (!live->ver.live || live->ver.form != DocForm::Tree) continue;
-            retain_tree_records(store, live->ver.piece_root);
+            if (!live->ver.live) continue;
+            if (live->ver.form == DocForm::Tree) retain_tree_records_unique(store, live->ver.piece_root, seen);
+            if (live->ver.form == DocForm::Page) retain_page(store, live->ver.page);
         }
     }
     for (U32 s = 0; s < store->segment_count; s++) {

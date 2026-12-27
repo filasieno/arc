@@ -5,8 +5,6 @@
 #include "store/support.hpp"
 #include "store/piece_tree.hpp"
 #include "store/line_tree.hpp"
-#include "store/sumtree_simd.hpp"
-
 #include <string.h>
 
 namespace textdoc {
@@ -15,7 +13,7 @@ static void write_line_leaf(Store* store, NodeId id, const LineLeaf* lines, U32 
     U8* n = node_bytes(store, id);
     n[0] = 3;
     n[1] = (U8)count;
-    U64 units[kLineLeafCap];
+    U64 units = 0;
     memset(n + 16, 0, kLineLeafCap * 16);
     for (U32 i = 0; i < count; i++) {
         U8* e = n + 16 + i * 16;
@@ -23,9 +21,9 @@ static void write_line_leaf(Store* store, NodeId id, const LineLeaf* lines, U32 
         e[8] = lines[i].eol_len;
         e[9] = lines[i].eol0;
         e[10] = lines[i].eol1;
-        units[i] = lines[i].content + lines[i].eol_len;
+        units += lines[i].content + lines[i].eol_len;
     }
-    set_u64(n + 8, sumtree_sum_u64(units, count));
+    set_u64(n + 8, units);
     set_u32(n + 4, count);
 }
 
@@ -37,8 +35,8 @@ NodeId make_line_leaf(Store* store, const LineLeaf* lines, U32 count) {
 
 static void refresh_line_internal(Store* store, NodeId id) {
     U8* n = node_bytes(store, id);
-    U64 units[kLineFan];
-    U32 lines[kLineFan];
+    U64 units = 0;
+    U32 lines = 0;
     for (U32 i = 0; i < n[1]; i++) {
         NodeId child{get_u32(n + 16 + i * 16)};
         U8* c = node_bytes(store, child);
@@ -46,11 +44,11 @@ static void refresh_line_internal(Store* store, NodeId id) {
         U64 us = get_u64(c + 8);
         set_u32(n + 16 + i * 16 + 4, ls);
         set_u64(n + 16 + i * 16 + 8, us);
-        units[i] = us;
-        lines[i] = ls;
+        units += us;
+        lines += ls;
     }
-    set_u64(n + 8, sumtree_sum_u64(units, n[1]));
-    set_u32(n + 4, sumtree_sum_u32(lines, n[1]));
+    set_u64(n + 8, units);
+    set_u32(n + 4, lines);
 }
 
 static NodeId make_line_internal(Store* store, const NodeId* children, U32 count) {
@@ -109,26 +107,29 @@ U64 line_tree_count(Store* store, NodeId id) {
 U64 line_of_offset(Store* store, NodeId id, U64 offset, U64* line_start) {
     U8* n = node_bytes(store, id);
     if (n[0] == 3) {
-        U64 units[kLineLeafCap];
+        U64 off = 0;
         for (U32 i = 0; i < n[1]; i++) {
             U8* e = n + 16 + i * 16;
-            units[i] = get_u64(e) + e[8];
+            U64 len = get_u64(e) + e[8];
+            if (i + 1 == n[1] || offset < off + len) {
+                *line_start = off;
+                return i;
+            }
+            off += len;
         }
-        U64 off = 0;
-        U32 i = n[1] ? sumtree_find_u64(units, n[1], offset, &off) : 0;
-        *line_start = off;
-        return i;
-    }
-    U64 units[kLineFan];
-    U32 lines[kLineFan];
-    for (U32 i = 0; i < n[1]; i++) {
-        U8* e = n + 16 + i * 16;
-        lines[i] = get_u32(e + 4);
-        units[i] = get_u64(e + 8);
+        *line_start = 0;
+        return 0;
     }
     U64 seen_units = 0;
-    U32 child = n[1] ? sumtree_find_u64(units, n[1], offset, &seen_units) : 0;
-    U32 seen_lines = sumtree_sum_u32(lines, child);
+    U32 seen_lines = 0;
+    U32 child = 0;
+    for (; child < n[1]; child++) {
+        U8* slot = n + 16 + child * 16;
+        U64 us = get_u64(slot + 8);
+        if (child + 1 == n[1] || offset < seen_units + us) break;
+        seen_units += us;
+        seen_lines += get_u32(slot + 4);
+    }
     U8* e = n + 16 + child * 16;
     U64 local_start = 0;
     U64 line = line_of_offset(store, NodeId{get_u32(e)}, offset - seen_units, &local_start);

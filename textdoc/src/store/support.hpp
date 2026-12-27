@@ -40,7 +40,13 @@ U64 copy_units(Store* store, DocVer* ver, U64 start_u, U64 end_u, U8* out, U64 c
 U8 unit_byte_at(Store* store, DocVer* ver, U64 offset, U8* out);
 U64 ver_bytes_of_pieces(Store* store, NodeId root);
 void retain_tree_records(Store* store, NodeId root);
+void retain_tree_records_unique(Store* store, NodeId root, U8* seen);
 void release_tree_records(Store* store, NodeId root);
+void retain_page(Store* store, PageId id);
+void release_page(Store* store, PageId id);
+const U8* page_bytes(Store* store, DocVer* ver, U64* bytes);
+U32 page_cap_for(U64 bytes);
+PageId alloc_page_for_demote(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes);
 U32 make_records_from_text(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes, Piece* pieces, U32 piece_cap);
 bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes);
 I64 clamp_offset_ver(Store* store, DocVer* ver, Position position);

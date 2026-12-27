@@ -101,6 +101,7 @@ static NodeId copy_node(Store* store, NodeId src) {
     NodeId id = alloc_node(store);
     memcpy(store->nodes[id.v].bytes, store->nodes[src.v].bytes, kNodeBytes);
     if (id.v < store->node_version_cap) store->node_version[id.v] = store->write_gen;
+    retain_leaf_records(store, id);
     return id;
 }
 
@@ -299,6 +300,7 @@ void write_piece(U8* e, const Piece& p) {
         e[0] = 0x80;
         e[1] = p.inline_size;
         memcpy(e + 2, p.inline_text, p.inline_size);
+        set_u32(e + 12, (U32)p.unit_len);
         return;
     }
     e[0] = 0;
@@ -319,7 +321,8 @@ Piece read_piece(const U8* e) {
         memcpy(p.inline_text, e + 2, p.inline_size);
         p.start.byte = 0;
         p.end.byte = p.inline_size;
-        p.unit_len = utf16_units(p.inline_text, p.inline_size);
+        p.unit_len = get_u32(e + 12);
+        if (p.unit_len == 0) p.unit_len = utf16_units(p.inline_text, p.inline_size);
         p.line_feed_cnt = piece_lf(p.inline_text, 0, p.inline_size);
         return p;
     }
@@ -517,10 +520,27 @@ void path_writable(Store* store, Path* path) {
 
 U64 copy_units(Store* store, DocVer* ver, U64 start_u, U64 end_u, U8* out, U64 cap) {
     if (!ver || ver->form == DocForm::Empty || end_u <= start_u) return 0;
+    if (ver->form == DocForm::Page) {
+        U64 bytes = 0;
+        const U8* text = page_bytes(store, ver, &bytes);
+        if (!text) return 0;
+        U32 byte0 = (U32)utf16_to_byte(text, bytes, start_u);
+        U32 byte1 = (U32)utf16_to_byte(text, bytes, end_u);
+        U64 start_units = utf16_units(text, byte0);
+        U64 end_units = utf16_units(text, byte1);
+        if (start_units == start_u && end_units == end_u) {
+            U64 n = byte1 > byte0 ? byte1 - byte0 : 0;
+            if (n > cap) n = cap;
+            if (n) memcpy(out, text + byte0, n);
+            return n;
+        }
+        return utf16_encode_wtf8(text, bytes, start_u, end_u, out, cap);
+    }
     U64 seen = 0;
     U64 written = 0;
     U32 count = piece_count_of(store, ver->piece_root);
-    for (U32 i = 0; i < count; i++) {
+    U32 i = piece_index_at_units(store, ver->piece_root, start_u, &seen);
+    for (; i < count; i++) {
         Piece p{};
         piece_at_index(store, ver->piece_root, i, &p);
         U64 piece_end = seen + p.unit_len;
@@ -554,34 +574,32 @@ U8 unit_byte_at(Store* store, DocVer* ver, U64 offset, U8* out) {
 }
 
 U64 ver_bytes_of_pieces(Store* store, NodeId root) {
-    U64 bytes = 0;
-    U32 count = piece_count_of(store, root);
-    for (U32 i = 0; i < count; i++) {
-        Piece p{};
-        piece_at_index(store, root, i, &p);
-        U64 n = 0;
-        piece_text(store, p, &n);
-        bytes += n;
+    return piece_bytes_of(store, root);
+}
+
+static void retain_tree_leaves(Store* store, NodeId root, U8* seen) {
+    if (root.v >= store->node_count || (seen && seen[root.v])) return;
+    if (seen) seen[root.v] = 1;
+    U8* n = node_bytes(store, root);
+    if (n[0] == 1) {
+        retain_leaf_records(store, root);
+        return;
     }
-    return bytes;
+    if (n[0] != 2) return;
+    for (U32 i = 0; i < n[1]; i++) retain_tree_leaves(store, NodeId{get_u32(n + 16 + i * 12)}, seen);
 }
 
 void retain_tree_records(Store* store, NodeId root) {
-    U32 count = piece_count_of(store, root);
-    for (U32 i = 0; i < count; i++) {
-        Piece p{};
-        piece_at_index(store, root, i, &p);
-        if (!p.inline_size) retain_record(store, p.record);
-    }
+    retain_tree_leaves(store, root, nullptr);
+}
+
+void retain_tree_records_unique(Store* store, NodeId root, U8* seen) {
+    retain_tree_leaves(store, root, seen);
 }
 
 void release_tree_records(Store* store, NodeId root) {
-    U32 count = piece_count_of(store, root);
-    for (U32 i = 0; i < count; i++) {
-        Piece p{};
-        piece_at_index(store, root, i, &p);
-        if (!p.inline_size) release_record(store, p.record);
-    }
+    (void)store;
+    (void)root;
 }
 
 U32 make_records_from_text(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes, Piece* pieces, U32 piece_cap) {
@@ -615,6 +633,61 @@ U32 make_records_from_text(Store* store, TextDocId doc, Version version, const U
     return piece_count;
 }
 
+U32 page_cap_for(U64 bytes) {
+    if (bytes == 0) return 0;
+    for (U32 i = 0; i < 6; i++) {
+        if (bytes <= kPageCaps[i]) return kPageCaps[i];
+    }
+    return 4096;
+}
+
+static PageId alloc_page(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes) {
+    if (store->page_count == store->page_cap) {
+        U32 cap = store->page_cap ? store->page_cap * 2 : 16;
+        Page* next = (Page*)arena_alloc(store->arena, sizeof(Page) * cap, 8);
+        if (store->pages) memcpy(next, store->pages, sizeof(Page) * store->page_count);
+        store->pages = next;
+        store->page_cap = cap;
+    }
+    PageId id{store->page_count++};
+    Page* page = &store->pages[id.v];
+    page->version = version;
+    page->cap = page_cap_for(bytes);
+    page->bytes = bytes;
+    page->record = alloc_record(store, doc, text, bytes, version);
+    page->refs = 0;
+    page->live = 1;
+    return id;
+}
+
+PageId alloc_page_for_demote(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes) {
+    return alloc_page(store, doc, version, text, bytes);
+}
+
+void retain_page(Store* store, PageId id) {
+    if (id.v >= store->page_count) return;
+    store->pages[id.v].refs++;
+    retain_record(store, store->pages[id.v].record);
+}
+
+void release_page(Store* store, PageId id) {
+    if (id.v >= store->page_count) return;
+    Page* page = &store->pages[id.v];
+    if (page->refs > 0) page->refs--;
+    release_record(store, page->record);
+    if (page->refs == 0) page->live = 0;
+}
+
+const U8* page_bytes(Store* store, DocVer* ver, U64* bytes) {
+    if (!ver || ver->form != DocForm::Page || ver->page.v >= store->page_count) {
+        *bytes = 0;
+        return nullptr;
+    }
+    Record* rec = &store->records[store->pages[ver->page.v].record.v];
+    *bytes = rec->bytes;
+    return rec->data;
+}
+
 bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes) {
     if (bytes > kMaxDocBytes) return false;
     store->write_version = version;
@@ -632,6 +705,20 @@ bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, 
         ver->line_count = 1;
         return true;
     }
+    if (bytes <= 4096) {
+        ver->form = DocForm::Page;
+        ver->page_cap = page_cap_for(bytes);
+        ver->page = alloc_page(store, doc->id, version, text, bytes);
+        retain_page(store, ver->page);
+        ver->units = store->records[store->pages[ver->page.v].record.v].units;
+        LineLeaf* lines = (LineLeaf*)arena_alloc(temp_arena(store), sizeof(LineLeaf) * (bytes + 2), 8);
+        U64 lc = 0;
+        U64 units = 0;
+        scan_text_lines(text, bytes, lines, &lc, &units);
+        ver->line_count = lc;
+        ver->units = units;
+        return true;
+    }
     U32 piece_cap = (U32)(bytes / 1024 + 8);
     Piece* pieces = (Piece*)arena_alloc(store->arena, sizeof(Piece) * piece_cap, 8);
     U32 piece_count = make_records_from_text(store, doc->id, version, text, bytes, pieces, piece_cap);
@@ -644,12 +731,39 @@ bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, 
     ver->line_root = build_line_tree_from_leaves(store, lines, (U32)lc);
     ver->line_count = lc;
     ver->units = units;
-    retain_tree_records(store, ver->piece_root);
     return true;
 }
 
 I64 clamp_offset_ver(Store* store, DocVer* ver, Position position) {
     if (ver->form == DocForm::Empty) return 0;
+    if (ver->form == DocForm::Page) {
+        U64 bytes = 0;
+        const U8* text = page_bytes(store, ver, &bytes);
+        if (!text) return 0;
+        if (position.line < 0) return 0;
+        U64 line = 0;
+        U64 i = 0;
+        U64 line_byte = 0;
+        while (i < bytes && line < (U64)position.line) {
+            if (text[i] == '\r' || text[i] == '\n') {
+                if (text[i] == '\r' && i + 1 < bytes && text[i + 1] == '\n') i += 2;
+                else i += 1;
+                line++;
+                line_byte = i;
+            } else {
+                i += utf8_is_wtf8_surrogate(text, i, bytes) ? 3 : utf8_seq_len(text[i]);
+            }
+        }
+        if (line < (U64)position.line) return (I64)ver->units;
+        U64 line_end = line_byte;
+        while (line_end < bytes && text[line_end] != '\r' && text[line_end] != '\n') {
+            line_end += utf8_is_wtf8_surrogate(text, line_end, bytes) ? 3 : utf8_seq_len(text[line_end]);
+        }
+        U64 line_units = utf16_units(text + line_byte, line_end - line_byte);
+        U64 col = position.character < 0 ? 0 : (U64)position.character;
+        if (col > line_units) col = line_units;
+        return (I64)(utf16_units(text, line_byte) + col);
+    }
     U64 lc = ver->line_count;
     if (position.line >= (I64)lc) return (I64)ver->units;
     if (position.line < 0) return 0;

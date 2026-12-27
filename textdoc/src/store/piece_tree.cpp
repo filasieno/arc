@@ -5,28 +5,69 @@
 #include "store/support.hpp"
 #include "store/piece_tree.hpp"
 #include "store/line_tree.hpp"
-#include "store/sumtree_simd.hpp"
-
 #include <string.h>
 
 namespace textdoc {
 
+static constexpr U32 kPieceBytesAt = 496;
+
 static U64 piece_slot_units(const U8* slot) {
-    if (slot[0] == 0x80) return utf16_units(slot + 2, slot[1]);
+    if (slot[0] == 0x80) return get_u32(slot + 12);
     return get_u32(slot + 13);
+}
+
+static U64 piece_slot_bytes(Store* store, const U8* slot) {
+    if (slot[0] == 0x80) return slot[1];
+    U32 start = get_u32(slot + 5);
+    U32 end = get_u32(slot + 9);
+    (void)store;
+    return end >= start ? end - start : 0;
+}
+
+static U32 piece_node_count(const U8* n) {
+    if (n[0] == 1) return n[1];
+    return get_u32(n + 4);
+}
+
+void release_leaf_records(Store* store, NodeId id) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 1) return;
+    for (U32 i = 0; i < n[1]; i++) {
+        U8* slot = n + 16 + i * 32;
+        if (slot[0] == 0x80) continue;
+        RecordId rec{get_u32(slot + 1)};
+        if (rec.v < store->record_count && store->records[rec.v].refs > 0) store->records[rec.v].refs--;
+    }
+}
+
+void retain_leaf_records(Store* store, NodeId id) {
+    U8* n = node_bytes(store, id);
+    if (n[0] != 1) return;
+    for (U32 i = 0; i < n[1]; i++) {
+        U8* slot = n + 16 + i * 32;
+        if (slot[0] == 0x80) continue;
+        RecordId rec{get_u32(slot + 1)};
+        if (rec.v < store->record_count) store->records[rec.v].refs++;
+    }
 }
 
 static void piece_leaf_write(Store* store, NodeId id, const Piece* pieces, U32 count) {
     U8* n = node_bytes(store, id);
+    release_leaf_records(store, id);
     n[0] = 1;
     n[1] = (U8)count;
-    U64 units[kPieceLeafCap];
+    U64 units = 0;
+    U64 bytes = 0;
     memset(n + 16, 0, kPieceLeafCap * 32);
     for (U32 i = 0; i < count; i++) {
         write_piece(n + 16 + i * 32, pieces[i]);
-        units[i] = pieces[i].unit_len;
+        units += pieces[i].unit_len;
+        bytes += piece_slot_bytes(store, n + 16 + i * 32);
     }
-    set_u64(n + 8, sumtree_sum_u64(units, count));
+    set_u32(n + 4, count);
+    set_u64(n + 8, units);
+    set_u64(n + kPieceBytesAt, bytes);
+    retain_leaf_records(store, id);
 }
 
 NodeId make_piece_leaf(Store* store, const Piece* pieces, U32 count) {
@@ -37,14 +78,21 @@ NodeId make_piece_leaf(Store* store, const Piece* pieces, U32 count) {
 
 static void refresh_piece_internal(Store* store, NodeId id) {
     U8* n = node_bytes(store, id);
-    U64 units[kPieceFan];
+    U64 units = 0;
+    U64 bytes = 0;
+    U32 pieces = 0;
     for (U32 i = 0; i < n[1]; i++) {
         NodeId child{get_u32(n + 16 + i * 12)};
-        U64 sum = get_u64(node_bytes(store, child) + 8);
+        U8* c = node_bytes(store, child);
+        U64 sum = get_u64(c + 8);
         set_u64(n + 16 + i * 12 + 4, sum);
-        units[i] = sum;
+        units += sum;
+        bytes += get_u64(c + kPieceBytesAt);
+        pieces += piece_node_count(c);
     }
-    set_u64(n + 8, sumtree_sum_u64(units, n[1]));
+    set_u32(n + 4, pieces);
+    set_u64(n + 8, units);
+    set_u64(n + kPieceBytesAt, bytes);
 }
 
 static NodeId make_piece_internal(Store* store, const NodeId* children, U32 count) {
@@ -58,11 +106,11 @@ static NodeId make_piece_internal(Store* store, const NodeId* children, U32 coun
 }
 
 U32 piece_count_of(Store* store, NodeId root) {
-    U8* n = node_bytes(store, root);
-    if (n[0] == 1) return n[1];
-    U32 count = 0;
-    for (U32 i = 0; i < n[1]; i++) count += piece_count_of(store, NodeId{get_u32(n + 16 + i * 12)});
-    return count;
+    return piece_node_count(node_bytes(store, root));
+}
+
+U64 piece_bytes_of(Store* store, NodeId root) {
+    return get_u64(node_bytes(store, root) + kPieceBytesAt);
 }
 
 U64 piece_units_of(Store* store, NodeId root) {
@@ -78,11 +126,25 @@ NodeId piece_at_index(Store* store, NodeId root, U32 index, Piece* out) {
     }
     for (U32 i = 0; i < n[1]; i++) {
         NodeId child{get_u32(n + 16 + i * 12)};
-        U32 c = piece_count_of(store, child);
+        U32 c = piece_node_count(node_bytes(store, child));
         if (index < c) return piece_at_index(store, child, index, out);
         index -= c;
     }
     return NodeId{0xFFFFFFFFu};
+}
+
+static U32 piece_collect_into(Store* store, NodeId root, Piece* out, U32 cap, U32 count) {
+    U8* n = node_bytes(store, root);
+    if (n[0] == 1) {
+        for (U32 i = 0; i < n[1] && count < cap; i++) out[count++] = read_piece(n + 16 + i * 32);
+        return count;
+    }
+    for (U32 i = 0; i < n[1]; i++) count = piece_collect_into(store, NodeId{get_u32(n + 16 + i * 12)}, out, cap, count);
+    return count;
+}
+
+U32 piece_collect(Store* store, NodeId root, Piece* out, U32 cap) {
+    return piece_collect_into(store, root, out, cap, 0);
 }
 
 const U8* piece_bytes_at(Store* store, NodeId root, U32 index, U64* bytes) {
@@ -102,7 +164,7 @@ const U8* piece_bytes_at(Store* store, NodeId root, U32 index, U64* bytes) {
     }
     for (U32 i = 0; i < n[1]; i++) {
         NodeId child{get_u32(n + 16 + i * 12)};
-        U32 c = piece_count_of(store, child);
+        U32 c = piece_node_count(node_bytes(store, child));
         if (index < c) return piece_bytes_at(store, child, index, bytes);
         index -= c;
     }
@@ -153,23 +215,31 @@ static void piece_seek_units(Store* store, NodeId root, U64 offset, Path* path, 
         path->frames[path->depth].child = 0;
         U8* n = node_bytes(store, cur);
         if (n[0] == 1) {
-            U64 units[kPieceLeafCap];
-            for (U32 i = 0; i < n[1]; i++) units[i] = piece_slot_units(n + 16 + i * 32);
             U64 seen = 0;
-            U32 i = n[1] ? sumtree_find_u64(units, n[1], offset > base ? offset - base : 0, &seen) : 0;
-            U64 unit_len = n[1] ? units[i] : 0;
+            U64 local_off = offset > base ? offset - base : 0;
+            U32 i = 0;
+            U64 unit_len = 0;
+            for (; i < n[1]; i++) {
+                unit_len = piece_slot_units(n + 16 + i * 32);
+                if (i + 1 == n[1] || local_off < seen + unit_len) break;
+                seen += unit_len;
+            }
             *leaf_index = i;
-            *local = offset > base + seen ? offset - (base + seen) : 0;
+            *local = local_off > seen ? local_off - seen : 0;
             if (*local > unit_len) *local = unit_len;
             path->frames[path->depth].child = i;
             path->depth++;
             *leaf_base = base;
             return;
         }
-        U64 units[kPieceFan];
-        for (U32 i = 0; i < n[1]; i++) units[i] = get_u64(n + 16 + i * 12 + 4);
         U64 seen = 0;
-        U32 child = n[1] ? sumtree_find_u64(units, n[1], offset > base ? offset - base : 0, &seen) : 0;
+        U64 local_off = offset > base ? offset - base : 0;
+        U32 child = 0;
+        for (; child < n[1]; child++) {
+            U64 sum = get_u64(n + 16 + child * 12 + 4);
+            if (child + 1 == n[1] || local_off < seen + sum) break;
+            seen += sum;
+        }
         path->frames[path->depth].child = child;
         cur = NodeId{get_u32(n + 16 + child * 12)};
         base += seen;
@@ -654,33 +724,53 @@ static NodeId piece_replace_units_raw(Store* store, TextDocId doc, NodeId root, 
     return piece_rebalance_at(store, piece_collapse_root(store, out), start);
 }
 
-static NodeId piece_merge_inline_leaves(Store* store, TextDocId doc, NodeId root) {
-    for (U32 guard = 0; guard < 64; guard++) {
-        U32 count = piece_count_of(store, root);
-        U8 changed = 0;
-        for (U32 i = 0; i + 1 < count; i++) {
-            Piece left{};
-            Piece right{};
-            piece_at_index(store, root, i, &left);
-            piece_at_index(store, root, i + 1, &right);
-            if (!left.inline_size || !right.inline_size) continue;
-            U64 units = 0;
-            for (U32 k = 0; k < i; k++) {
-                Piece p{};
-                piece_at_index(store, root, k, &p);
-                units += p.unit_len;
-            }
-            Piece pair[2] = {left, right};
-            Piece merged[2];
-            U32 merged_count = merge_inline_pieces(store, doc, store->write_version, pair, 2, merged);
-            if (merged_count == 2) continue;
-            root = piece_replace_units_raw(store, doc, root, units, units + left.unit_len + right.unit_len, merged, merged_count);
-            changed = 1;
-            break;
+static U8 piece_has_adjacent_inline(Store* store, NodeId root, U8* prev_inline) {
+    U8* n = node_bytes(store, root);
+    if (n[0] == 1) {
+        for (U32 i = 0; i < n[1]; i++) {
+            U8 inline_piece = n[16 + i * 32] == 0x80;
+            if (*prev_inline && inline_piece) return 1;
+            *prev_inline = inline_piece;
         }
-        if (!changed) break;
+        return 0;
     }
-    return root;
+    for (U32 i = 0; i < n[1]; i++) {
+        if (piece_has_adjacent_inline(store, NodeId{get_u32(n + 16 + i * 12)}, prev_inline)) return 1;
+    }
+    return 0;
+}
+
+U32 piece_index_at_units(Store* store, NodeId root, U64 units, U64* piece_base) {
+    Path path{};
+    U32 leaf_index = 0;
+    U64 local = 0;
+    U64 leaf_base = 0;
+    piece_seek_units(store, root, units, &path, &leaf_index, &local, &leaf_base);
+    U32 index = leaf_index;
+    U64 base = leaf_base;
+    for (U32 d = 0; d + 1 < path.depth; d++) {
+        U8* n = node_bytes(store, path.frames[d].node);
+        for (U32 c = 0; c < path.frames[d].child; c++) {
+            index += piece_node_count(node_bytes(store, NodeId{get_u32(n + 16 + c * 12)}));
+        }
+    }
+    U8* leaf = node_bytes(store, path.frames[path.depth - 1].node);
+    for (U32 i = 0; i < leaf_index; i++) base += piece_slot_units(leaf + 16 + i * 32);
+    if (piece_base) *piece_base = base;
+    return index;
+}
+
+static NodeId piece_merge_inline_leaves(Store* store, TextDocId doc, NodeId root) {
+    U32 count = piece_count_of(store, root);
+    if (count < 2) return root;
+    U8 prev_inline = 0;
+    if (!piece_has_adjacent_inline(store, root, &prev_inline)) return root;
+    Piece* pieces = (Piece*)arena_alloc(temp_arena(store), sizeof(Piece) * count, 8);
+    piece_collect(store, root, pieces, count);
+    Piece* merged = (Piece*)arena_alloc(temp_arena(store), sizeof(Piece) * count, 8);
+    U32 merged_count = merge_inline_pieces(store, doc, store->write_version, pieces, count, merged);
+    if (merged_count == count) return root;
+    return build_piece_tree_from_pieces(store, merged, merged_count);
 }
 
 }

@@ -72,7 +72,9 @@ bool store_check_invariants(ArcState* state, TextDocId id, char* err, U64 err_ca
     if (lf != stats.lf_lf || cr != stats.lf_cr || crlf != stats.lf_crlf) return fail(err, err_cap, "EOL counts disagree with scan");
     if (max_line != stats.max_line_units) return fail(err, err_cap, "max_line_units disagrees with scan");
     if (stats.bytes == 0 && stats.form != DocForm::Empty) return fail(err, err_cap, "empty document is not Empty form");
-    if (stats.bytes > 0 && stats.form != DocForm::Tree) return fail(err, err_cap, "non-empty document is not Tree form");
+    if (stats.bytes > 0 && stats.bytes <= 4096 && stats.form != DocForm::Page) return fail(err, err_cap, "small document is not Page form");
+    if (stats.bytes > 4096 && stats.form != DocForm::Tree) return fail(err, err_cap, "large document is not Tree form");
+    if (stats.form == DocForm::Page && stats.page_cap < stats.bytes) return fail(err, err_cap, "page capacity is smaller than bytes");
     if (stats.form == DocForm::Tree) {
         if (stats.piece_units != stats.units) return fail(err, err_cap, "piece root units disagree with document units");
         if (stats.line_units != stats.units) return fail(err, err_cap, "line root units disagree with document units");

@@ -77,6 +77,10 @@ U64 utf8_decode_replace(const U8* in, U64 n, U8* out, U64 cap) {
 U64 utf16_units(const U8* s, U64 n) {
     U64 units = 0;
     U64 i = 0;
+    while (i < n && s[i] < 0x80) {
+        units++;
+        i++;
+    }
     while (i < n) {
         U8 c = s[i];
         U32 len = 1;
@@ -144,6 +148,10 @@ U64 encoding_units(Encoding encoding, const U8* s, U64 n) {
 U64 utf16_to_byte(const U8* s, U64 n, U64 units) {
     U64 seen = 0;
     U64 i = 0;
+    while (i < n && seen < units && s[i] < 0x80) {
+        seen++;
+        i++;
+    }
     while (i < n && seen < units) {
         U8 c = s[i];
         U32 len = 1;

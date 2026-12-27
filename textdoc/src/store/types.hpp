@@ -37,6 +37,15 @@ struct Node {
     U8 bytes[kNodeBytes];
 };
 
+struct Page {
+    Version version;
+    U32 cap;
+    U64 bytes;
+    RecordId record;
+    U32 refs;
+    U8 live;
+};
+
 struct Record {
     U8* data;
     U32* line_starts;
@@ -59,6 +68,8 @@ struct Segment {
 struct DocVer {
     Version version;
     DocForm form;
+    U32 page_cap;
+    PageId page;
     NodeId piece_root;
     NodeId line_root;
     U64 units;
@@ -99,6 +110,9 @@ struct Store {
     U32 segment_cap;
     U32* segment_free;
     U32 segment_free_count;
+    Page* pages;
+    U32 page_count;
+    U32 page_cap;
     Doc* docs;
     U32 doc_count;
     U32 doc_cap;
