@@ -3,7 +3,8 @@
 #include "piecetable3/messages.hpp"
 #include "piecetable3/segment_pool.hpp"
 #include "piecetable3/text_node_hdl_pool.hpp"
-#include "piecetable3/state.hpp"
+#include "piecetable3/text_document_system.hpp"
+#include "text_document_system_store.hpp"
 #include "text_doc_store.hpp"
 #include "text_rec_store.hpp"
 
@@ -31,8 +32,8 @@ TEST(Document, OpenStoresTreeHandleOnRoot) {
     ASSERT_FALSE(text_doc_is_none(id));
     TextNodeHdl tree = text_doc_tree(state, id);
     EXPECT_FALSE(text_node_hdl_is_none(tree));
-    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
-    TextDocRoot* root = text_doc_root_ptr(&state->root_table, docs[id.v].root);
+    TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
+    TextDocRoot* root = text_doc_root_ptr(&state->text.root_table, docs[id.v].root);
     EXPECT_EQ(root->tree, tree.v);
     EXPECT_EQ(root->tree_gen, tree.gen);
     EXPECT_EQ(text_doc_line_count(state, id), 2u);
@@ -65,7 +66,7 @@ TEST(Document, FourLineSetupHasEmptyLineAndRope) {
     ASSERT_FALSE(text_doc_is_none(id));
     EXPECT_EQ(text_doc_line_count(state, id), 4u);
     TextNodeHdl tree = text_doc_tree(state, id);
-    U8* raw = segment_pool_at(state->segs, text_node_hdl_segment(state->hdls, tree), text_node_hdl_offset(state->hdls, tree));
+    U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, tree), text_node_hdl_offset(state->text.hdls, tree));
     LineLink* links = (LineLink*)(raw + 32);
     EXPECT_EQ(links[1].kind, LineLinkEmpty);
     EXPECT_TRUE(links[2].kind == LineLinkNode2 || links[2].kind == LineLinkNode3);
@@ -103,8 +104,8 @@ TEST(Document, CommitMarksCurrentRoot) {
     ArcState* state = fresh();
     TextDocId id = text_doc_open(state, (const U8*)"a", 1, 3);
     EXPECT_TRUE(text_doc_commit(state, id));
-    TextDocRootRec* docs = (TextDocRootRec*)state->docs.ptr;
-    TextDocRoot* root = text_doc_root_ptr(&state->root_table, docs[id.v].root);
+    TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
+    TextDocRoot* root = text_doc_root_ptr(&state->text.root_table, docs[id.v].root);
     EXPECT_EQ(root->committed, 1u);
     arc_state_destroy(state);
 }
@@ -115,7 +116,7 @@ TEST(Document, ThreeChunkLineUsesNode3) {
     memset(text, 'n', 48);
     TextDocId id = text_doc_open(state, (const U8*)text, 48, 0);
     TextNodeHdl tree = text_doc_tree(state, id);
-    U8* raw = segment_pool_at(state->segs, text_node_hdl_segment(state->hdls, tree), text_node_hdl_offset(state->hdls, tree));
+    U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, tree), text_node_hdl_offset(state->text.hdls, tree));
     LineLink* links = (LineLink*)(raw + 32);
     EXPECT_EQ(links[0].kind, LineLinkNode3);
     char err[80];
@@ -129,7 +130,7 @@ TEST(Document, FourChunkLineUsesInternalRope) {
     memset(text, 'n', 64);
     TextDocId id = text_doc_open(state, (const U8*)text, 64, 0);
     TextNodeHdl tree = text_doc_tree(state, id);
-    U8* raw = segment_pool_at(state->segs, text_node_hdl_segment(state->hdls, tree), text_node_hdl_offset(state->hdls, tree));
+    U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, tree), text_node_hdl_offset(state->text.hdls, tree));
     LineLink* links = (LineLink*)(raw + 32);
     EXPECT_TRUE(links[0].kind == LineLinkNode2 || links[0].kind == LineLinkNode3);
     char err[80];
@@ -231,6 +232,43 @@ TEST(Document, ChangeRejectsMoreThanFourLines) {
     EXPECT_EQ(text_doc_line_count(state, id), 4u);
     EXPECT_FALSE(text_doc_change_range(state, id, TextRange{3, 1, 3, 1}, (const U8*)"\nx", 2, 2));
     expect_text(state, id, "a\nb\nc\nd");
+    arc_state_destroy(state);
+}
+
+TEST(Document, ArcStateEmbedsTextDocumentSystem) {
+    ArcState* state = fresh();
+    EXPECT_NE(state->text.segs, nullptr);
+    EXPECT_NE(state->text.hdls, nullptr);
+    EXPECT_GT(state->text.table.slots, 0u);
+    EXPECT_GT(state->text.doc_table.slots, 0u);
+    EXPECT_GT(state->text.root_table.slots, 0u);
+    TextDocId id = text_doc_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_FALSE(text_rec_is_none(text_doc_record(state, id)));
+    EXPECT_EQ(text_doc_versions(state, id), 1u);
+    arc_state_destroy(state);
+}
+
+TEST(Document, UnchangedLineKeepsLinkAcrossVersions) {
+    ArcState* state = fresh();
+    TextDocId id = text_doc_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextNodeHdl first = text_doc_tree(state, id);
+    U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, first), text_node_hdl_offset(state->text.hdls, first));
+    ASSERT_NE(raw, nullptr);
+    LineLink* links = (LineLink*)(raw + 32);
+    U32 kept = links[0].target;
+    U32 changed = links[1].target;
+    ASSERT_TRUE(text_doc_change_full(state, id, (const U8*)"ab\nxy", 5, 1));
+    TextNodeHdl second = text_doc_tree(state, id);
+    EXPECT_NE(first.v, second.v);
+    U8* next = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, second), text_node_hdl_offset(state->text.hdls, second));
+    ASSERT_NE(next, nullptr);
+    LineLink* now = (LineLink*)(next + 32);
+    EXPECT_EQ(now[0].target, kept);
+    EXPECT_NE(now[1].target, changed);
+    expect_text(state, id, "ab\nxy");
+    EXPECT_EQ(text_doc_versions(state, id), 2u);
     arc_state_destroy(state);
 }
 

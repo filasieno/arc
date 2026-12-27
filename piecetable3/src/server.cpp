@@ -1,6 +1,6 @@
 #include "piecetable3/document.hpp"
 #include "piecetable3/messages.hpp"
-#include "piecetable3/state.hpp"
+#include "piecetable3/text_document_system.hpp"
 
 #include "ecs/arena.hpp"
 

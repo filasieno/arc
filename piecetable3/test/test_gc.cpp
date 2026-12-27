@@ -1,6 +1,7 @@
 #include "piecetable3/document.hpp"
 #include "piecetable3/line_node.hpp"
-#include "piecetable3/state.hpp"
+#include "piecetable3/text_document_system.hpp"
+#include "text_document_system_store.hpp"
 #include "piecetable3/segment_pool.hpp"
 #include "piecetable3/text_node_hdl_pool.hpp"
 #include "text_node_hdl_pool_store.hpp"
@@ -22,7 +23,7 @@ TEST(Gc, BeginPaintsLiveHandlesWhite) {
     TextDocId id = text_doc_open(state, (const U8*)"abcd", 4, 0);
     TextNodeHdl tree = text_doc_tree(state, id);
     text_doc_gc_begin(state);
-    EXPECT_EQ(text_node_hdl_color(state->hdls, tree), TextNodeWhite);
+    EXPECT_EQ(text_node_hdl_color(state->text.hdls, tree), TextNodeWhite);
     EXPECT_TRUE(text_doc_gc_pending(state));
     arc_state_destroy(state);
 }
@@ -41,7 +42,7 @@ TEST(Gc, FullCollectKeepsLiveTree) {
     TextDocId id = text_doc_open(state, (const U8*)"abcd\\nefgh", 9, 0);
     TextNodeHdl tree = text_doc_tree(state, id);
     text_doc_collect(state);
-    EXPECT_TRUE(text_node_hdl_live(state->hdls, tree));
+    EXPECT_TRUE(text_node_hdl_live(state->text.hdls, tree));
     EXPECT_FALSE(text_doc_gc_pending(state));
     char err[80];
     EXPECT_TRUE(text_doc_tree_check(state, id, err, 80)) << err;
@@ -57,8 +58,8 @@ TEST(Gc, ClosedDocumentFreesOldAndNewTrees) {
     EXPECT_NE(old.v, now.v);
     ASSERT_TRUE(text_doc_close(state, id));
     text_doc_collect(state);
-    EXPECT_FALSE(text_node_hdl_live(state->hdls, old));
-    EXPECT_FALSE(text_node_hdl_live(state->hdls, now));
+    EXPECT_FALSE(text_node_hdl_live(state->text.hdls, old));
+    EXPECT_FALSE(text_node_hdl_live(state->text.hdls, now));
     arc_state_destroy(state);
 }
 
@@ -108,8 +109,8 @@ TEST(Gc, NullStateIsSafe) {
 TEST(Gc, FreedHandleIsSkippedWhilePaintingWhite) {
     ArcState* state = fresh();
     TextDocId id = text_doc_open(state, (const U8*)"abcd", 4, 0);
-    TextNodeHdl extra = text_node_create(state->segs, state->hdls, TextNodeInline, 48, 1);
-    ASSERT_TRUE(text_node_hdl_free(state->hdls, extra));
+    TextNodeHdl extra = text_node_create(state->text.segs, state->text.hdls, TextNodeInline, 48, 1);
+    ASSERT_TRUE(text_node_hdl_free(state->text.hdls, extra));
     text_doc_collect(state);
     EXPECT_TRUE(text_doc_has(state, id));
     arc_state_destroy(state);
@@ -119,15 +120,15 @@ TEST(Gc, CompactMovesLiveNodesFromSparseSegment) {
     ArcState* state = fresh();
     TextDocId id = text_doc_open(state, (const U8*)"abcd", 4, 0);
     TextNodeHdl tree = text_doc_tree(state, id);
-    while (segment_pool_count(state->segs) < 2u) {
-        TextNodeHdl h = text_node_create(state->segs, state->hdls, TextNodeLeaf16, 512, 1);
+    while (segment_pool_count(state->text.segs) < 2u) {
+        TextNodeHdl h = text_node_create(state->text.segs, state->text.hdls, TextNodeLeaf16, 512, 1);
         ASSERT_FALSE(text_node_hdl_is_none(h));
-        ASSERT_TRUE(text_node_hdl_free(state->hdls, h));
+        ASSERT_TRUE(text_node_hdl_free(state->text.hdls, h));
     }
-    TextNodeHdl keep = text_node_create(state->segs, state->hdls, TextNodeLeaf16, 512, 1);
+    TextNodeHdl keep = text_node_create(state->text.segs, state->text.hdls, TextNodeLeaf16, 512, 1);
     ASSERT_FALSE(text_node_hdl_is_none(keep));
     text_doc_collect(state);
-    EXPECT_TRUE(text_node_hdl_live(state->hdls, tree));
+    EXPECT_TRUE(text_node_hdl_live(state->text.hdls, tree));
     char err[80];
     EXPECT_TRUE(text_doc_tree_check(state, id, err, 80)) << err;
     arc_state_destroy(state);
@@ -139,6 +140,6 @@ TEST(Gc, ClosedDocumentRootsAreNotMarked) {
     TextNodeHdl tree = text_doc_tree(state, id);
     ASSERT_TRUE(text_doc_close(state, id));
     text_doc_collect(state);
-    EXPECT_FALSE(text_node_hdl_live(state->hdls, tree));
+    EXPECT_FALSE(text_node_hdl_live(state->text.hdls, tree));
     arc_state_destroy(state);
 }
