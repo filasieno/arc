@@ -354,13 +354,10 @@ static bool rec_grow_cover(ArcState* state, U64 need) {
     return textdoc_doc_store_truncate(state, grow);
 }
 
-static U32 rec_first_fit(TextRecTable* table, U64 size) {
-    U32 cur = table->left;
+static U32 rec_wild_fit(TextRecTable* table, U64 size) {
+    U32 last = table->right;
     TextRec* rec = recs(table);
-    while (cur != text_rec_none_index()) {
-        if (rec[cur].refcount == 0 && rec[cur].size >= size) return cur;
-        cur = rec_next_index(table, cur);
-    }
+    if (rec[last].refcount == 0 && rec[last].size >= size) return last;
     return text_rec_none_index();
 }
 
@@ -433,10 +430,8 @@ TextRecId text_rec_alloc(ArcState* state, U64 size) {
     TextRecId out = text_rec_none();
     if (state != nullptr && size != 0) {
         TextRecTable* table = &state->table;
-        U32 hole = rec_first_fit(table, size);
-        if (hole == text_rec_none_index()) {
-            if (rec_grow_cover(state, state->size + size)) hole = rec_first_fit(table, size);
-        }
+        U32 hole = rec_wild_fit(table, size);
+        if (hole == text_rec_none_index() && rec_grow_cover(state, state->size + size)) hole = table->right;
         if (hole != text_rec_none_index()) {
             U32 live = text_rec_none_index();
             if (rec_split_live(table, hole, size, &live)) out = rec_id(table, live);

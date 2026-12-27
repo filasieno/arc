@@ -189,16 +189,17 @@ TEST(Coverage, RecordReadWriteClampAndRejectZeroOrFreed) {
     arc_state_destroy(state);
 }
 
-TEST(Coverage, FirstFitSkipsUndersizedZeroHole) {
+TEST(Coverage, AllocGrowsWhenWildRemainderIsTooSmall) {
     reset_hooks();
     ArcState* state = fresh();
-    TextRecId a = text_rec_alloc(state, 8);
-    TextRecId b = text_rec_alloc(state, 32);
-    ASSERT_TRUE(text_rec_free(state, a));
-    TextRecId c = text_rec_alloc(state, 16);
-    ASSERT_FALSE(text_rec_is_none(c));
-    EXPECT_EQ(text_rec_off(state, c), 40u);
-    EXPECT_EQ(text_rec_off(state, b), 8u);
+    U64 size = textdoc_doc_store_size(state);
+    TextRecId a = text_rec_alloc(state, size - 8u);
+    ASSERT_FALSE(text_rec_is_none(a));
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 8u);
+    TextRecId b = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(b));
+    EXPECT_EQ(text_rec_off(state, b), size - 8u);
+    EXPECT_GT(textdoc_doc_store_size(state), size);
     arc_state_destroy(state);
 }
 
