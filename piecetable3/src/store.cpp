@@ -73,8 +73,12 @@ bool textdoc_doc_store_truncate(ArcState* state, U64 size) {
                 else store_resize_bytes(state, old);
             }
         } else if (text_rec_table_cover_shrink(state, rounded)) {
-            if (store_resize_bytes(state, size)) ok = true;
-            else text_rec_table_cover_grow(state, state->bytes.cap);
+            if (store_resize_bytes(state, size)) {
+                text_rec_table_cover_shrink_commit(state);
+                ok = true;
+            } else {
+                text_rec_table_cover_shrink_abort(state);
+            }
         }
     }
     text_rec_debug_check(state, "after");

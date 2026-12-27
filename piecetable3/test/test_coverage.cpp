@@ -276,6 +276,14 @@ TEST(Coverage, InternalInitAndCoverRejectBadArgs) {
     EXPECT_FALSE(text_rec_table_cover_shrink(state, 0));
     EXPECT_FALSE(text_rec_table_cover_shrink(state, state->size + 1u));
     EXPECT_TRUE(text_rec_table_cover_shrink(state, state->size));
+    EXPECT_TRUE(text_rec_table_cover_shrink(state, 2048));
+    EXPECT_FALSE(text_rec_table_cover_shrink(state, 1024));
+    text_rec_table_cover_shrink_abort(state);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    text_rec_table_cover_shrink_commit(nullptr);
+    text_rec_table_cover_shrink_abort(nullptr);
+    text_rec_table_cover_shrink_commit(state);
+    text_rec_table_cover_shrink_abort(state);
     text_rec_debug_check(nullptr, "null");
     arc_state_destroy(state);
 }

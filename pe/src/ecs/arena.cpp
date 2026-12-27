@@ -112,7 +112,6 @@ Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept {
     arena->used = 0;
     arena->fd = fd;
     arena->stats = EcsStats{};
-    mem_set(arena->ptr, 0, bytes);
     return Status::Ok;
 }
 
@@ -157,7 +156,6 @@ Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
     }
     if (next == MAP_FAILED) return Status::Full;
     arena->ptr = static_cast<U8*>(next);
-    if (bytes > arena->cap) mem_set(arena->ptr + arena->cap, 0, bytes - arena->cap);
     arena->cap = bytes;
     return Status::Ok;
 }

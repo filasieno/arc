@@ -151,6 +151,24 @@ TEST(DocStore, WriteThenReadRoundTrip) {
     arc_state_destroy(state);
 }
 
+TEST(DocStore, TruncateGrowAfterShrinkZerosNewTail) {
+    ArcState* state = fresh();
+    char fill[16];
+    memset(fill, 'Z', sizeof(fill));
+    ASSERT_EQ(textdoc_doc_store_write(state, 4080, fill, 16), 16u);
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 4096));
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    char out[16];
+    memset(out, 1, sizeof(out));
+    EXPECT_EQ(textdoc_doc_store_read(state, 8192, out, 16), 16u);
+    char zero[16];
+    memset(zero, 0, sizeof(zero));
+    EXPECT_EQ(memcmp(out, zero, 16), 0);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
 TEST(DocStore, TruncateGrowKeepsOldBytes) {
     ArcState* state = fresh();
     const char text[] = "keep-me";

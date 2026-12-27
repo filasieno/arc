@@ -28,8 +28,13 @@ struct TextRecTable {
     U32 left;
     U32 right;
     U32 free_head;
+    U32 drop_head;
+    U32 trim_id;
+    U32 shrink_pending;
     U32 free_blocks;
     U32 live_blocks;
+    U64 trim_size;
+    U64 shrink_size;
     U64 used_bytes;
     U64 unused_bytes;
 };
@@ -46,6 +51,8 @@ constexpr U32 text_rec_none_index() { return 0xffffffffu; }
 bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover);
 bool text_rec_table_cover_grow(ArcState* state, U64 new_size);
 bool text_rec_table_cover_shrink(ArcState* state, U64 new_size);
+void text_rec_table_cover_shrink_commit(ArcState* state);
+void text_rec_table_cover_shrink_abort(ArcState* state);
 void text_rec_debug_check(ArcState* state, const char* when);
 
 }

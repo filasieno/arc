@@ -302,6 +302,11 @@ bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover) {
     table->left = text_rec_none_index();
     table->right = text_rec_none_index();
     table->free_head = text_rec_none_index();
+    table->drop_head = text_rec_none_index();
+    table->trim_id = text_rec_none_index();
+    table->shrink_pending = 0;
+    table->trim_size = 0;
+    table->shrink_size = 0;
     table->free_blocks = 0;
     table->live_blocks = 0;
     table->used_bytes = 0;
@@ -363,26 +368,71 @@ bool text_rec_table_cover_shrink(ArcState* state, U64 new_size) {
     if (state == nullptr || new_size == 0 || new_size > state->size) return false;
     if (new_size == state->size) return true;
     TextRecTable* table = &state->table;
+    if (table->shrink_pending != 0) return false;
+    if (table->root == text_rec_none_index()) return false;
     if (rec_live_past(table, table->root, new_size)) return false;
+    table->drop_head = text_rec_none_index();
+    table->trim_id = text_rec_none_index();
+    table->trim_size = 0;
+    table->shrink_size = state->size;
     U32 last = table->right;
-    while (last != text_rec_none_index()) {
+    while (true) {
         TextRec* rec = recs(table);
         if (rec[last].off + rec[last].size <= new_size) break;
         if (rec[last].off >= new_size) {
             rec_remove(table, last);
-            rec_slot_free(table, last);
+            rec = recs(table);
+            rec[last].next_free = table->drop_head;
+            table->drop_head = last;
             table->used -= 1u;
             last = table->right;
             continue;
         }
+        table->trim_id = last;
+        table->trim_size = rec[last].size;
         rec[last].size = new_size - rec[last].off;
         rec_rebalance_up(table, last);
         break;
     }
-    if (table->root == text_rec_none_index()) return false;
+    table->shrink_pending = 1;
     state->size = new_size;
     rec_stats_refresh(table);
     return true;
+}
+
+void text_rec_table_cover_shrink_commit(ArcState* state) {
+    if (state == nullptr || state->table.shrink_pending == 0) return;
+    TextRecTable* table = &state->table;
+    while (table->drop_head != text_rec_none_index()) {
+        U32 id = table->drop_head;
+        table->drop_head = recs(table)[id].next_free;
+        rec_slot_free(table, id);
+    }
+    table->trim_id = text_rec_none_index();
+    table->trim_size = 0;
+    table->shrink_size = 0;
+    table->shrink_pending = 0;
+}
+
+void text_rec_table_cover_shrink_abort(ArcState* state) {
+    if (state == nullptr || state->table.shrink_pending == 0) return;
+    TextRecTable* table = &state->table;
+    if (table->trim_id != text_rec_none_index()) {
+        recs(table)[table->trim_id].size = table->trim_size;
+        rec_rebalance_up(table, table->trim_id);
+    }
+    while (table->drop_head != text_rec_none_index()) {
+        U32 id = table->drop_head;
+        table->drop_head = recs(table)[id].next_free;
+        rec_insert(table, id);
+        table->used += 1u;
+    }
+    state->size = table->shrink_size;
+    table->trim_id = text_rec_none_index();
+    table->trim_size = 0;
+    table->shrink_size = 0;
+    table->shrink_pending = 0;
+    rec_stats_refresh(table);
 }
 
 static bool rec_grow_cover(ArcState* state, U64 need) {
@@ -461,10 +511,13 @@ TextRecId text_rec_alloc(ArcState* state, U64 size) {
     if (state != nullptr && size != 0 && size <= ~0ull - state->size) {
         TextRecTable* table = &state->table;
         U32 hole = rec_wild_fit(table, size);
-        if (hole == text_rec_none_index() && rec_grow_cover(state, state->size + size)) hole = table->right;
+        bool need_slot = hole == text_rec_none_index() || recs(table)[hole].size != size;
+        if (need_slot && table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) hole = text_rec_none_index();
+        else if (hole == text_rec_none_index() && rec_grow_cover(state, state->size + size)) hole = table->right;
         if (hole != text_rec_none_index()) {
             U32 live = text_rec_none_index();
-            if (rec_split_live(table, hole, size, &live)) out = rec_id(table, live);
+            rec_split_live(table, hole, size, &live);
+            out = rec_id(table, live);
         }
         rec_stats_refresh(table);
     }
