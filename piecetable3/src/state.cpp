@@ -9,11 +9,15 @@ namespace piecetable3 {
 U32 piecetable3_test_fail_map = 0;
 U32 piecetable3_test_fail_recs_create = 0;
 U32 piecetable3_test_fail_table_init = 0;
+U32 piecetable3_test_fail_cover_grow = 0;
 #endif
 
-static U64 store_round(U64 size) {
+static bool store_round(U64 size, U64* out) {
     if (size < pe::ecs_arena_min()) size = pe::ecs_arena_min();
-    return pe::ecs_arena_align(size, pe::ecs_arena_min());
+    U64 align = pe::ecs_arena_min();
+    if (size > ~0ull - (align - 1u)) return false;
+    *out = pe::ecs_arena_align(size, align);
+    return true;
 }
 
 static ArcState* state_map() {
@@ -38,8 +42,8 @@ ArcState* arc_state_create() {
 ArcState* arc_state_create_cap(U64 cap) {
     ArcState* state = state_map();
     if (state == nullptr) return nullptr;
-    U64 rounded = store_round(cap);
-    if (pe::ecs_arena_create(&state->bytes, rounded) != pe::Status::Ok) {
+    U64 rounded = 0;
+    if (!store_round(cap, &rounded) || pe::ecs_arena_create(&state->bytes, rounded) != pe::Status::Ok) {
         state_unmap(state);
         return nullptr;
     }

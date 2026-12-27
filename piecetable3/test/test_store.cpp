@@ -65,13 +65,51 @@ TEST(DocStore, CreateStartsWithWildBlock) {
     arc_state_destroy(state);
 }
 
+TEST(DocStore, ReadSizeWiderThanU32ClampsToStore) {
+    ArcState* state = fresh();
+    char out[4096];
+    memset(out, 0, sizeof(out));
+    U64 huge = 1ull << 32;
+    EXPECT_EQ(textdoc_doc_store_read(state, 0, out, huge), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, WriteSizeWiderThanU32ClampsToStore) {
+    ArcState* state = fresh();
+    char in[4096];
+    memset(in, 'A', sizeof(in));
+    U64 huge = 1ull << 32;
+    EXPECT_EQ(textdoc_doc_store_write(state, 0, in, huge), 4096u);
+    char out[4];
+    memset(out, 0, sizeof(out));
+    EXPECT_EQ(textdoc_doc_store_read(state, 0, out, 4), 4u);
+    EXPECT_EQ(memcmp(out, "AAAA", 4), 0);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, CreateCapRejectsUnroundableHugeSize) {
+    ArcState* state = arc_state_create_cap(~0ull);
+    EXPECT_EQ(state, nullptr);
+    if (state != nullptr) arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateRejectsUnroundableHugeSize) {
+    ArcState* state = fresh();
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, ~0ull));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
 TEST(DocStore, WriteThenReadRoundTrip) {
     ArcState* state = fresh();
     const char text[] = "piece-table-3";
-    EXPECT_EQ(textdoc_doc_store_write(state, 16, text, (U32)strlen(text)), (U32)strlen(text));
+    EXPECT_EQ(textdoc_doc_store_write(state, 16, text, strlen(text)), strlen(text));
     char out[32];
     memset(out, 0, sizeof(out));
-    EXPECT_EQ(textdoc_doc_store_read(state, 16, out, (U32)strlen(text)), (U32)strlen(text));
+    EXPECT_EQ(textdoc_doc_store_read(state, 16, out, strlen(text)), strlen(text));
     EXPECT_STREQ(out, text);
     check_table(state);
     arc_state_destroy(state);
@@ -80,12 +118,12 @@ TEST(DocStore, WriteThenReadRoundTrip) {
 TEST(DocStore, TruncateGrowKeepsOldBytes) {
     ArcState* state = fresh();
     const char text[] = "keep-me";
-    ASSERT_EQ(textdoc_doc_store_write(state, 0, text, (U32)strlen(text)), (U32)strlen(text));
+    ASSERT_EQ(textdoc_doc_store_write(state, 0, text, strlen(text)), strlen(text));
     ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
     EXPECT_GE(textdoc_doc_store_size(state), 9000u);
     char out[16];
     memset(out, 0, sizeof(out));
-    ASSERT_EQ(textdoc_doc_store_read(state, 0, out, (U32)strlen(text)), (U32)strlen(text));
+    ASSERT_EQ(textdoc_doc_store_read(state, 0, out, strlen(text)), strlen(text));
     EXPECT_STREQ(out, text);
     EXPECT_EQ(text_rec_refcount(state, text_rec_rightmost(state)), 0u);
     check_table(state);
@@ -143,6 +181,36 @@ TEST(TextRec, SecondAllocKeepsEarlierRecordIdentity) {
     EXPECT_EQ(text_rec_off(state, a), 0u);
     EXPECT_EQ(text_rec_off(state, b), 64u);
     EXPECT_EQ(a.v, text_rec_leftmost(state).v);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, ReadSizeWiderThanU32ClampsToRecord) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_EQ(text_rec_write(state, a, 0, "abcdefgh", 8), 8u);
+    char out[8];
+    memset(out, 0, sizeof(out));
+    U64 huge = 1ull << 32;
+    EXPECT_EQ(text_rec_read(state, a, 0, out, huge), 8u);
+    EXPECT_EQ(memcmp(out, "abcdefgh", 8), 0);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, WriteSizeWiderThanU32ClampsToRecord) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    char in[8];
+    memset(in, 'Z', sizeof(in));
+    U64 huge = 1ull << 32;
+    EXPECT_EQ(text_rec_write(state, a, 0, in, huge), 8u);
+    char out[8];
+    memset(out, 0, sizeof(out));
+    EXPECT_EQ(text_rec_read(state, a, 0, out, 8), 8u);
+    EXPECT_EQ(memcmp(out, "ZZZZZZZZ", 8), 0);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -421,6 +489,41 @@ TEST(TextRec, CheckInvariantsAcceptsHealthyTree) {
     err[0] = 0;
     EXPECT_TRUE(text_rec_check_invariants(state, err, 80)) << err;
     EXPECT_STREQ(err, "");
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocRejectsSizeThatOverflowsStore) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 4096);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRecId b = text_rec_alloc(state, ~0ull - 4096u + 1u);
+    EXPECT_TRUE(text_rec_is_none(b));
+    EXPECT_EQ(text_rec_off(state, a), 0u);
+    EXPECT_EQ(text_rec_size(state, a), 4096u);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocRejectsWrappedNeedWhenWildRemains) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 100);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRecId b = text_rec_alloc(state, ~0ull - 100u);
+    EXPECT_TRUE(text_rec_is_none(b));
+    EXPECT_EQ(text_rec_off(state, a), 0u);
+    EXPECT_EQ(text_rec_size(state, a), 100u);
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 3996u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocRejectsHugeSizeWithoutHanging) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 1ull << 63);
+    EXPECT_TRUE(text_rec_is_none(a));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
     arc_state_destroy(state);
 }
 

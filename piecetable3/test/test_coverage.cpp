@@ -13,6 +13,7 @@ namespace piecetable3 {
 extern U32 piecetable3_test_fail_map;
 extern U32 piecetable3_test_fail_recs_create;
 extern U32 piecetable3_test_fail_table_init;
+extern U32 piecetable3_test_fail_cover_grow;
 }
 
 static ArcState* fresh() {
@@ -25,6 +26,7 @@ static void reset_hooks() {
     piecetable3_test_fail_map = 0;
     piecetable3_test_fail_recs_create = 0;
     piecetable3_test_fail_table_init = 0;
+    piecetable3_test_fail_cover_grow = 0;
     pe::ecs_test_fail_map = false;
     pe::ecs_test_fail_alloc = pe::id_none();
     pe::ecs_test_fail_mremap = false;
@@ -278,7 +280,7 @@ TEST(Coverage, InternalInitAndCoverRejectBadArgs) {
     arc_state_destroy(state);
 }
 
-TEST(Coverage, SlotGenerationWrapsToOne) {
+TEST(Coverage, SlotGenerationWrapRetiresSlot) {
     reset_hooks();
     ArcState* state = fresh();
     TextRecId a = text_rec_alloc(state, 16);
@@ -298,7 +300,59 @@ TEST(Coverage, SlotGenerationWrapsToOne) {
     ASSERT_TRUE(text_rec_free(state, x));
     ASSERT_TRUE(text_rec_free(state, c));
     ASSERT_TRUE(text_rec_compact(state));
-    EXPECT_EQ(rec[slot].gen, 1u);
+    EXPECT_EQ(rec[slot].gen, 0u);
+    EXPECT_EQ(rec[slot].live, 0u);
+    TextRecId again = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(again));
+    EXPECT_NE(again.v, slot);
+    ASSERT_TRUE(text_rec_free(state, again));
+    ASSERT_TRUE(text_rec_compact(state));
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, StaleIdStaysInvalidAfterGenerationWrap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 16);
+    TextRecId b = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_FALSE(text_rec_is_none(b));
+    ASSERT_EQ(b.gen, 1u);
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_TRUE(text_rec_compact(state));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    TextRecId x = text_rec_alloc(state, 16);
+    U32 slot = state->table.free_head;
+    rec[slot].gen = 0xffffffffu;
+    TextRecId c = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(x));
+    ASSERT_FALSE(text_rec_is_none(c));
+    ASSERT_EQ(c.v, slot);
+    ASSERT_EQ(c.gen, 0xffffffffu);
+    ASSERT_TRUE(text_rec_free(state, x));
+    ASSERT_TRUE(text_rec_free(state, c));
+    ASSERT_TRUE(text_rec_compact(state));
+    TextRecId reused = text_rec_none();
+    for (U32 i = 0; i < 8; i++) {
+        TextRecId id = text_rec_alloc(state, 16);
+        if (text_rec_is_none(id)) break;
+        if (id.v == slot) {
+            reused = id;
+            break;
+        }
+    }
+    if (!text_rec_is_none(reused)) {
+        ASSERT_EQ(text_rec_write(state, reused, 0, "REUSED-SLOT-BYTE", 16), 16u);
+    }
+    TextRecId stale{slot, 1};
+    char out[16];
+    memset(out, 0, sizeof(out));
+    EXPECT_EQ(text_rec_read(state, stale, 0, out, 16), 0u);
+    EXPECT_EQ(text_rec_refcount(state, stale), 0u);
+    EXPECT_EQ(text_rec_size(state, stale), 0u);
+    EXPECT_EQ(text_rec_read(state, b, 0, out, 16), 0u);
+    EXPECT_EQ(text_rec_refcount(state, b), 0u);
     arc_state_destroy(state);
 }
 
@@ -569,8 +623,9 @@ TEST(Coverage, CompactStepWalksPastAdjacentZeroRecords) {
     ASSERT_TRUE(text_rec_free(state, a));
     ASSERT_TRUE(text_rec_free(state, b));
     ASSERT_TRUE(text_rec_compact_step(state));
+    EXPECT_EQ(text_rec_size(state, a), 16u);
     EXPECT_EQ(text_rec_refcount(state, a), 0u);
-    EXPECT_EQ(text_rec_refcount(state, b), 0u);
+    EXPECT_EQ(text_rec_size(state, b), 0u);
     EXPECT_EQ(text_rec_off(state, c), 16u);
     arc_state_destroy(state);
 }
@@ -587,6 +642,71 @@ TEST(Coverage, CompactStepLeavesRightmostHoleUnmerged) {
     ASSERT_TRUE(text_rec_compact_step(state));
     EXPECT_EQ(text_rec_off(state, b), 0u);
     EXPECT_EQ(text_rec_refcount(state, text_rec_rightmost(state)), 0u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, FailedShrinkTruncateKeepsSizeAndCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    U64 size = textdoc_doc_store_size(state);
+    U64 cap = state->bytes.cap;
+    pe::ecs_test_fail_mremap = true;
+    pe::ecs_test_fail_remap_map = true;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 4096));
+    EXPECT_EQ(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(state->bytes.cap, cap);
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, FailedGrowTruncateKeepsByteCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 size = textdoc_doc_store_size(state);
+    U64 cap = state->bytes.cap;
+    piecetable3_test_fail_cover_grow = 1;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, size + 4096u));
+    EXPECT_EQ(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(state->bytes.cap, cap);
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, RetainRejectsRefcountOverflow) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[a.v].refcount = 0xffffffffu;
+    EXPECT_FALSE(text_rec_retain(state, a));
+    EXPECT_EQ(text_rec_refcount(state, a), 0xffffffffu);
+    rec[a.v].refcount = 1;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectWrappedRecordSpan) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 100);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRecId wild = text_rec_rightmost(state);
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U64 live_size = rec[a.v].size;
+    U64 wild_off = rec[wild.v].off;
+    U64 wild_size = rec[wild.v].size;
+    rec[a.v].size = 18446744073709551515ull;
+    rec[wild.v].off = 18446744073709551515ull;
+    rec[wild.v].size = 4197u;
+    state->table.used_bytes = 18446744073709551515ull;
+    state->table.unused_bytes = 4197u;
+    expect_broken(state, "record span");
+    rec[a.v].size = live_size;
+    rec[wild.v].off = wild_off;
+    rec[wild.v].size = wild_size;
+    state->table.used_bytes = live_size;
+    state->table.unused_bytes = wild_size;
     arc_state_destroy(state);
 }
 
