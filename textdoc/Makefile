@@ -54,7 +54,7 @@ oracle-deps:
 	cd oracle && npm install --omit=dev
 
 test: all oracle-deps
-	./build/test_textdoc
+	bash harness/run-gtest-isolated.sh ./build/test_textdoc
 	node harness/client.mjs --server oracle
 	node harness/client.mjs --server textdoc
 	node harness/client.mjs --compare
@@ -71,8 +71,8 @@ stress: oracle-deps build/bench_stress
 bench: oracle-deps build/bench_textdoc
 	node harness/gen-bench-edits.mjs
 	node harness/gen-bench-20k.mjs
-	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=Thousand
-	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=TwentyK
+	./build/bench_textdoc bench/edits-1000.json --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=Thousand
+	./build/bench_textdoc bench/edits-20k-multiline-deletes.json --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=TwentyK
 	node --expose-gc harness/bench-oracle.mjs
 	node --expose-gc harness/bench-oracle.mjs bench/edits-20k-multiline-deletes.json
 

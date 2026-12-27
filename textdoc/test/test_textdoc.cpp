@@ -4,9 +4,12 @@
 #include "textdoc/store.hpp"
 #include "textdoc/utf8.hpp"
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1040,32 +1043,33 @@ TEST(TextDoc, OpenFortyMegabyteRandomLines) {
     unlink(path);
     const U64 target = 40ull * 1024ull * 1024ull;
     const U32 line_chars = 80;
-    Arena* file_arena = arena_create_cap(target + 4096);
-    ASSERT_NE(file_arena, nullptr);
-    U8* text = (U8*)arena_alloc(file_arena, target, 1);
-    ASSERT_NE(text, nullptr);
+    FILE* out = fopen(path, "wb");
+    ASSERT_NE(out, nullptr);
     U64 n = 0;
     U32 rng = 20261227u;
+    U8 line[81];
     while (n + line_chars + 1 <= target) {
         for (U32 i = 0; i < line_chars; i++) {
             rng = rng * 1664525u + 1013904223u;
-            text[n++] = (U8)('a' + (rng % 26u));
+            line[i] = (U8)('a' + (rng % 26u));
         }
-        text[n++] = '\n';
+        line[line_chars] = '\n';
+        ASSERT_EQ(fwrite(line, 1, line_chars + 1, out), line_chars + 1);
+        n += line_chars + 1;
     }
-    FILE* out = fopen(path, "wb");
-    ASSERT_NE(out, nullptr);
-    ASSERT_EQ(fwrite(text, 1, n, out), n);
     ASSERT_EQ(fclose(out), 0);
 
-    FILE* in = fopen(path, "rb");
-    ASSERT_NE(in, nullptr);
-    U8* loaded = (U8*)arena_alloc(file_arena, n, 1);
-    ASSERT_NE(loaded, nullptr);
-    ASSERT_EQ(fread(loaded, 1, n, in), n);
-    ASSERT_EQ(fclose(in), 0);
+    int fd = open(path, O_RDONLY);
+    ASSERT_GE(fd, 0);
+    struct stat st {};
+    ASSERT_EQ(fstat(fd, &st), 0);
+    ASSERT_EQ((U64)st.st_size, n);
+    void* mapped = mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    ASSERT_NE(mapped, MAP_FAILED);
+    const U8* loaded = (const U8*)mapped;
 
-    ArcState* state = arc_state_create_cap(512ull * 1024ull * 1024ull);
+    ArcState* state = arc_state_create_cap(kTestArenaBytes);
     timespec start{};
     timespec end{};
     clock_gettime(CLOCK_MONOTONIC, &start);
@@ -1081,7 +1085,7 @@ TEST(TextDoc, OpenFortyMegabyteRandomLines) {
     EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{1, 0}), 81);
     EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, loaded, n));
     arc_state_destroy(state);
-    arena_destroy(file_arena);
+    munmap(mapped, n);
     unlink(path);
 }
 
