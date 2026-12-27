@@ -1,0 +1,697 @@
+#include "piecetable3/state.hpp"
+#include "piecetable3/text_rec.hpp"
+#include "text_rec_store.hpp"
+
+#include "ecs/arena.hpp"
+
+#include <gtest/gtest.h>
+#include <string.h>
+
+using namespace piecetable3;
+
+namespace piecetable3 {
+extern U32 piecetable3_test_fail_map;
+extern U32 piecetable3_test_fail_recs_create;
+extern U32 piecetable3_test_fail_table_init;
+}
+
+static ArcState* fresh() {
+    ArcState* state = arc_state_create_cap(4096);
+    EXPECT_NE(state, nullptr);
+    return state;
+}
+
+static void reset_hooks() {
+    piecetable3_test_fail_map = 0;
+    piecetable3_test_fail_recs_create = 0;
+    piecetable3_test_fail_table_init = 0;
+    pe::ecs_test_fail_map = false;
+    pe::ecs_test_fail_alloc = pe::id_none();
+    pe::ecs_test_fail_mremap = false;
+    pe::ecs_test_fail_remap_map = false;
+}
+
+TEST(Coverage, DefaultCreateAndNullDestroy) {
+    reset_hooks();
+    ArcState* state = arc_state_create();
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    arc_state_destroy(state);
+    arc_state_destroy(nullptr);
+}
+
+TEST(Coverage, CreateRoundsSmallCap) {
+    reset_hooks();
+    ArcState* state = arc_state_create_cap(100);
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, CreateFailsWhenStateMapFails) {
+    reset_hooks();
+    piecetable3_test_fail_map = 1;
+    EXPECT_EQ(arc_state_create_cap(4096), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenBytesArenaFails) {
+    reset_hooks();
+    pe::ecs_test_fail_map = true;
+    EXPECT_EQ(arc_state_create_cap(4096), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenRecordArenaFails) {
+    reset_hooks();
+    piecetable3_test_fail_recs_create = 1;
+    EXPECT_EQ(arc_state_create_cap(4096), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenTableInitFails) {
+    reset_hooks();
+    piecetable3_test_fail_table_init = 1;
+    EXPECT_EQ(arc_state_create_cap(4096), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, StoreRejectsNullAndEmptyIo) {
+    reset_hooks();
+    ArcState* state = fresh();
+    char buf[4] = {1, 2, 3, 4};
+    EXPECT_EQ(textdoc_doc_store_size(nullptr), 0u);
+    EXPECT_EQ(textdoc_doc_store_read(nullptr, 0, buf, 4), 0u);
+    EXPECT_EQ(textdoc_doc_store_read(state, 0, nullptr, 4), 0u);
+    EXPECT_EQ(textdoc_doc_store_read(state, 0, buf, 0), 0u);
+    EXPECT_EQ(textdoc_doc_store_read(state, 4096, buf, 4), 0u);
+    EXPECT_EQ(textdoc_doc_store_write(nullptr, 0, buf, 4), 0u);
+    EXPECT_EQ(textdoc_doc_store_write(state, 0, nullptr, 4), 0u);
+    EXPECT_EQ(textdoc_doc_store_write(state, 0, buf, 0), 0u);
+    EXPECT_EQ(textdoc_doc_store_write(state, 4096, buf, 4), 0u);
+    EXPECT_FALSE(textdoc_doc_store_truncate(nullptr, 4096));
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, StoreClampsReadWriteAndKeepsSameTruncate) {
+    reset_hooks();
+    ArcState* state = fresh();
+    const char text[] = "abcd";
+    ASSERT_EQ(textdoc_doc_store_write(state, 4094, text, 4), 2u);
+    char out[4];
+    memset(out, 0, sizeof(out));
+    EXPECT_EQ(textdoc_doc_store_read(state, 4094, out, 4), 2u);
+    EXPECT_EQ(out[0], 'a');
+    EXPECT_EQ(out[1], 'b');
+    EXPECT_TRUE(textdoc_doc_store_truncate(state, 100));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, TruncateGrowFailsWhenResizeFails) {
+    reset_hooks();
+    ArcState* state = fresh();
+    pe::ecs_test_fail_alloc = 0;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 9000));
+    reset_hooks();
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, TruncateShrinkRemovesWholeZeroTailRecord) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 size = textdoc_doc_store_size(state);
+    TextRecId live = text_rec_alloc(state, size);
+    ASSERT_FALSE(text_rec_is_none(live));
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    EXPECT_EQ(text_rec_table_used(state), 2u);
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, size));
+    EXPECT_EQ(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(text_rec_table_used(state), 1u);
+    EXPECT_EQ(text_rec_refcount(state, live), 1u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, RecordApisRejectNullAndInvalidIds) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId none = text_rec_none();
+    TextRecId bad{};
+    bad.v = 99;
+    bad.gen = 1;
+    char buf[4];
+    EXPECT_TRUE(text_rec_is_none(none));
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(nullptr, 8)));
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 0)));
+    EXPECT_FALSE(text_rec_free(nullptr, none));
+    EXPECT_FALSE(text_rec_free(state, none));
+    EXPECT_FALSE(text_rec_free(state, bad));
+    EXPECT_FALSE(text_rec_retain(nullptr, none));
+    EXPECT_FALSE(text_rec_retain(state, none));
+    EXPECT_FALSE(text_rec_compact_step(nullptr));
+    EXPECT_FALSE(text_rec_compact(nullptr));
+    EXPECT_TRUE(text_rec_is_none(text_rec_iter_first(nullptr)));
+    EXPECT_TRUE(text_rec_is_none(text_rec_iter_next(nullptr, none)));
+    EXPECT_TRUE(text_rec_is_none(text_rec_iter_next(state, none)));
+    EXPECT_TRUE(text_rec_is_none(text_rec_leftmost(nullptr)));
+    EXPECT_TRUE(text_rec_is_none(text_rec_rightmost(nullptr)));
+    EXPECT_EQ(text_rec_off(nullptr, none), 0u);
+    EXPECT_EQ(text_rec_off(state, none), 0u);
+    EXPECT_EQ(text_rec_size(nullptr, none), 0u);
+    EXPECT_EQ(text_rec_size(state, bad), 0u);
+    EXPECT_EQ(text_rec_refcount(nullptr, none), 0u);
+    EXPECT_EQ(text_rec_refcount(state, none), 0u);
+    EXPECT_EQ(text_rec_read(nullptr, none, 0, buf, 4), 0u);
+    EXPECT_EQ(text_rec_write(nullptr, none, 0, buf, 4), 0u);
+    EXPECT_EQ(text_rec_table_cap(nullptr), 0u);
+    EXPECT_EQ(text_rec_table_used(nullptr), 0u);
+    EXPECT_EQ(text_rec_table_free(nullptr), 0u);
+    EXPECT_GT(text_rec_table_cap(state), 0u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, RecordReadWriteClampAndRejectZeroOrFreed) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 4);
+    ASSERT_EQ(text_rec_write(state, a, 0, "wxyz", 4), 4u);
+    char out[4];
+    EXPECT_EQ(text_rec_read(state, a, 2, out, 4), 2u);
+    EXPECT_EQ(text_rec_write(state, a, 2, "QR", 2), 2u);
+    EXPECT_EQ(text_rec_read(state, a, 4, out, 4), 0u);
+    EXPECT_EQ(text_rec_write(state, a, 4, "Q", 1), 0u);
+    ASSERT_TRUE(text_rec_free(state, a));
+    EXPECT_EQ(text_rec_read(state, a, 0, out, 4), 0u);
+    EXPECT_EQ(text_rec_write(state, a, 0, "Q", 1), 0u);
+    EXPECT_FALSE(text_rec_retain(state, a));
+    EXPECT_FALSE(text_rec_free(state, a));
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, FirstFitSkipsUndersizedZeroHole) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    TextRecId b = text_rec_alloc(state, 32);
+    ASSERT_TRUE(text_rec_free(state, a));
+    TextRecId c = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(c));
+    EXPECT_EQ(text_rec_off(state, c), 40u);
+    EXPECT_EQ(text_rec_off(state, b), 8u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, ExactWildAllocLeavesNoZeroRemainder) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, textdoc_doc_store_size(state));
+    ASSERT_FALSE(text_rec_is_none(a));
+    EXPECT_EQ(text_rec_table_used(state), 1u);
+    EXPECT_EQ(text_rec_rightmost(state).v, a.v);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, RecordTableGrowsAfterManySplits) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 cap = text_rec_table_cap(state);
+    TextRecId ids[96];
+    for (U32 i = 0; i < 96; i++) {
+        ids[i] = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(ids[i]));
+    }
+    EXPECT_GT(text_rec_table_cap(state), cap);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, CompactStepLeavesLiveNeighborUnmerged) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    TextRecId b = text_rec_alloc(state, 8);
+    TextRecId c = text_rec_alloc(state, 8);
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_compact_step(state));
+    EXPECT_EQ(text_rec_off(state, b), 0u);
+    EXPECT_EQ(text_rec_refcount(state, c), 1u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, CheckInvariantsRejectsNullAndTruncatesError) {
+    reset_hooks();
+    char err[2];
+    err[0] = 'x';
+    err[1] = 'y';
+    EXPECT_FALSE(text_rec_check_invariants(nullptr, err, 2));
+    EXPECT_EQ(err[0], 's');
+    EXPECT_EQ(err[1], 0);
+    EXPECT_FALSE(text_rec_check_invariants(nullptr, nullptr, 8));
+    EXPECT_FALSE(text_rec_check_invariants(nullptr, err, 0));
+}
+
+TEST(Coverage, InternalInitAndCoverRejectBadArgs) {
+    reset_hooks();
+    TextRecTable table{};
+    pe::EcsArena arena{};
+    EXPECT_FALSE(text_rec_table_init(nullptr, &arena, 4096));
+    EXPECT_FALSE(text_rec_table_init(&table, nullptr, 4096));
+    EXPECT_FALSE(text_rec_table_init(&table, &arena, 4096));
+    EXPECT_FALSE(text_rec_table_init(&table, &arena, 0));
+    EXPECT_FALSE(text_rec_table_cover_grow(nullptr, 8192));
+    EXPECT_FALSE(text_rec_table_cover_shrink(nullptr, 4096));
+    ArcState* state = fresh();
+    EXPECT_FALSE(text_rec_table_cover_grow(state, 100));
+    EXPECT_TRUE(text_rec_table_cover_grow(state, state->size));
+    EXPECT_FALSE(text_rec_table_cover_shrink(state, 0));
+    EXPECT_FALSE(text_rec_table_cover_shrink(state, state->size + 1u));
+    EXPECT_TRUE(text_rec_table_cover_shrink(state, state->size));
+    text_rec_debug_check(nullptr, "null");
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, SlotGenerationWrapsToOne) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 16);
+    TextRecId b = text_rec_alloc(state, 16);
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_GT(state->table.free, 0u);
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    TextRecId x = text_rec_alloc(state, 16);
+    U32 slot = state->table.free_head;
+    rec[slot].gen = 0xffffffffu;
+    TextRecId c = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(x));
+    ASSERT_FALSE(text_rec_is_none(c));
+    EXPECT_EQ(c.v, slot);
+    ASSERT_TRUE(text_rec_free(state, x));
+    ASSERT_TRUE(text_rec_free(state, c));
+    EXPECT_EQ(rec[slot].gen, 1u);
+    arc_state_destroy(state);
+}
+
+static void expect_broken(ArcState* state, const char* needle) {
+    char err[80];
+    err[0] = 0;
+    EXPECT_FALSE(text_rec_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, needle);
+}
+
+TEST(Coverage, InvariantsDetectBrokenEnds) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U32 root = state->table.root;
+    state->table.root = text_rec_none_index();
+    expect_broken(state, "ends");
+    state->table.root = root;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenRootParent) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[state->table.root].parent = state->table.root;
+    expect_broken(state, "root parent");
+    rec[state->table.root].parent = text_rec_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenLeftmost) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 16)));
+    U32 left = state->table.left;
+    state->table.left = state->table.right;
+    expect_broken(state, "leftmost or rightmost");
+    state->table.left = left;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenParentLink) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 16)));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U32 child = rec[state->table.root].left != text_rec_none_index() ? rec[state->table.root].left : rec[state->table.root].right;
+    U32 parent = rec[child].parent;
+    rec[child].parent = child;
+    expect_broken(state, "parent");
+    rec[child].parent = parent;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenOffset) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[state->table.root].off = 1;
+    expect_broken(state, "record offset");
+    rec[state->table.root].off = 0;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectZeroSize) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U64 size = rec[state->table.root].size;
+    rec[state->table.root].size = 0;
+    expect_broken(state, "record size");
+    rec[state->table.root].size = size;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenOffsetOrder) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U32 left = rec[state->table.root].left != text_rec_none_index() ? rec[state->table.root].left : a.v;
+    U64 off = rec[left].off;
+    rec[left].off = rec[state->table.root].off + rec[state->table.root].size;
+    expect_broken(state, "record offset");
+    rec[left].off = off;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenHeight) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[state->table.root].height = 9;
+    expect_broken(state, "height");
+    rec[state->table.root].height = 1;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenBalance) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    TextRecId b = text_rec_alloc(state, 8);
+    TextRecId c = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_FALSE(text_rec_is_none(b));
+    ASSERT_FALSE(text_rec_is_none(c));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U32 n0 = a.v;
+    U32 n1 = b.v;
+    U32 n2 = c.v;
+    U32 n3 = state->table.right;
+    U32 none = text_rec_none_index();
+    rec[n3].parent = none;
+    rec[n3].left = n2;
+    rec[n3].right = none;
+    rec[n3].height = 4;
+    rec[n2].parent = n3;
+    rec[n2].left = n1;
+    rec[n2].right = none;
+    rec[n2].height = 3;
+    rec[n1].parent = n2;
+    rec[n1].left = n0;
+    rec[n1].right = none;
+    rec[n1].height = 2;
+    rec[n0].parent = n1;
+    rec[n0].left = none;
+    rec[n0].right = none;
+    rec[n0].height = 1;
+    state->table.root = n3;
+    state->table.left = n0;
+    state->table.right = n3;
+    expect_broken(state, "balance");
+    EXPECT_DEATH(arc_state_destroy(state), "TEXTDOC_DEBUG_SLOW");
+}
+
+TEST(Coverage, InvariantsDetectBrokenCoverAndUsed) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 size = state->size;
+    state->size = size + 1u;
+    expect_broken(state, "cover");
+    state->size = size;
+    U32 used = state->table.used;
+    state->table.used = used + 1u;
+    expect_broken(state, "used");
+    state->table.used = used;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenFreeList) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 16);
+    TextRecId b = text_rec_alloc(state, 16);
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_GT(state->table.free, 0u);
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U32 head = state->table.free_head;
+    rec[head].live = 1;
+    expect_broken(state, "free list");
+    rec[head].live = 0;
+    U32 free_n = state->table.free;
+    state->table.free = free_n + 1u;
+    expect_broken(state, "free count");
+    state->table.free = free_n;
+    rec[head].next_free = head;
+    expect_broken(state, "free cycle");
+    rec[head].next_free = text_rec_none_index();
+    state->table.free = 0;
+    state->table.free_head = text_rec_none_index();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectDeadTreeIndex) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[state->table.root].live = 0;
+    expect_broken(state, "record index");
+    rec[state->table.root].live = 1;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, DebugSlowTrapsOnBrokenTree) {
+    reset_hooks();
+    ASSERT_DEATH({
+        ArcState* state = arc_state_create_cap(4096);
+        state->table.root = text_rec_none_index();
+        text_rec_table_used(state);
+    }, "TEXTDOC_DEBUG_SLOW");
+}
+
+TEST(Coverage, StaleAndDeadRecordIdsAreRejected) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 16);
+    TextRecId b = text_rec_alloc(state, 16);
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_free(state, b));
+    EXPECT_EQ(text_rec_size(state, b), 0u);
+    TextRecId c = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(c));
+    TextRecId stale = c;
+    stale.gen = c.gen + 1u;
+    EXPECT_EQ(text_rec_refcount(state, stale), 0u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, FreeingSoleLiveRecordHasNoNextNeighbor) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, textdoc_doc_store_size(state));
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_TRUE(text_rec_free(state, a));
+    EXPECT_EQ(text_rec_table_used(state), 1u);
+    EXPECT_EQ(text_rec_refcount(state, text_rec_leftmost(state)), 0u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, ShrinkFailsWhenLeftSubtreeHoldsLiveTail) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 100)));
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 100)));
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 100)));
+    EXPECT_FALSE(text_rec_table_cover_shrink(state, 50));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, CompactStepWalksPastAdjacentZeroRecords) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    TextRecId b = text_rec_alloc(state, 8);
+    TextRecId c = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_FALSE(text_rec_is_none(b));
+    ASSERT_FALSE(text_rec_is_none(c));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[a.v].refcount = 0;
+    rec[b.v].refcount = 0;
+    ASSERT_TRUE(text_rec_compact_step(state));
+    EXPECT_EQ(text_rec_off(state, a), 0u);
+    EXPECT_EQ(text_rec_off(state, c), 8u);
+    rec[a.v].refcount = 0;
+    rec[b.v].refcount = 0;
+    rec[c.v].refcount = 1;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, CompactStepLeavesRightmostHoleUnmerged) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 size = textdoc_doc_store_size(state);
+    TextRecId a = text_rec_alloc(state, 16);
+    TextRecId b = text_rec_alloc(state, size - 16u);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_FALSE(text_rec_is_none(b));
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_compact_step(state));
+    EXPECT_EQ(text_rec_off(state, b), 0u);
+    EXPECT_EQ(text_rec_refcount(state, text_rec_rightmost(state)), 0u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, AllocFailsWhenStoreOrTableCannotGrow) {
+    reset_hooks();
+    ArcState* state = fresh();
+    U64 size = textdoc_doc_store_size(state);
+    TextRecId full = text_rec_alloc(state, size);
+    ASSERT_FALSE(text_rec_is_none(full));
+    pe::ecs_test_fail_alloc = 0;
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 16)));
+    reset_hooks();
+    ASSERT_TRUE(text_rec_free(state, full));
+    while (state->table.slots < state->table.cap) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
+    }
+    pe::ecs_test_fail_alloc = 0;
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 8)));
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, TableInitAndCoverGrowFailWhenArenaResizeFails) {
+    reset_hooks();
+    pe::EcsArena arena{};
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 8192), pe::Status::Ok);
+    arena.used = arena.cap;
+    TextRecTable table{};
+    pe::ecs_test_fail_alloc = 0;
+    EXPECT_FALSE(text_rec_table_init(&table, &arena, 4096));
+    reset_hooks();
+    pe::ecs_arena_destroy(&arena);
+    ArcState* state = fresh();
+    while (state->table.slots < state->table.cap) {
+        ASSERT_TRUE(textdoc_doc_store_truncate(state, textdoc_doc_store_size(state) + 4096u));
+        TextRecId extra = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(extra));
+    }
+    TextRecId wild = text_rec_rightmost(state);
+    if (text_rec_refcount(state, wild) == 0) {
+        TextRecId rest = text_rec_alloc(state, text_rec_size(state, wild));
+        ASSERT_FALSE(text_rec_is_none(rest));
+    }
+    pe::ecs_test_fail_alloc = 0;
+    EXPECT_FALSE(text_rec_table_cover_grow(state, state->size + 4096u));
+    reset_hooks();
+    U32 right = state->table.right;
+    state->table.right = text_rec_none_index();
+    EXPECT_FALSE(text_rec_table_cover_grow(state, state->size + 4096u));
+    state->table.right = right;
+    U32 root = state->table.root;
+    U32 left = state->table.left;
+    right = state->table.right;
+    state->table.root = text_rec_none_index();
+    state->table.left = text_rec_none_index();
+    state->table.right = text_rec_none_index();
+    EXPECT_FALSE(text_rec_table_cover_shrink(state, 4096));
+    state->table.root = root;
+    state->table.left = left;
+    state->table.right = right;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectBrokenRightEndsAndIndex) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 16)));
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 16)));
+    ASSERT_FALSE(text_rec_is_none(text_rec_alloc(state, 16)));
+    U32 left = state->table.left;
+    U32 right = state->table.right;
+    state->table.left = text_rec_none_index();
+    expect_broken(state, "ends");
+    state->table.left = left;
+    state->table.right = text_rec_none_index();
+    expect_broken(state, "ends");
+    state->table.right = left;
+    expect_broken(state, "leftmost or rightmost");
+    state->table.right = right;
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    ASSERT_NE(rec[state->table.root].right, text_rec_none_index());
+    U32 right_child = rec[state->table.root].right;
+    U32 saved = rec[right_child].left;
+    rec[right_child].left = state->table.slots;
+    expect_broken(state, "record index");
+    rec[right_child].left = saved;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectRightHeavyBalanceAndFreeIndex) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    TextRecId b = text_rec_alloc(state, 8);
+    TextRecId c = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_FALSE(text_rec_is_none(b));
+    ASSERT_FALSE(text_rec_is_none(c));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U32 n0 = a.v;
+    U32 n1 = b.v;
+    U32 n2 = c.v;
+    U32 n3 = state->table.right;
+    U32 none = text_rec_none_index();
+    rec[n0].parent = none;
+    rec[n0].left = none;
+    rec[n0].right = n1;
+    rec[n0].height = 4;
+    rec[n1].parent = n0;
+    rec[n1].left = none;
+    rec[n1].right = n2;
+    rec[n1].height = 3;
+    rec[n2].parent = n1;
+    rec[n2].left = none;
+    rec[n2].right = n3;
+    rec[n2].height = 2;
+    rec[n3].parent = n2;
+    rec[n3].left = none;
+    rec[n3].right = none;
+    rec[n3].height = 1;
+    state->table.root = n0;
+    state->table.left = n0;
+    state->table.right = n3;
+    expect_broken(state, "balance");
+    rec[n0].right = none;
+    rec[n0].height = 1;
+    rec[n1].parent = none;
+    rec[n2].parent = none;
+    rec[n3].parent = none;
+    state->table.root = n0;
+    state->table.left = n0;
+    state->table.right = n0;
+    state->size = rec[n0].size;
+    state->table.used = 1;
+    state->table.free = 1;
+    state->table.free_head = state->table.slots;
+    expect_broken(state, "free list");
+    EXPECT_DEATH(arc_state_destroy(state), "TEXTDOC_DEBUG_SLOW");
+}

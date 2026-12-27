@@ -13,8 +13,7 @@ using I64 = int64_t;
 
 struct TextRecId {
     U32 v;
-    U32 pad;
-    U64 off;
+    U32 gen;
 };
 
 }

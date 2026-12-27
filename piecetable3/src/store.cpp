@@ -19,39 +19,52 @@ static bool store_resize_bytes(ArcState* state, U64 size) {
 }
 
 U64 textdoc_doc_store_size(ArcState* state) {
-    return state == nullptr ? 0 : state->size;
+    text_rec_debug_check(state, "before");
+    U64 size = state == nullptr ? 0 : state->size;
+    text_rec_debug_check(state, "after");
+    return size;
 }
 
 U32 textdoc_doc_store_read(ArcState* state, U64 off, void* out, U32 out_size) {
-    if (state == nullptr || out == nullptr || out_size == 0) return 0;
-    if (off >= state->size) return 0;
-    U64 avail = state->size - off;
-    U32 n = out_size;
-    if ((U64)n > avail) n = (U32)avail;
-    pe::mem_copy(out, state->bytes.ptr + off, n);
+    text_rec_debug_check(state, "before");
+    U32 n = 0;
+    if (state != nullptr && out != nullptr && out_size != 0 && off < state->size) {
+        U64 avail = state->size - off;
+        n = out_size;
+        if ((U64)n > avail) n = (U32)avail;
+        pe::mem_copy(out, state->bytes.ptr + off, n);
+    }
+    text_rec_debug_check(state, "after");
     return n;
 }
 
 U32 textdoc_doc_store_write(ArcState* state, U64 off, const void* in, U32 in_size) {
-    if (state == nullptr || in == nullptr || in_size == 0) return 0;
-    if (off >= state->size) return 0;
-    U64 avail = state->size - off;
-    U32 n = in_size;
-    if ((U64)n > avail) n = (U32)avail;
-    pe::mem_copy(state->bytes.ptr + off, in, n);
+    text_rec_debug_check(state, "before");
+    U32 n = 0;
+    if (state != nullptr && in != nullptr && in_size != 0 && off < state->size) {
+        U64 avail = state->size - off;
+        n = in_size;
+        if ((U64)n > avail) n = (U32)avail;
+        pe::mem_copy(state->bytes.ptr + off, in, n);
+    }
+    text_rec_debug_check(state, "after");
     return n;
 }
 
 bool textdoc_doc_store_truncate(ArcState* state, U64 size) {
-    if (state == nullptr) return false;
-    U64 rounded = store_round(size);
-    if (rounded == state->size) return true;
-    if (rounded > state->size) {
-        if (!store_resize_bytes(state, rounded)) return false;
-        return text_rec_table_cover_grow(state, state->bytes.cap);
+    text_rec_debug_check(state, "before");
+    bool ok = false;
+    if (state != nullptr) {
+        U64 rounded = store_round(size);
+        if (rounded == state->size) ok = true;
+        else if (rounded > state->size) {
+            if (store_resize_bytes(state, rounded)) ok = text_rec_table_cover_grow(state, state->bytes.cap);
+        } else if (text_rec_table_cover_shrink(state, rounded)) {
+            ok = store_resize_bytes(state, rounded);
+        }
     }
-    if (!text_rec_table_cover_shrink(state, rounded)) return false;
-    return store_resize_bytes(state, rounded);
+    text_rec_debug_check(state, "after");
+    return ok;
 }
 
 }

@@ -5,19 +5,29 @@
 
 namespace piecetable3 {
 
+#if defined(TEXTDOC_DEBUG_SLOW)
+U32 piecetable3_test_fail_map = 0;
+U32 piecetable3_test_fail_recs_create = 0;
+U32 piecetable3_test_fail_table_init = 0;
+#endif
+
 static U64 store_round(U64 size) {
     if (size < pe::ecs_arena_min()) size = pe::ecs_arena_min();
     return pe::ecs_arena_align(size, pe::ecs_arena_min());
 }
 
 static ArcState* state_map() {
-    void* ptr = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* ptr = MAP_FAILED;
+#if defined(TEXTDOC_DEBUG_SLOW)
+    if (piecetable3_test_fail_map == 0) ptr = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#else
+    ptr = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
     if (ptr == MAP_FAILED) return nullptr;
     return (ArcState*)ptr;
 }
 
 static void state_unmap(ArcState* state) {
-    if (state == nullptr) return;
     munmap(state, 4096);
 }
 
@@ -35,23 +45,34 @@ ArcState* arc_state_create_cap(U64 cap) {
     }
     state->bytes.used = state->bytes.cap;
     state->size = state->bytes.cap;
+#if defined(TEXTDOC_DEBUG_SLOW)
+    if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = true;
+#endif
     if (pe::ecs_arena_create(&state->recs, sizeof(TextRec) * 8u) != pe::Status::Ok) {
+#if defined(TEXTDOC_DEBUG_SLOW)
+        pe::ecs_test_fail_map = false;
+#endif
         pe::ecs_arena_destroy(&state->bytes);
         state_unmap(state);
         return nullptr;
     }
     state->recs.used = state->recs.cap;
+#if defined(TEXTDOC_DEBUG_SLOW)
+    if (piecetable3_test_fail_table_init != 0) state->size = 0;
+#endif
     if (!text_rec_table_init(&state->table, &state->recs, state->size)) {
         pe::ecs_arena_destroy(&state->recs);
         pe::ecs_arena_destroy(&state->bytes);
         state_unmap(state);
         return nullptr;
     }
+    text_rec_debug_check(state, "after");
     return state;
 }
 
 void arc_state_destroy(ArcState* state) {
     if (state == nullptr) return;
+    text_rec_debug_check(state, "before");
     pe::ecs_arena_destroy(&state->recs);
     pe::ecs_arena_destroy(&state->bytes);
     state_unmap(state);
