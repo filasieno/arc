@@ -114,7 +114,6 @@ static U32 gc_sweep_nodes_budget(Store* store, U32 budget) {
     while (done < budget && store->sweep_node < store->node_count) {
         U32 id = store->sweep_node++;
         if (store->node_color[id] == (U8)GcColor::White) {
-            release_leaf_records(store, NodeId{id});
             node_free_push(store, id);
         }
         done++;
@@ -206,9 +205,21 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
         store->segments[s].free = 0;
     }
     store->segment_free_count = 0;
+    store->record_free_count = 0;
     for (U32 i = 0; i < store->record_count; i++) {
         Record* rec = &store->records[i];
-        if (rec->refs == 0 || rec->segment.v >= store->segment_count) continue;
+        if (rec->refs == 0) {
+            if (store->record_free_count == store->record_free_cap) {
+                U32 cap = store->record_free_cap ? store->record_free_cap * 2 : 64;
+                U32* next = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
+                if (store->record_free) memcpy(next, store->record_free, sizeof(U32) * store->record_free_count);
+                store->record_free = next;
+                store->record_free_cap = cap;
+            }
+            store->record_free[store->record_free_count++] = i;
+            continue;
+        }
+        if (rec->segment.v >= store->segment_count) continue;
         store->segments[rec->segment.v].live_records++;
     }
     gc_begin(store);

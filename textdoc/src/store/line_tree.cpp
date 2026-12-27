@@ -454,147 +454,26 @@ static NodeId line_rewrite_one_leaf(Store* store, NodeId root, Path* path, const
 }
 
 NodeId line_replace_span(Store* store, NodeId root, U32 start_line, U32 end_line, const LineLeaf* lines, U32 count) {
-    Path path{};
-    U32 leaf_index = 0;
-    line_seek(store, root, start_line, &path, &leaf_index);
-    Path end_path{};
-    U32 end_index = 0;
-    line_seek(store, root, end_line, &end_path, &end_index);
-    U8 same_leaf = path.frames[path.depth - 1].node.v == end_path.frames[end_path.depth - 1].node.v;
-    if (same_leaf) {
-        LineLeaf old_lines[kLineLeafCap];
-        U32 old_count = read_line_leaf_slots(store, path.frames[path.depth - 1].node, old_lines);
-        LineLeaf next[kLineLeafCap + 64];
-        U32 next_count = 0;
-        U32 span = end_line >= start_line ? end_line - start_line + 1 : 0;
-        for (U32 i = 0; i < leaf_index; i++) next[next_count++] = old_lines[i];
-        for (U32 i = 0; i < count; i++) next[next_count++] = lines[i];
-        for (U32 i = leaf_index + span; i < old_count; i++) next[next_count++] = old_lines[i];
-        return line_rebalance_at(store, line_rewrite_one_leaf(store, root, &path, next, next_count), start_line);
+    U32 total = (U32)line_tree_count(store, root);
+    if (start_line > total) start_line = total;
+    if (end_line >= total) end_line = total ? total - 1 : 0;
+    if (end_line < start_line) end_line = start_line;
+    U32 span = total == 0 ? 0 : end_line - start_line + 1;
+    U32 next_count = total - span + count;
+    LineLeaf* next = (LineLeaf*)arena_alloc(temp_arena(store), sizeof(LineLeaf) * (next_count ? next_count : 1), 8);
+    U32 n = 0;
+    for (U32 i = 0; i < start_line && i < total; i++) {
+        U64 start = 0;
+        line_leaf_at(store, root, i, &next[n++], &start);
     }
-    path_writable(store, &path);
-    line_seek(store, path.frames[0].node, end_line, &end_path, &end_index);
-    path_writable(store, &end_path);
-    LineLeaf start_old[kLineLeafCap];
-    read_line_leaf_slots(store, path.frames[path.depth - 1].node, start_old);
-    LineLeaf start_next[kLineLeafCap + 64];
-    U32 start_next_count = 0;
-    for (U32 i = 0; i < leaf_index; i++) start_next[start_next_count++] = start_old[i];
-    for (U32 i = 0; i < count; i++) start_next[start_next_count++] = lines[i];
-
-    LineLeaf end_old[kLineLeafCap];
-    U32 end_count = read_line_leaf_slots(store, end_path.frames[end_path.depth - 1].node, end_old);
-    LineLeaf end_next[kLineLeafCap];
-    U32 end_next_count = 0;
-    for (U32 i = end_index + 1; i < end_count; i++) end_next[end_next_count++] = end_old[i];
-
-    NodeId start_leaf = path.frames[path.depth - 1].node;
-    NodeId end_leaf = end_path.frames[end_path.depth - 1].node;
-    if (start_next_count + end_next_count <= kLineLeafCap) {
-        LineLeaf merged[kLineLeafCap];
-        U32 merged_count = 0;
-        for (U32 i = 0; i < start_next_count; i++) merged[merged_count++] = start_next[i];
-        for (U32 i = 0; i < end_next_count; i++) merged[merged_count++] = end_next[i];
-        if (merged_count == 0) {
-            LineLeaf empty{0, 0, 0, 0, {0, 0, 0, 0, 0}};
-            write_line_leaf(store, start_leaf, &empty, 1);
-        } else {
-            write_line_leaf(store, start_leaf, merged, merged_count);
-        }
-        end_next_count = 0;
-    } else {
-        if (start_next_count == 0) {
-            LineLeaf empty{0, 0, 0, 0, {0, 0, 0, 0, 0}};
-            write_line_leaf(store, start_leaf, &empty, 1);
-        } else if (start_next_count <= kLineLeafCap) {
-            write_line_leaf(store, start_leaf, start_next, start_next_count);
-        } else {
-            return line_rebalance_at(store, line_rewrite_one_leaf(store, root, &path, start_next, start_next_count), start_line);
-        }
-        if (end_next_count == 0) {
-            LineLeaf empty{0, 0, 0, 0, {0, 0, 0, 0, 0}};
-            write_line_leaf(store, end_leaf, &empty, 1);
-        } else {
-            write_line_leaf(store, end_leaf, end_next, end_next_count);
-        }
+    for (U32 i = 0; i < count; i++) next[n++] = lines[i];
+    for (U32 i = start_line + span; i < total; i++) {
+        U64 start = 0;
+        line_leaf_at(store, root, i, &next[n++], &start);
     }
-
-    if (path.depth >= 2) {
-        NodeId parent = writable(store, path.frames[path.depth - 2].node);
-        path.frames[path.depth - 2].node = parent;
-        U8* n = node_bytes(store, parent);
-        U32 left = path.frames[path.depth - 2].child;
-        if (end_path.depth >= 2 && path.frames[path.depth - 2].node.v == end_path.frames[end_path.depth - 2].node.v) {
-            U32 right = end_path.frames[end_path.depth - 2].child;
-            U32 drop_from = left + 1;
-            U32 drop_to = (end_next_count == 0) ? right : (right > 0 ? right - 1 : 0);
-            if (right > left && drop_from <= drop_to && drop_to < n[1]) {
-                U32 w = 0;
-                U32 old = n[1];
-                for (U32 i = 0; i < old; i++) {
-                    if (i >= drop_from && i <= drop_to) continue;
-                    if (w != i) memcpy(n + 16 + w * 16, n + 16 + i * 16, 16);
-                    w++;
-                }
-                n[1] = (U8)w;
-                refresh_line_internal(store, parent);
-            }
-        } else if (left + 1 < n[1]) {
-            U32 w = 0;
-            U32 old = n[1];
-            for (U32 i = 0; i < old; i++) {
-                if (i > left) continue;
-                if (w != i) memcpy(n + 16 + w * 16, n + 16 + i * 16, 16);
-                w++;
-            }
-            n[1] = (U8)w;
-            refresh_line_internal(store, parent);
-        }
-        refresh_line_path(store, &path);
-    }
-    if (end_next_count > 0 && end_path.depth >= 2) {
-        NodeId end_parent = writable(store, end_path.frames[end_path.depth - 2].node);
-        end_path.frames[end_path.depth - 2].node = end_parent;
-        U8* n = node_bytes(store, end_parent);
-        U32 right = end_path.frames[end_path.depth - 2].child;
-        if (right > 0 && (path.depth < 2 || path.frames[path.depth - 2].node.v != end_parent.v)) {
-            U32 w = 0;
-            U32 old = n[1];
-            for (U32 i = 0; i < old; i++) {
-                if (i < right) continue;
-                memcpy(n + 16 + w * 16, n + 16 + i * 16, 16);
-                w++;
-            }
-            n[1] = (U8)w;
-            refresh_line_internal(store, end_parent);
-        }
-        refresh_line_path(store, &end_path);
-    }
-    U32 join = 0;
-    U32 limit = path.depth < end_path.depth ? path.depth : end_path.depth;
-    while (join + 1 < limit && path.frames[join].node.v == end_path.frames[join].node.v) join++;
-    if (join > 0 && path.frames[join].node.v != end_path.frames[join].node.v) join--;
-    if (join + 1 < path.depth && join + 1 < end_path.depth) {
-        NodeId join_node = writable(store, path.frames[join].node);
-        U8* n = node_bytes(store, join_node);
-        U32 left = path.frames[join].child;
-        U32 right = end_path.frames[join].child;
-        if (right > left + 1) {
-            U32 w = 0;
-            U32 old = n[1];
-            for (U32 i = 0; i < old; i++) {
-                if (i > left && i < right) continue;
-                if (w != i) memcpy(n + 16 + w * 16, n + 16 + i * 16, 16);
-                w++;
-            }
-            n[1] = (U8)w;
-            refresh_line_internal(store, join_node);
-        }
-        path.frames[join].node = join_node;
-        refresh_line_path(store, &path);
-    }
-    return line_rebalance_at(store, line_collapse_root(store, path.frames[0].node), start_line);
+    return build_line_tree_from_leaves(store, next, n);
 }
+
 
 U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* ins, U64 ins_bytes, LineLeaf* out, U32* start_line, U32* end_line) {
     U64 start_base = 0;

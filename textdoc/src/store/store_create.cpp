@@ -19,6 +19,8 @@ Store* store_create(ArcState* state) {
     store->node_free = (U32*)arena_alloc(arena, sizeof(U32) * 1024, 4);
     store->node_free_cap = 1024;
     store->segment_free = (U32*)arena_alloc(arena, sizeof(U32) * 64, 4);
+    store->record_free = (U32*)arena_alloc(arena, sizeof(U32) * 64, 4);
+    store->record_free_cap = 64;
     store->persist = 1;
     return store;
 }

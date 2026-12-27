@@ -143,9 +143,10 @@ static U8* segment_take(Store* store, U64 bytes, SegmentId* segment) {
         return store->segments[segment->v].data;
     }
     if (store->segment_count == 0 || store->segments[store->segment_count - 1].free || store->segments[store->segment_count - 1].used + need > kSegmentBytes) {
-        alloc_segment(store);
+        *segment = alloc_segment(store);
+    } else {
+        *segment = SegmentId{store->segment_count - 1};
     }
-    *segment = SegmentId{store->segment_count - 1};
     Segment* seg = &store->segments[segment->v];
     U8* out = seg->data + seg->used;
     seg->used += (U32)need;
@@ -169,7 +170,32 @@ static void fill_line_starts(Store* store, Record* rec) {
     }
 }
 
+static void record_free_push(Store* store, U32 id) {
+    if (store->record_free_count == store->record_free_cap) {
+        U32 cap = store->record_free_cap ? store->record_free_cap * 2 : 64;
+        U32* next = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
+        if (store->record_free) memcpy(next, store->record_free, sizeof(U32) * store->record_free_count);
+        store->record_free = next;
+        store->record_free_cap = cap;
+    }
+    store->record_free[store->record_free_count++] = id;
+}
+
 static RecordId alloc_record(Store* store, TextDocId doc, const U8* data, U64 bytes, Version version) {
+    if (store->record_free_count > 0) {
+        RecordId id{store->record_free[--store->record_free_count]};
+        Record* rec = &store->records[id.v];
+        rec->data = segment_take(store, bytes, &rec->segment);
+        if (bytes) memcpy(rec->data, data, bytes);
+        rec->bytes = bytes;
+        rec->units = utf16_units(data, bytes);
+        rec->refs = 0;
+        rec->version = version;
+        rec->doc = doc;
+        fill_line_starts(store, rec);
+        store->segments[rec->segment.v].live_records++;
+        return id;
+    }
     if (store->record_count == store->record_cap) {
         U32 cap = store->record_cap ? store->record_cap * 2 : 32;
         Record* next = (Record*)arena_alloc(store->arena, sizeof(Record) * cap, 16);
@@ -199,14 +225,22 @@ static void retain_record(Store* store, RecordId id) {
 static void release_record(Store* store, RecordId id) {
     if (id.v >= store->record_count) return;
     Record* rec = &store->records[id.v];
-    if (rec->refs > 0) rec->refs--;
-    if (rec->refs == 0 && rec->segment.v < store->segment_count && store->segments[rec->segment.v].live_records > 0) {
-        store->segments[rec->segment.v].live_records--;
-        if (store->segments[rec->segment.v].live_records == 0) {
-            store->segments[rec->segment.v].free = 1;
-            store->segment_free[store->segment_free_count++] = rec->segment.v;
+    if (rec->refs == 0) return;
+    rec->refs--;
+    if (rec->refs == 0) {
+        record_free_push(store, id.v);
+        if (rec->segment.v < store->segment_count && store->segments[rec->segment.v].live_records > 0) {
+            store->segments[rec->segment.v].live_records--;
+            if (store->segments[rec->segment.v].live_records == 0) {
+                store->segments[rec->segment.v].free = 1;
+                store->segment_free[store->segment_free_count++] = rec->segment.v;
+            }
         }
     }
+}
+
+void release_record_ref(Store* store, RecordId id) {
+    release_record(store, id);
 }
 
 Doc* find_doc(Store* store, TextDocId id) {
@@ -275,10 +309,29 @@ DocVer* append_root(Store* store, Doc* doc) {
     return &root->ver;
 }
 
+static void release_tree_leaf_records(Store* store, NodeId id) {
+    if (id.v >= store->node_count) return;
+    U8* n = node_bytes(store, id);
+    if (n[0] == 1) {
+        release_leaf_records(store, id);
+        return;
+    }
+    if (n[0] != 2) return;
+    for (U32 i = 0; i < n[1]; i++) release_tree_leaf_records(store, NodeId{get_u32(n + 16 + i * 12)});
+}
+
+static void release_ver_storage(Store* store, DocVer* ver) {
+    if (!ver || !ver->live) return;
+    if (ver->form == DocForm::Page) release_page(store, ver->page);
+    if (ver->form == DocForm::Tree) release_tree_leaf_records(store, ver->piece_root);
+    ver->live = 0;
+}
+
 void clear_roots(Store* store, Doc* doc) {
     Root* r = doc_head(doc);
     while (r) {
         Root* next = r->next == &doc->sentinel ? nullptr : r->next;
+        release_ver_storage(store, &r->ver);
         free_root(store, r);
         r = next;
     }
@@ -401,8 +454,9 @@ Piece piece_prefix_units(Store* store, TextDocId doc, Version version, Piece pie
     const U8* src = piece_text(store, piece, &src_n);
     U32 byte = (U32)utf16_to_byte(src, src_n, units);
     if (utf16_units(src, byte) == units) return slice_piece(store, piece, 0, byte);
-    U8* text = (U8*)arena_alloc(temp_arena(store), src_n + 4, 1);
-    U64 n = utf16_encode_wtf8(src, src_n, 0, units, text, src_n + 4);
+    U64 cap = piece.unit_len * 3 + 4;
+    U8* text = (U8*)arena_alloc(temp_arena(store), cap, 1);
+    U64 n = utf16_encode_wtf8(src, src_n, 0, units, text, cap);
     return piece_from_bytes(store, doc, version, text, (U32)n);
 }
 
@@ -411,8 +465,9 @@ Piece piece_suffix_units(Store* store, TextDocId doc, Version version, Piece pie
     const U8* src = piece_text(store, piece, &src_n);
     U32 byte = (U32)utf16_to_byte(src, src_n, units);
     if (utf16_units(src, byte) == units) return slice_piece(store, piece, byte, (U32)src_n);
-    U8* text = (U8*)arena_alloc(temp_arena(store), src_n + 4, 1);
-    U64 n = utf16_encode_wtf8(src, src_n, units, piece.unit_len, text, src_n + 4);
+    U64 cap = piece.unit_len * 3 + 4;
+    U8* text = (U8*)arena_alloc(temp_arena(store), cap, 1);
+    U64 n = utf16_encode_wtf8(src, src_n, units, piece.unit_len, text, cap);
     return piece_from_bytes(store, doc, version, text, (U32)n);
 }
 
