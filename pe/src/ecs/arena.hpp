@@ -27,6 +27,8 @@ Void ecs_assert(Bool ok) noexcept;
 Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept;
 Void ecs_arena_destroy(EcsArena* arena) noexcept;
 Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept;
+Bool ecs_arena_probe(Size bytes) noexcept;
+Bool ecs_arena_commit(Void* ptr, Size off, Size bytes) noexcept;
 U32 ecs_arena_alloc(EcsArena* arena, Size bytes, Size align) noexcept;
 Void* ecs_arena_at(EcsArena* arena, U32 off) noexcept;
 const Void* ecs_arena_at(const EcsArena* arena, U32 off) noexcept;
@@ -35,8 +37,7 @@ Bool ecs_arena_stats_ok(const EcsArena* arena) noexcept;
 Bool ecs_stats_ok(EcsStats stats) noexcept;
 #if defined(PE_DEBUG)
 extern U32 ecs_test_fail_alloc;
-extern Bool ecs_test_force_anon;
-extern Bool ecs_test_fail_map;
+extern U32 ecs_test_fail_map;
 extern Bool ecs_test_fail_mremap;
 extern Bool ecs_test_fail_remap_map;
 #endif

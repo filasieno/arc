@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 #include <string.h>
+#include <sys/mman.h>
 
 using namespace piecetable3;
 
@@ -14,6 +15,9 @@ extern U32 piecetable3_test_fail_map;
 extern U32 piecetable3_test_fail_recs_create;
 extern U32 piecetable3_test_fail_table_init;
 extern U32 piecetable3_test_fail_cover_grow;
+extern U32 piecetable3_test_fail_commit;
+extern U32 piecetable3_test_fail_meminfo;
+extern U32 piecetable3_test_fail_grow_target;
 }
 
 static ArcState* fresh() {
@@ -27,7 +31,10 @@ static void reset_hooks() {
     piecetable3_test_fail_recs_create = 0;
     piecetable3_test_fail_table_init = 0;
     piecetable3_test_fail_cover_grow = 0;
-    pe::ecs_test_fail_map = false;
+    piecetable3_test_fail_commit = 0;
+    piecetable3_test_fail_meminfo = 0;
+    piecetable3_test_fail_grow_target = 0;
+    pe::ecs_test_fail_map = 0;
     pe::ecs_test_fail_alloc = pe::id_none();
     pe::ecs_test_fail_mremap = false;
     pe::ecs_test_fail_remap_map = false;
@@ -57,9 +64,16 @@ TEST(Coverage, CreateFailsWhenStateMapFails) {
     reset_hooks();
 }
 
+TEST(Coverage, CreateFailsWhenBytesProbeFails) {
+    reset_hooks();
+    pe::ecs_test_fail_map = 1;
+    EXPECT_EQ(arc_state_create_cap(4096), nullptr);
+    reset_hooks();
+}
+
 TEST(Coverage, CreateFailsWhenBytesArenaFails) {
     reset_hooks();
-    pe::ecs_test_fail_map = true;
+    pe::ecs_test_fail_map = 2;
     EXPECT_EQ(arc_state_create_cap(4096), nullptr);
     reset_hooks();
 }
@@ -236,12 +250,12 @@ TEST(Coverage, RecordTableGrowsAfterManySplits) {
     reset_hooks();
     ArcState* state = fresh();
     U32 cap = text_rec_table_cap(state);
-    TextRecId ids[96];
-    for (U32 i = 0; i < 96; i++) {
-        ids[i] = text_rec_alloc(state, 8);
-        ASSERT_FALSE(text_rec_is_none(ids[i]));
+    for (U32 i = 0; i < cap; i++) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
     }
     EXPECT_GT(text_rec_table_cap(state), cap);
+    EXPECT_EQ(state->recs.cap, 8192u);
     arc_state_destroy(state);
 }
 
@@ -279,8 +293,11 @@ TEST(Coverage, InternalInitAndCoverRejectBadArgs) {
     EXPECT_FALSE(text_rec_table_init(&table, &arena, 4096));
     EXPECT_FALSE(text_rec_table_init(&table, &arena, 0));
     EXPECT_FALSE(text_rec_table_cover_grow(nullptr, 8192));
+    EXPECT_FALSE(text_rec_table_can_cover_grow(nullptr, 8192));
     EXPECT_FALSE(text_rec_table_cover_shrink(nullptr, 4096));
     ArcState* state = fresh();
+    EXPECT_FALSE(text_rec_table_can_cover_grow(state, 100));
+    EXPECT_TRUE(text_rec_table_can_cover_grow(state, state->size));
     EXPECT_FALSE(text_rec_table_cover_grow(state, 100));
     EXPECT_TRUE(text_rec_table_cover_grow(state, state->size));
     EXPECT_FALSE(text_rec_table_cover_shrink(state, 0));
@@ -516,7 +533,7 @@ TEST(Coverage, InvariantsDetectBrokenCoverAndUsed) {
     expect_broken(state, "cover");
     state->size = size;
     U64 extent = state->extent;
-    state->extent = size - 4096u;
+    state->extent = 0;
     expect_broken(state, "extent");
     state->extent = extent + 1u;
     expect_broken(state, "extent");
@@ -817,17 +834,31 @@ TEST(Coverage, AllocFailsWhenStoreOrTableCannotGrow) {
     arc_state_destroy(state);
 }
 
+TEST(Coverage, AvlTableGrowFailsWhenCommitProbeFails) {
+    reset_hooks();
+    ArcState* state = fresh();
+    while (state->table.slots < state->table.cap) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
+    }
+    U64 table_cap = state->recs.cap;
+    piecetable3_test_fail_commit = 1;
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 8)));
+    EXPECT_EQ(state->recs.cap, table_cap);
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
 TEST(Coverage, TableInitAndCoverGrowFailWhenArenaResizeFails) {
     reset_hooks();
     pe::EcsArena arena{};
-    ASSERT_EQ(pe::ecs_arena_create(&arena, 8192), pe::Status::Ok);
-    arena.used = arena.cap;
+    ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
     TextRecTable table{};
-    pe::ecs_test_fail_alloc = 0;
-    EXPECT_FALSE(text_rec_table_init(&table, &arena, 4096));
-    reset_hooks();
+    EXPECT_TRUE(text_rec_table_init(&table, &arena, 4096));
+    EXPECT_EQ(arena.cap, 4096u);
     pe::ecs_arena_destroy(&arena);
-    ArcState* state = fresh();
+    ArcState* state = arc_state_create_cap(4096);
+    ASSERT_NE(state, nullptr);
     while (state->table.slots < state->table.cap) {
         ASSERT_TRUE(textdoc_doc_store_truncate(state, textdoc_doc_store_size(state) + 4096u));
         TextRecId extra = text_rec_alloc(state, 8);
@@ -936,4 +967,164 @@ TEST(Coverage, InvariantsDetectRightHeavyBalanceAndFreeIndex) {
     state->table.free_head = state->table.slots;
     expect_broken(state, "free list");
     EXPECT_DEATH(arc_state_destroy(state), "TEXTDOC_DEBUG_SLOW");
+}
+
+TEST(Coverage, StoreHelpersRejectBadGrowAndCommitArgs) {
+    reset_hooks();
+    U64 out = 0;
+    EXPECT_FALSE(text_store_round(4096, nullptr));
+    EXPECT_FALSE(text_store_grow_target(4096, 8192, 4096, nullptr));
+    EXPECT_FALSE(text_store_grow_target(4096, 8192, 100, &out));
+    EXPECT_FALSE(text_store_grow_target(4096, 8192, 4097, &out));
+    EXPECT_TRUE(text_store_grow_target(8192, 4096, 4096, &out));
+    EXPECT_EQ(out, 4096u);
+    EXPECT_FALSE(text_store_grow_target(~0ull - 100u, ~0ull, 4096, &out));
+    EXPECT_TRUE(text_store_commit_pages(nullptr, 0, 0));
+    EXPECT_FALSE(text_store_commit_pages(nullptr, 0, 4096));
+    EXPECT_TRUE(text_store_probe_alloc(0));
+    EXPECT_FALSE(text_store_probe_alloc(1ull << 40));
+    ArcState* state = fresh();
+    void* unmapped = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_NE(unmapped, MAP_FAILED);
+    munmap(unmapped, 4096);
+    EXPECT_FALSE(text_store_commit_pages(unmapped, 0, 4096));
+    EXPECT_FALSE(text_store_can_alloc(1ull << 40));
+    EXPECT_FALSE(text_store_ready_grow(nullptr, 8192, &out));
+    EXPECT_FALSE(text_store_ready_grow(state, 8192, nullptr));
+    EXPECT_FALSE(text_store_ready_grow(state, 100, &out));
+    piecetable3_test_fail_meminfo = 1;
+    EXPECT_TRUE(text_store_can_alloc(4096));
+    EXPECT_TRUE(text_store_probe_alloc(4096));
+    EXPECT_FALSE(text_store_probe_alloc(1ull << 40));
+    reset_hooks();
+    piecetable3_test_fail_meminfo = 2;
+    EXPECT_TRUE(text_store_can_alloc(4096));
+    EXPECT_FALSE(text_store_probe_alloc(1ull << 40));
+    reset_hooks();
+    EXPECT_FALSE(text_store_ready_grow(state, ~0ull, &out));
+    U64 extent = state->extent;
+    state->extent = 100;
+    EXPECT_FALSE(text_store_ready_grow(state, 8192, &out));
+    state->extent = extent;
+    U32 right = state->table.right;
+    state->table.right = text_rec_none_index();
+    EXPECT_FALSE(text_rec_table_can_cover_grow(state, state->size + 4096u));
+    state->table.right = right;
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[right].refcount = 1;
+    EXPECT_FALSE(text_rec_table_can_cover_grow(state, state->size + 4096u));
+    rec[right].refcount = 0;
+    piecetable3_test_fail_commit = 1;
+    EXPECT_FALSE(text_store_probe_alloc(4096));
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, ProbeFailsWhenMemfdMapFails) {
+    reset_hooks();
+    pe::ecs_test_fail_map = 1;
+    EXPECT_FALSE(text_store_probe_alloc(4096));
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenCommitFails) {
+    reset_hooks();
+    piecetable3_test_fail_commit = 1;
+    EXPECT_EQ(arc_state_create(), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenBytesCommitFails) {
+    reset_hooks();
+    piecetable3_test_fail_commit = 2;
+    EXPECT_EQ(arc_state_create(), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenRecordProbeFails) {
+    reset_hooks();
+    piecetable3_test_fail_commit = 3;
+    EXPECT_EQ(arc_state_create(), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, CreateFailsWhenRecordCommitFails) {
+    reset_hooks();
+    piecetable3_test_fail_commit = 4;
+    EXPECT_EQ(arc_state_create(), nullptr);
+    reset_hooks();
+}
+
+TEST(Coverage, TruncateGrowFailsWhenCommitFails) {
+    reset_hooks();
+    ArcState* state = fresh();
+    piecetable3_test_fail_commit = 1;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 8192));
+    reset_hooks();
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    EXPECT_EQ(state->bytes.cap, 4096u);
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 4096u);
+    char err[80];
+    err[0] = 0;
+    EXPECT_TRUE(text_rec_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, TruncateGrowFailsWhenCoverGrowFailsAfterResize) {
+    reset_hooks();
+    ArcState* state = fresh();
+    piecetable3_test_fail_cover_grow = 2;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 8192));
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, TruncateGrowFailsWhenCommitFailsAfterResize) {
+    reset_hooks();
+    ArcState* state = fresh();
+    piecetable3_test_fail_commit = 2;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 8192));
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, MemAvailableFallsBackWhenSysinfoFails) {
+    reset_hooks();
+    piecetable3_test_fail_meminfo = 3;
+    EXPECT_TRUE(text_store_can_alloc(4096));
+    reset_hooks();
+}
+
+TEST(Coverage, MemAvailableFallsBackWhenMeminfoHasNoAvailableLine) {
+    reset_hooks();
+    piecetable3_test_fail_meminfo = 4;
+    EXPECT_TRUE(text_store_can_alloc(4096));
+    EXPECT_FALSE(text_store_can_alloc(1ull << 40));
+    reset_hooks();
+}
+
+TEST(Coverage, AvlTableGrowFailsWhenGrowTargetFails) {
+    reset_hooks();
+    ArcState* state = fresh();
+    while (state->table.slots < state->table.cap) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
+    }
+    piecetable3_test_fail_grow_target = 1;
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 8)));
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, AvlTableGrowFailsWhenCommitFailsAfterResize) {
+    reset_hooks();
+    ArcState* state = fresh();
+    while (state->table.slots < state->table.cap) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
+    }
+    piecetable3_test_fail_commit = 2;
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 8)));
+    reset_hooks();
+    arc_state_destroy(state);
 }

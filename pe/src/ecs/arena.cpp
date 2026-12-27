@@ -13,8 +13,7 @@ namespace pe {
 
 #if defined(PE_DEBUG)
 U32 ecs_test_fail_alloc = id_none();
-Bool ecs_test_force_anon = false;
-Bool ecs_test_fail_map = false;
+U32 ecs_test_fail_map = 0;
 Bool ecs_test_fail_mremap = false;
 Bool ecs_test_fail_remap_map = false;
 #endif
@@ -52,7 +51,7 @@ static Size ecs_arena_round(Size bytes) noexcept {
 
 static I32 ecs_arena_memfd() noexcept {
 #if defined(__linux__)
-    I32 fd = static_cast<I32>(syscall(SYS_memfd_create, "pe-ecs", 0));
+    I32 fd = static_cast<I32>(syscall(SYS_memfd_create, "pe-ecs", MFD_CLOEXEC));
     return fd;
 #else
     return -1;
@@ -60,11 +59,15 @@ static I32 ecs_arena_memfd() noexcept {
 }
 
 static Void* ecs_arena_map(I32 fd, Size bytes) noexcept {
-    if (fd >= 0) {
-        if (ftruncate(fd, static_cast<off_t>(bytes)) != 0) return MAP_FAILED;
-        return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    }
-    return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (fd < 0) return MAP_FAILED;
+    if (ftruncate(fd, static_cast<off_t>(bytes)) != 0) return MAP_FAILED;
+    return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+}
+
+Bool ecs_arena_commit(Void* ptr, Size off, Size bytes) noexcept {
+    if (bytes == 0) return true;
+    if (ptr == nullptr) return false;
+    return madvise(static_cast<U8*>(ptr) + off, bytes, MADV_POPULATE_WRITE) == 0;
 }
 
 static Void* ecs_arena_mremap(Void* ptr, Size old_bytes, Size bytes) noexcept {
@@ -85,34 +88,36 @@ Status ecs_arena_create(EcsArena* arena, Size bytes) noexcept {
     if (arena == nullptr) return Status::BadArg;
     bytes = ecs_arena_round(bytes);
     I32 fd = ecs_arena_memfd();
-#if defined(PE_DEBUG)
-    if (ecs_test_force_anon) {
-        if (fd >= 0) close(fd);
-        fd = -1;
-    }
-#endif
+    if (fd < 0) return Status::Full;
     Void* ptr = MAP_FAILED;
 #if defined(PE_DEBUG)
-    if (!ecs_test_fail_map) ptr = ecs_arena_map(fd, bytes);
+    Bool skip_map = false;
+    if (ecs_test_fail_map != 0) {
+        ecs_test_fail_map -= 1;
+        skip_map = ecs_test_fail_map == 0;
+    }
+    if (!skip_map) ptr = ecs_arena_map(fd, bytes);
 #else
     ptr = ecs_arena_map(fd, bytes);
 #endif
-    if (ptr == MAP_FAILED) {
-        if (fd >= 0) close(fd);
-        fd = -1;
-#if defined(PE_DEBUG)
-        if (!ecs_test_fail_map) ptr = ecs_arena_map(fd, bytes);
-#else
-        ptr = ecs_arena_map(fd, bytes);
-#endif
+    if (ptr == MAP_FAILED || !ecs_arena_commit(ptr, 0, bytes)) {
+        if (ptr != MAP_FAILED) munmap(ptr, bytes);
+        close(fd);
+        return Status::Full;
     }
-    if (ptr == MAP_FAILED) return Status::Full;
     arena->ptr = static_cast<U8*>(ptr);
     arena->cap = bytes;
     arena->used = 0;
     arena->fd = fd;
     arena->stats = EcsStats{};
     return Status::Ok;
+}
+
+Bool ecs_arena_probe(Size bytes) noexcept {
+    EcsArena arena{};
+    if (ecs_arena_create(&arena, bytes) != Status::Ok) return false;
+    ecs_arena_destroy(&arena);
+    return true;
 }
 
 Void ecs_arena_destroy(EcsArena* arena) noexcept {
@@ -131,30 +136,35 @@ Status ecs_arena_resize(EcsArena* arena, Size bytes) noexcept {
     if (bytes == arena->cap) return Status::Ok;
     if (bytes < arena->used) return Status::BadArg;
     if (ecs_test_should_fail()) return Status::Full;
-    Void* next = MAP_FAILED;
-    if (arena->fd >= 0) {
-        if (ftruncate(arena->fd, static_cast<off_t>(bytes)) != 0) return Status::Full;
-        next = ecs_arena_mremap(arena->ptr, arena->cap, bytes);
-        if (next == MAP_FAILED) {
-            next = ecs_arena_remap_map(arena->fd, bytes);
-            if (next != MAP_FAILED) {
-                munmap(arena->ptr, arena->cap);
-            } else if (bytes < arena->cap) {
-                (void)ftruncate(arena->fd, static_cast<off_t>(arena->cap));
-            }
-        }
-    } else {
-        next = ecs_arena_mremap(arena->ptr, arena->cap, bytes);
-        if (next == MAP_FAILED) {
-            next = ecs_arena_remap_map(-1, bytes);
-            if (next != MAP_FAILED) {
-                Size keep = arena->used < bytes ? arena->used : bytes;
-                mem_copy(next, arena->ptr, keep);
-                munmap(arena->ptr, arena->cap);
-            }
+    if (arena->fd < 0) return Status::Full;
+    Size old = arena->cap;
+    if (ftruncate(arena->fd, static_cast<off_t>(bytes)) != 0) return Status::Full;
+    Void* next = ecs_arena_mremap(arena->ptr, old, bytes);
+    if (next == MAP_FAILED) {
+        next = ecs_arena_remap_map(arena->fd, bytes);
+        if (next != MAP_FAILED) {
+            munmap(arena->ptr, old);
+        } else {
+            (void)ftruncate(arena->fd, static_cast<off_t>(old));
+            return Status::Full;
         }
     }
-    if (next == MAP_FAILED) return Status::Full;
+    if (bytes > old && !ecs_arena_commit(next, old, bytes - old)) {
+        Void* back = ecs_arena_mremap(next, bytes, old);
+        if (back == MAP_FAILED) {
+            back = ecs_arena_remap_map(arena->fd, old);
+            if (back != MAP_FAILED) munmap(next, bytes);
+        }
+        (void)ftruncate(arena->fd, static_cast<off_t>(old));
+        if (back != MAP_FAILED) {
+            arena->ptr = static_cast<U8*>(back);
+            arena->cap = old;
+        } else {
+            arena->ptr = static_cast<U8*>(next);
+            arena->cap = bytes;
+        }
+        return Status::Full;
+    }
     arena->ptr = static_cast<U8*>(next);
     arena->cap = bytes;
     return Status::Ok;

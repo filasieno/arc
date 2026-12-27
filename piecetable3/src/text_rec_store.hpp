@@ -48,13 +48,22 @@ struct ArcState {
 
 constexpr U64 text_store_default_extent() { return 64ull * 1024ull * 1024ull; }
 
+constexpr U64 text_rec_default_extent() { return 4096; }
+
 constexpr U32 text_rec_none_index() { return 0xffffffffu; }
 
 bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover);
+bool text_rec_table_can_cover_grow(ArcState* state, U64 new_size);
 bool text_rec_table_cover_grow(ArcState* state, U64 new_size);
 bool text_rec_table_cover_shrink(ArcState* state, U64 new_size);
 void text_rec_table_cover_shrink_commit(ArcState* state);
 void text_rec_table_cover_shrink_abort(ArcState* state);
 void text_rec_debug_check(ArcState* state, const char* when);
+bool text_store_round(U64 size, U64* out);
+bool text_store_grow_target(U64 current, U64 need, U64 extent, U64* out);
+bool text_store_can_alloc(U64 bytes);
+bool text_store_commit_pages(void* ptr, U64 off, U64 bytes);
+bool text_store_probe_alloc(U64 bytes);
+bool text_store_ready_grow(ArcState* state, U64 need, U64* target);
 
 }

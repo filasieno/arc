@@ -225,14 +225,22 @@ static U32 rec_adjacent_zero(TextRecTable* table) {
 
 static bool rec_table_grow(TextRecTable* table, U32 need) {
     if (need <= table->cap) return true;
-    U32 cap = table->cap == 0 ? 8u : table->cap;
-    while (cap < need) cap *= 2u;
-    pe::Size bytes = (pe::Size)cap * sizeof(TextRec);
-    if (table->arena->used > bytes) table->arena->used = bytes;
-    if (pe::ecs_arena_resize(table->arena, bytes) != pe::Status::Ok) return false;
+    U64 need_bytes = (U64)need * sizeof(TextRec);
+    if (need_bytes <= table->arena->cap) {
+        table->cap = (U32)(table->arena->cap / sizeof(TextRec));
+        table->arena->used = table->arena->cap;
+        return true;
+    }
+    U64 extent = text_rec_default_extent();
+    U64 target = 0;
+    if (!text_store_grow_target(table->arena->cap, need_bytes, extent, &target)) return false;
+    U64 old = table->arena->cap;
+    if (!text_store_probe_alloc(target - old)) return false;
+    if (pe::ecs_arena_resize(table->arena, target) != pe::Status::Ok) return false;
+    if (!text_store_commit_pages(table->arena->ptr, old, table->arena->cap - old)) return false;
     table->arena->used = table->arena->cap;
     table->cap = (U32)(table->arena->cap / sizeof(TextRec));
-    return table->cap >= need;
+    return true;
 }
 
 static U32 rec_slot_alloc(TextRecTable* table) {
@@ -322,20 +330,26 @@ bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover) {
     return true;
 }
 
-bool text_rec_table_cover_grow(ArcState* state, U64 new_size) {
+bool text_rec_table_can_cover_grow(ArcState* state, U64 new_size) {
 #if defined(TEXTDOC_DEBUG_SLOW)
     if (piecetable3_test_fail_cover_grow != 0) {
-        piecetable3_test_fail_cover_grow = 0;
-        return false;
+        piecetable3_test_fail_cover_grow -= 1u;
+        if (piecetable3_test_fail_cover_grow == 0) return false;
     }
 #endif
     if (state == nullptr || new_size < state->size) return false;
     if (new_size == state->size) return true;
+    U32 last = state->table.right;
+    if (last == text_rec_none_index()) return false;
+    return recs(&state->table)[last].refcount == 0;
+}
+
+bool text_rec_table_cover_grow(ArcState* state, U64 new_size) {
+    if (!text_rec_table_can_cover_grow(state, new_size)) return false;
+    if (new_size == state->size) return true;
     TextRecTable* table = &state->table;
     U32 last = table->right;
-    if (last == text_rec_none_index()) return false;
     TextRec* rec = recs(table);
-    if (rec[last].refcount != 0) return false;
     rec[last].size = new_size - rec[last].off;
     rec_rebalance_up(table, last);
     state->size = new_size;
@@ -397,16 +411,7 @@ void text_rec_table_cover_shrink_abort(ArcState* state) {
 }
 
 static bool rec_grow_cover(ArcState* state, U64 need) {
-    if (need > state->extent) return false;
-    U64 grow = state->size;
-    while (grow < need) {
-        if (grow > state->extent / 2u) {
-            grow = state->extent;
-            break;
-        }
-        grow *= 2u;
-    }
-    return textdoc_doc_store_truncate(state, grow);
+    return textdoc_doc_store_truncate(state, need);
 }
 
 static U32 rec_wild_fit(TextRecTable* table, U64 size) {
@@ -469,7 +474,9 @@ TextRecId text_rec_alloc(ArcState* state, U64 size) {
     if (state != nullptr && size != 0 && size <= ~0ull - state->size) {
         TextRecTable* table = &state->table;
         U32 hole = rec_wild_fit(table, size);
-        if (table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) hole = text_rec_none_index();
+        U64 grow_target = 0;
+        if (hole == text_rec_none_index() && !text_store_ready_grow(state, state->size + size, &grow_target)) hole = text_rec_none_index();
+        else if (table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) hole = text_rec_none_index();
         else if (hole == text_rec_none_index() && rec_grow_cover(state, state->size + size)) hole = table->right;
         if (hole != text_rec_none_index()) {
             U32 live = text_rec_none_index();
@@ -763,7 +770,7 @@ bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap) {
         err_set(err, err_cap, "cover");
         return false;
     }
-    if (state->extent < state->size || (state->extent & 4095u) != 0) {
+    if (state->extent < 4096u || (state->extent & 4095u) != 0) {
         err_set(err, err_cap, "extent");
         return false;
     }

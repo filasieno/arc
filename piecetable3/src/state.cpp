@@ -10,15 +10,10 @@ U32 piecetable3_test_fail_map = 0;
 U32 piecetable3_test_fail_recs_create = 0;
 U32 piecetable3_test_fail_table_init = 0;
 U32 piecetable3_test_fail_cover_grow = 0;
+U32 piecetable3_test_fail_commit = 0;
+U32 piecetable3_test_fail_meminfo = 0;
+U32 piecetable3_test_fail_grow_target = 0;
 #endif
-
-static bool store_round(U64 size, U64* out) {
-    if (size < pe::ecs_arena_min()) size = pe::ecs_arena_min();
-    U64 align = pe::ecs_arena_min();
-    if (size > ~0ull - (align - 1u)) return false;
-    *out = pe::ecs_arena_align(size, align);
-    return true;
-}
 
 static ArcState* state_map() {
     void* ptr = MAP_FAILED;
@@ -38,25 +33,36 @@ static void state_unmap(ArcState* state) {
 static ArcState* state_create(U64 size, U64 extent) {
     ArcState* state = state_map();
     if (state == nullptr) return nullptr;
-    if (pe::ecs_arena_create(&state->bytes, size) != pe::Status::Ok) {
+    if (!text_store_probe_alloc(size) || pe::ecs_arena_create(&state->bytes, size) != pe::Status::Ok) {
         state_unmap(state);
         return nullptr;
     }
     state->bytes.used = state->bytes.cap;
     state->size = state->bytes.cap;
     state->extent = extent;
+    if (!text_store_commit_pages(state->bytes.ptr, 0, state->size)) {
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
 #if defined(TEXTDOC_DEBUG_SLOW)
-    if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = true;
+    if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = 2;
 #endif
-    if (pe::ecs_arena_create(&state->recs, sizeof(TextRec) * 8u) != pe::Status::Ok) {
+    if (!text_store_probe_alloc(text_rec_default_extent()) || pe::ecs_arena_create(&state->recs, text_rec_default_extent()) != pe::Status::Ok) {
 #if defined(TEXTDOC_DEBUG_SLOW)
-        pe::ecs_test_fail_map = false;
+        pe::ecs_test_fail_map = 0;
 #endif
         pe::ecs_arena_destroy(&state->bytes);
         state_unmap(state);
         return nullptr;
     }
     state->recs.used = state->recs.cap;
+    if (!text_store_commit_pages(state->recs.ptr, 0, state->recs.cap)) {
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
 #if defined(TEXTDOC_DEBUG_SLOW)
     if (piecetable3_test_fail_table_init != 0) state->size = 0;
 #endif
@@ -76,7 +82,7 @@ ArcState* arc_state_create() {
 
 ArcState* arc_state_create_cap(U64 cap) {
     U64 rounded = 0;
-    if (!store_round(cap, &rounded)) return nullptr;
+    if (!text_store_round(cap, &rounded)) return nullptr;
     return state_create(rounded, rounded);
 }
 

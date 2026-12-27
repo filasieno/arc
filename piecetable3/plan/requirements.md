@@ -168,15 +168,19 @@ That rewrite is local to the cut character. It is not an open-time conversion of
 
 The text store size is a multiple of 4096 bytes.
 
-The document store is created with one extent. The extent is the maximum store size. Growth stops at that extent. The default extent is 64 MB. `arc_state_create_cap` declares the extent. A create or truncate that would pass the extent fails and leaves the store unchanged.
+The document store is created with one extent. The extent is the growth module. The default extent is 64 MB. `arc_state_create_cap` declares the extent. Growth adds whole extents. Growth does not double the store size. Growth is not capped at one extent.
 
-A truncate request that is not a multiple of 4096 shrinks or grows to the next 4096-byte page. The store size after truncate is that rounded size. Shrink happens only on those 4096-byte page boundaries.
+A truncate request that is not a multiple of 4096 rounds to the next 4096-byte page. Shrink happens only on those 4096-byte page boundaries. A forced grow then adds whole extents until the store covers that rounded size.
 
-The rightmost record is the wild block. The wild block always exists. Its size is never zero. Allocation takes bytes from the wild block and leaves a non-zero wild remainder. If a request would consume the whole wild block, the store grows first so a non-zero wild remains.
+The rightmost record is the wild block. The wild block always exists. Its size is never zero. Allocation takes bytes from the wild block and leaves a non-zero wild remainder. If a request would consume the whole wild block, automatic allocation grows the store in extents first so a non-zero wild remains.
+
+The document store and the AVL record table use ECS arenas backed by a Linux memfd. Each arena sizes that memfd with `ftruncate` and maps it with `mmap` `MAP_SHARED`. Arena create and grow commit the new pages so the operating system can refuse the allocation when RAM is not available without swap.
+
+Automatic allocation and forced allocation both test whether the memory can be provided before asking the operating system to grow the store. The checks cover the rounded extent target, the wild block, available RAM, and a probe allocation that uses the same memfd and mmap path and commits pages. If any check fails, the allocation fails and the store stays unchanged. A huge growth may fail. The probe lets the operating system refuse the allocation when RAM is not available without swap.
 
 Growth extends the existing wild block. Growth does not create a new wild block. The wild record keeps its identity, and its size grows by the added bytes.
 
-AVL records stay in fixed slots. They are not relocatable. Records are fixed size, so table fragmentation is not a concern. The record table grows and is not required to shrink.
+AVL records stay in fixed slots. They are not relocatable. Records are fixed size, so table fragmentation is not a concern. The record table grows and is not required to shrink. The default AVL table extent is 4K. The table starts at one extent and grows by whole 4K extents. Table growth does not double.
 
 ## Non-goals for this first version
 
