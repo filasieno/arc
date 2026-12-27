@@ -164,6 +164,16 @@ That rewrite is local to the cut character. It is not an open-time conversion of
 - The sum of piece `unit_len` values equals the document UTF-16 length.
 - The original open piece keeps the decoded wire bytes for the life of that version.
 
+## Text store pages and the wild block
+
+The text store size is a multiple of 4096 bytes.
+
+A truncate request that is not a multiple of 4096 shrinks or grows to the next 4096-byte page. The store size after truncate is that rounded size. Shrink happens only on those 4096-byte page boundaries.
+
+The rightmost record is the wild block. The wild block always exists. Its size is never zero. Allocation takes bytes from the wild block and leaves a non-zero wild remainder. If a request would consume the whole wild block, the store grows first so a non-zero wild remains.
+
+AVL records stay in fixed slots. They are not relocatable. Records are fixed size, so table fragmentation is not a concern. The record table grows and is not required to shrink.
+
 ## Non-goals for this first version
 
 - Replacing the running `textdoc/` server
