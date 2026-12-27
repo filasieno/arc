@@ -1,5 +1,5 @@
 #include "piecetable3/state.hpp"
-#include "text_doc_store.hpp"
+#include "text_document_system_store.hpp"
 #include "text_rec_store.hpp"
 
 #include <sys/mman.h>
@@ -37,92 +37,10 @@ static void state_unmap(ArcState* state) {
 static ArcState* state_create(U64 size, U64 extent) {
     ArcState* state = state_map();
     if (state == nullptr) return nullptr;
-    if (!text_store_probe_alloc(size) || pe::ecs_arena_create(&state->bytes, size) != pe::Status::Ok) {
+    if (!text_system_init_store(state, size, extent)) {
         state_unmap(state);
         return nullptr;
     }
-    state->bytes.used = state->bytes.cap;
-    state->size = state->bytes.cap;
-    state->extent = extent;
-    if (!text_store_commit_pages(state->bytes.ptr, 0, state->size)) {
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-#if defined(TEXTDOC_DEBUG_SLOW)
-    if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = 2;
-#endif
-    if (!text_store_probe_alloc(text_rec_default_extent()) || pe::ecs_arena_create(&state->recs, text_rec_default_extent()) != pe::Status::Ok) {
-#if defined(TEXTDOC_DEBUG_SLOW)
-        pe::ecs_test_fail_map = 0;
-#endif
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    state->recs.used = state->recs.cap;
-    if (!text_store_commit_pages(state->recs.ptr, 0, state->recs.cap)) {
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-#if defined(TEXTDOC_DEBUG_SLOW)
-    if (piecetable3_test_fail_table_init != 0) state->size = 0;
-#endif
-    if (!text_rec_table_init(&state->table, &state->recs, state->size)) {
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    if (!text_store_probe_alloc(text_doc_default_extent()) || pe::ecs_arena_create(&state->docs, text_doc_default_extent()) != pe::Status::Ok) {
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    state->docs.used = state->docs.cap;
-    if (!text_store_commit_pages(state->docs.ptr, 0, state->docs.cap)) {
-        pe::ecs_arena_destroy(&state->docs);
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    if (!text_doc_table_init(&state->doc_table, &state->docs)) {
-        pe::ecs_arena_destroy(&state->docs);
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    if (!text_store_probe_alloc(text_doc_root_default_extent()) || pe::ecs_arena_create(&state->roots, text_doc_root_default_extent()) != pe::Status::Ok) {
-        pe::ecs_arena_destroy(&state->docs);
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    state->roots.used = state->roots.cap;
-    if (!text_store_commit_pages(state->roots.ptr, 0, state->roots.cap)) {
-        pe::ecs_arena_destroy(&state->roots);
-        pe::ecs_arena_destroy(&state->docs);
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    if (!text_doc_root_table_init(&state->root_table, &state->roots)) {
-        pe::ecs_arena_destroy(&state->roots);
-        pe::ecs_arena_destroy(&state->docs);
-        pe::ecs_arena_destroy(&state->recs);
-        pe::ecs_arena_destroy(&state->bytes);
-        state_unmap(state);
-        return nullptr;
-    }
-    text_rec_debug_check(state, "after");
-    text_doc_debug_check(state, "after");
     return state;
 }
 
@@ -138,12 +56,7 @@ ArcState* arc_state_create_cap(U64 cap) {
 
 void arc_state_destroy(ArcState* state) {
     if (state == nullptr) return;
-    text_rec_debug_check(state, "before");
-    text_doc_debug_check(state, "before");
-    pe::ecs_arena_destroy(&state->roots);
-    pe::ecs_arena_destroy(&state->docs);
-    pe::ecs_arena_destroy(&state->recs);
-    pe::ecs_arena_destroy(&state->bytes);
+    text_system_fini(state);
     state_unmap(state);
 }
 

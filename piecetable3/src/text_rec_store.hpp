@@ -2,6 +2,7 @@
 
 #include "ecs/arena.hpp"
 #include "piecetable3/types.hpp"
+#include "piecetable3/text_document_system.hpp"
 #include "text_doc_store.hpp"
 
 namespace piecetable3 {
@@ -39,16 +40,37 @@ struct TextRecTable {
     U64 unused_bytes;
 };
 
-struct ArcState {
+struct SegmentPool;
+struct TextNodeHdlPool;
+
+struct TextDocumentSystem {
     pe::EcsArena bytes;
     pe::EcsArena recs;
     pe::EcsArena docs;
     pe::EcsArena roots;
+    pe::EcsArena scratch;
     TextRecTable table;
     TextDocTable doc_table;
     TextDocRootTable root_table;
+    SegmentPool* segs;
+    TextNodeHdlPool* hdls;
     U64 size;
     U64 extent;
+    U32 gc_phase;
+    U32 grey_head;
+    U32 root_doc;
+    U32 root_walk;
+    U32 root_left;
+    U32 sweep_seg;
+    U32 sweep_off;
+    U32 compact_seg;
+    U32 compact_off;
+    U32 write_version;
+    U32 ready;
+};
+
+struct ArcState {
+    TextDocumentSystem text;
 };
 
 constexpr U64 text_store_default_extent() { return 64ull * 1024ull * 1024ull; }
@@ -70,5 +92,6 @@ bool text_store_can_alloc(U64 bytes);
 bool text_store_commit_pages(void* ptr, U64 off, U64 bytes);
 bool text_store_probe_alloc(U64 bytes);
 bool text_store_ready_grow(ArcState* state, U64 need, U64* target);
+bool text_document_system_init(TextDocumentSystem* sys);
 
 }
