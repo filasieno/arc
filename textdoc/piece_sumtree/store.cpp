@@ -815,6 +815,8 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
             if (live->ver.form == DocForm::Page) retain_page(store, live->ver.page);
         }
     }
+    heap_collect_dead(store);
+    heap_compact(store);
     gc_begin(store);
     while (store->gc_phase != GcPhase::Idle) store_gc_step(state, 64);
 }

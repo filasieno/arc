@@ -28,10 +28,13 @@ struct TextBuf {
     U32* line_starts;
     U64 bytes;
     U64 units;
+    U32 off;
+    U32 block_off;
     U32 line_count;
     U32 refs;
     Version version;
     TextDocId doc;
+    U8 placed;
 };
 
 struct PageSlot {
@@ -120,6 +123,18 @@ struct Store {
     Root* root_free;
     U32 add_buf;
     U32 add_used;
+    U8* heap;
+    U64 heap_cap;
+    U64 heap_used;
+    U32 wild_off;
+    U32 end_off;
+    U64 freelist_mask;
+    U32 freelist_head[64];
+    U32 freelist_count[64];
+    U32 large_free_head;
+    U64 free_mem_size;
+    U32 max_free_block_size;
+    U8 alloc_ready;
 };
 
 inline void set_u16(U8* p, U16 v) { __builtin_memcpy(p, &v, 2); }
@@ -149,6 +164,11 @@ void buf_retain(Store* store, U32 id);
 void buf_release(Store* store, U32 id);
 const U8* buf_bytes(Store* store, U32 id, U64* bytes);
 void fill_line_starts(Store* store, TextBuf* buf);
+void heap_bind(Store* store, TextBuf* buf);
+U32 heap_alloc(Store* store, U32 size);
+void heap_free(Store* store, U32 off, U32 size);
+void heap_collect_dead(Store* store);
+void heap_compact(Store* store);
 SumPiece make_buf_piece(Store* store, U32 buf, U32 start, U32 end);
 SumPiece make_embed_piece(const U8* text, U32 bytes);
 const U8* sum_piece_text(Store* store, const SumPiece& piece, U64* bytes);

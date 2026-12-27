@@ -5,7 +5,7 @@ LDFLAGS ?= -luring
 GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 
-MOD_SRCS = config.cpp page.cpp support.cpp sumtree.cpp line.cpp query.cpp check.cpp store.cpp
+MOD_SRCS = config.cpp page.cpp heap.cpp support.cpp sumtree.cpp line.cpp query.cpp check.cpp store.cpp
 MOD_OBJS = $(patsubst %.cpp,build/%.o,$(MOD_SRCS))
 MOD_DEBUG_OBJS = $(patsubst %.cpp,build/debug/%.o,$(MOD_SRCS))
 COMMON_SRCS = ../src/arena.cpp ../src/utf8.cpp ../src/json.cpp ../src/state.cpp ../src/messages.cpp ../src/invariants.cpp

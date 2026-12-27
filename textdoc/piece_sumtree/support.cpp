@@ -102,13 +102,14 @@ void fill_line_starts(Store* store, TextBuf* buf) {
     buf->line_starts[0] = 0;
     buf->line_count = 1;
     U64 i = 0;
+    const U8* data = buf->data;
     while (i < buf->bytes) {
-        if (buf->data[i] == '\r' || buf->data[i] == '\n') {
-            if (buf->data[i] == '\r' && i + 1 < buf->bytes && buf->data[i + 1] == '\n') i += 2;
+        if (data[i] == '\r' || data[i] == '\n') {
+            if (data[i] == '\r' && i + 1 < buf->bytes && data[i + 1] == '\n') i += 2;
             else i += 1;
             buf->line_starts[buf->line_count++] = (U32)i;
         } else {
-            i += utf8_is_wtf8_surrogate(buf->data, i, buf->bytes) ? 3 : utf8_seq_len(buf->data[i]);
+            i += utf8_is_wtf8_surrogate(data, i, buf->bytes) ? 3 : utf8_seq_len(data[i]);
         }
     }
 }
@@ -120,11 +121,19 @@ U32 buf_alloc(Store* store, TextDocId doc, const U8* data, U64 bytes, Version ve
         if (store->bufs) memcpy(next, store->bufs, sizeof(TextBuf) * store->buf_count);
         store->bufs = next;
         store->buf_cap = cap;
+        for (U32 i = 0; i < store->buf_count; i++) {
+            if (store->bufs[i].placed) heap_bind(store, &store->bufs[i]);
+        }
+        (void)0;
     }
     U32 id = store->buf_count++;
     TextBuf* buf = &store->bufs[id];
     memset(buf, 0, sizeof(TextBuf));
-    buf->data = (U8*)arena_alloc(store->arena, bytes ? bytes : 1, 1);
+    U32 size = (U32)(bytes ? bytes : 1);
+    buf->off = heap_alloc(store, size);
+    buf->block_off = buf->off - 16;
+    buf->placed = 1;
+    heap_bind(store, buf);
     if (bytes) memcpy(buf->data, data, bytes);
     buf->bytes = bytes;
     buf->units = utf16_units(data, bytes);
@@ -144,10 +153,11 @@ void buf_release(Store* store, U32 id) {
 }
 
 const U8* buf_bytes(Store* store, U32 id, U64* bytes) {
-    if (id >= store->buf_count) {
+    if (id >= store->buf_count || !store->bufs[id].placed) {
         *bytes = 0;
         return nullptr;
     }
+    heap_bind(store, &store->bufs[id]);
     *bytes = store->bufs[id].bytes;
     return store->bufs[id].data;
 }
@@ -158,6 +168,7 @@ SumPiece make_buf_piece(Store* store, U32 buf, U32 start, U32 end) {
     p.start = start;
     p.end = end;
     TextBuf* b = &store->bufs[buf];
+    heap_bind(store, b);
     p.units = (U32)utf16_units(b->data + start, end - start);
     return p;
 }
@@ -179,6 +190,7 @@ const U8* sum_piece_text(Store* store, const SumPiece& piece, U64* bytes) {
         return piece.embed;
     }
     TextBuf* buf = &store->bufs[piece.buf];
+    heap_bind(store, buf);
     *bytes = piece.end >= piece.start ? piece.end - piece.start : 0;
     return buf->data + piece.start;
 }
