@@ -5,7 +5,10 @@
 #include "textdoc/utf8.hpp"
 
 #include <gtest/gtest.h>
+#include <stdio.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 using namespace textdoc;
 
@@ -1030,6 +1033,56 @@ TEST(TextDoc, MiddleInsertsOnLongLinesStayInPlace) {
     EXPECT_EQ(memcmp(range, "aza", 3), 0);
     check_invariants(state);
     arc_state_destroy(state);
+}
+
+TEST(TextDoc, OpenFortyMegabyteRandomLines) {
+    const char* path = "/tmp/textdoc-open-40mb.txt";
+    unlink(path);
+    const U64 target = 40ull * 1024ull * 1024ull;
+    const U32 line_chars = 80;
+    Arena* file_arena = arena_create_cap(target + 4096);
+    ASSERT_NE(file_arena, nullptr);
+    U8* text = (U8*)arena_alloc(file_arena, target, 1);
+    ASSERT_NE(text, nullptr);
+    U64 n = 0;
+    U32 rng = 20261227u;
+    while (n + line_chars + 1 <= target) {
+        for (U32 i = 0; i < line_chars; i++) {
+            rng = rng * 1664525u + 1013904223u;
+            text[n++] = (U8)('a' + (rng % 26u));
+        }
+        text[n++] = '\n';
+    }
+    FILE* out = fopen(path, "wb");
+    ASSERT_NE(out, nullptr);
+    ASSERT_EQ(fwrite(text, 1, n, out), n);
+    ASSERT_EQ(fclose(out), 0);
+
+    FILE* in = fopen(path, "rb");
+    ASSERT_NE(in, nullptr);
+    U8* loaded = (U8*)arena_alloc(file_arena, n, 1);
+    ASSERT_NE(loaded, nullptr);
+    ASSERT_EQ(fread(loaded, 1, n, in), n);
+    ASSERT_EQ(fclose(in), 0);
+
+    ArcState* state = arc_state_create_cap(512ull * 1024ull * 1024ull);
+    timespec start{};
+    timespec end{};
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    ASSERT_TRUE(store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, loaded, n, n));
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    U64 open_ns = (U64)(end.tv_sec - start.tv_sec) * 1000000000ull + (U64)(end.tv_nsec - start.tv_nsec);
+    printf("open_40mb_ns=%llu bytes=%llu lines=%llu\n", (unsigned long long)open_ns, (unsigned long long)store_bytes(state, TextDocId{1}), (unsigned long long)store_line_count(state, TextDocId{1}));
+    fflush(stdout);
+    EXPECT_EQ(store_bytes(state, TextDocId{1}), n);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    EXPECT_EQ(store_line_count(state, TextDocId{1}), n / (line_chars + 1) + 1);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 0}), 0);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{1, 0}), 81);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, loaded, n));
+    arc_state_destroy(state);
+    arena_destroy(file_arena);
+    unlink(path);
 }
 
 TEST(TextDoc, InvariantsHoldForDataDrivenInputs) {
