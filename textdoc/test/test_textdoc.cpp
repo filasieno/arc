@@ -991,6 +991,29 @@ TEST(TextDoc, CoverageRejectsBadOpenAndMissingQueries) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, MiddleInsertsOnLongLinesStayInPlace) {
+    ArcState* state = fresh();
+    char text[30 * 201 + 1];
+    U32 n = 0;
+    for (U32 line = 0; line < 30; line++) {
+        memset(text + n, 'a', 200);
+        n += 200;
+        if (line + 1 < 30) text[n++] = '\n';
+    }
+    text[n] = 0;
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, n, n);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{1, 100}, {1, 100}}, (const U8*)"x", 1);
+    store_change_range(state, TextDocId{1}, Version{2}, Range{{20, 100}, {20, 100}}, (const U8*)"y", 1);
+    store_change_range(state, TextDocId{1}, Version{3}, Range{{8, 100}, {8, 100}}, (const U8*)"z", 1);
+    U8 range[8];
+    U64 got = store_get_text_range(state, TextDocId{1}, Range{{8, 99}, {8, 102}}, range, 8);
+    ASSERT_EQ(got, 3u);
+    EXPECT_EQ(memcmp(range, "aza", 3), 0);
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, InvariantsHoldForDataDrivenInputs) {
     const char* inputs[] = {
         "",

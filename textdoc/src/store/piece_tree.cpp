@@ -219,14 +219,12 @@ static void piece_seek_units(Store* store, NodeId root, U64 offset, Path* path, 
             U64 seen = 0;
             U64 local_off = offset > base ? offset - base : 0;
             U32 i = 0;
-            U64 unit_len = n[1] ? piece_slot_units(n + 16) : 0;
-            for (U32 k = 0; k + 1 < n[1]; k++) {
-                U64 len = piece_slot_units(n + 16 + k * 32);
-                U64 mask = 0ull - (U64)(local_off >= seen + len);
-                seen += len & mask;
-                i += (U32)(mask & 1u);
+            U64 unit_len = 0;
+            for (; i < n[1]; i++) {
+                unit_len = piece_slot_units(n + 16 + i * 32);
+                if (i + 1 == n[1] || local_off < seen + unit_len) break;
+                seen += unit_len;
             }
-            if (n[1]) unit_len = piece_slot_units(n + 16 + i * 32);
             *leaf_index = i;
             *local = local_off > seen ? local_off - seen : 0;
             if (*local > unit_len) *local = unit_len;
@@ -238,11 +236,10 @@ static void piece_seek_units(Store* store, NodeId root, U64 offset, Path* path, 
         U64 seen = 0;
         U64 local_off = offset > base ? offset - base : 0;
         U32 child = 0;
-        for (U32 k = 0; k + 1 < n[1]; k++) {
-            U64 sum = get_u64(n + 16 + k * 12 + 4);
-            U64 mask = 0ull - (U64)(local_off >= seen + sum);
-            seen += sum & mask;
-            child += (U32)(mask & 1u);
+        for (; child < n[1]; child++) {
+            U64 sum = get_u64(n + 16 + child * 12 + 4);
+            if (child + 1 == n[1] || local_off < seen + sum) break;
+            seen += sum;
         }
         path->frames[path->depth].child = child;
         cur = NodeId{get_u32(n + 16 + child * 12)};
