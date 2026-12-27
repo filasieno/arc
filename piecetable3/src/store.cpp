@@ -25,26 +25,26 @@ U64 textdoc_doc_store_size(ArcState* state) {
     return size;
 }
 
-U32 textdoc_doc_store_read(ArcState* state, U64 off, void* out, U32 out_size) {
+U64 textdoc_doc_store_read(ArcState* state, U64 off, void* out, U64 out_size) {
     text_rec_debug_check(state, "before");
-    U32 n = 0;
+    U64 n = 0;
     if (state != nullptr && out != nullptr && out_size != 0 && off < state->size) {
         U64 avail = state->size - off;
         n = out_size;
-        if ((U64)n > avail) n = (U32)avail;
+        if (n > avail) n = avail;
         pe::mem_copy(out, state->bytes.ptr + off, n);
     }
     text_rec_debug_check(state, "after");
     return n;
 }
 
-U32 textdoc_doc_store_write(ArcState* state, U64 off, const void* in, U32 in_size) {
+U64 textdoc_doc_store_write(ArcState* state, U64 off, const void* in, U64 in_size) {
     text_rec_debug_check(state, "before");
-    U32 n = 0;
+    U64 n = 0;
     if (state != nullptr && in != nullptr && in_size != 0 && off < state->size) {
         U64 avail = state->size - off;
         n = in_size;
-        if ((U64)n > avail) n = (U32)avail;
+        if (n > avail) n = avail;
         pe::mem_copy(state->bytes.ptr + off, in, n);
     }
     text_rec_debug_check(state, "after");

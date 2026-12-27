@@ -592,16 +592,16 @@ U32 text_rec_refcount(ArcState* state, TextRecId id) {
     return n;
 }
 
-U32 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U32 out_size) {
+U64 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U64 out_size) {
     debug_enter(state);
-    U32 n = 0;
+    U64 n = 0;
     U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
     if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0) {
         U64 size = recs(&state->table)[index].size;
         if (off < size) {
             U64 avail = size - off;
             n = out_size;
-            if ((U64)n > avail) n = (U32)avail;
+            if (n > avail) n = avail;
             n = textdoc_doc_store_read(state, recs(&state->table)[index].off + off, out, n);
         }
     }
@@ -609,16 +609,16 @@ U32 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U32 out_siz
     return n;
 }
 
-U32 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U32 in_size) {
+U64 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U64 in_size) {
     debug_enter(state);
-    U32 n = 0;
+    U64 n = 0;
     U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
     if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0) {
         U64 size = recs(&state->table)[index].size;
         if (off < size) {
             U64 avail = size - off;
             n = in_size;
-            if ((U64)n > avail) n = (U32)avail;
+            if (n > avail) n = avail;
             n = textdoc_doc_store_write(state, recs(&state->table)[index].off + off, in, n);
         }
     }

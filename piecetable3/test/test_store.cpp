@@ -92,10 +92,10 @@ TEST(DocStore, WriteSizeWiderThanU32ClampsToStore) {
 TEST(DocStore, WriteThenReadRoundTrip) {
     ArcState* state = fresh();
     const char text[] = "piece-table-3";
-    EXPECT_EQ(textdoc_doc_store_write(state, 16, text, (U32)strlen(text)), (U32)strlen(text));
+    EXPECT_EQ(textdoc_doc_store_write(state, 16, text, strlen(text)), strlen(text));
     char out[32];
     memset(out, 0, sizeof(out));
-    EXPECT_EQ(textdoc_doc_store_read(state, 16, out, (U32)strlen(text)), (U32)strlen(text));
+    EXPECT_EQ(textdoc_doc_store_read(state, 16, out, strlen(text)), strlen(text));
     EXPECT_STREQ(out, text);
     check_table(state);
     arc_state_destroy(state);
@@ -104,12 +104,12 @@ TEST(DocStore, WriteThenReadRoundTrip) {
 TEST(DocStore, TruncateGrowKeepsOldBytes) {
     ArcState* state = fresh();
     const char text[] = "keep-me";
-    ASSERT_EQ(textdoc_doc_store_write(state, 0, text, (U32)strlen(text)), (U32)strlen(text));
+    ASSERT_EQ(textdoc_doc_store_write(state, 0, text, strlen(text)), strlen(text));
     ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
     EXPECT_GE(textdoc_doc_store_size(state), 9000u);
     char out[16];
     memset(out, 0, sizeof(out));
-    ASSERT_EQ(textdoc_doc_store_read(state, 0, out, (U32)strlen(text)), (U32)strlen(text));
+    ASSERT_EQ(textdoc_doc_store_read(state, 0, out, strlen(text)), strlen(text));
     EXPECT_STREQ(out, text);
     EXPECT_EQ(text_rec_refcount(state, text_rec_rightmost(state)), 0u);
     check_table(state);
