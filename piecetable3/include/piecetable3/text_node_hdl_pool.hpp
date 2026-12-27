@@ -20,6 +20,7 @@ bool text_node_hdl_is_none(TextNodeHdl hdl);
 TextNodeHdl text_node_hdl_alloc(TextNodeHdlPool* pool, SegmentId seg, U32 off, TextNodeType type, U32 bytes);
 bool text_node_hdl_free(TextNodeHdlPool* pool, TextNodeHdl hdl);
 bool text_node_hdl_live(TextNodeHdlPool* pool, TextNodeHdl hdl);
+TextNodeHdl text_node_hdl_from_slot(TextNodeHdlPool* pool, U32 slot);
 SegmentId text_node_hdl_segment(TextNodeHdlPool* pool, TextNodeHdl hdl);
 U32 text_node_hdl_offset(TextNodeHdlPool* pool, TextNodeHdl hdl);
 TextNodeType text_node_hdl_type(TextNodeHdlPool* pool, SegmentPool* segs, TextNodeHdl hdl);

@@ -142,6 +142,16 @@ bool text_node_hdl_live(TextNodeHdlPool* pool, TextNodeHdl hdl) {
     return hdl_live_slot(pool, hdl) != nullptr;
 }
 
+TextNodeHdl text_node_hdl_from_slot(TextNodeHdlPool* pool, U32 slot) {
+    TextNodeHdl hdl{};
+    if (pool == nullptr || slot == 0 || slot >= pool->slot_count) return hdl;
+    TextNodeHdlSlot* rec = &hdl_slots(pool)[slot];
+    if ((rec->pack & kHdlFreeBit) != 0) return hdl;
+    hdl.v = slot;
+    hdl.gen = rec->gen;
+    return hdl;
+}
+
 SegmentId text_node_hdl_segment(TextNodeHdlPool* pool, TextNodeHdl hdl) {
     SegmentId seg{};
     TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
