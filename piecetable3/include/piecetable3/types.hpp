@@ -21,4 +21,13 @@ struct TextDocId {
     U32 gen;
 };
 
+struct SegmentId {
+    U32 v;
+};
+
+struct TextNodeHdl {
+    U32 v;
+    U32 gen;
+};
+
 }
