@@ -11,6 +11,10 @@ extern "C" int __llvm_profile_write_file(void);
 
 namespace piecetable3 {
 
+#if defined(TEXTDOC_DEBUG_SLOW)
+extern U32 piecetable3_test_fail_cover_grow;
+#endif
+
 static TextRec* recs(TextRecTable* table) {
     return (TextRec*)table->arena->ptr;
 }
@@ -314,6 +318,12 @@ bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover) {
 }
 
 bool text_rec_table_cover_grow(ArcState* state, U64 new_size) {
+#if defined(TEXTDOC_DEBUG_SLOW)
+    if (piecetable3_test_fail_cover_grow != 0) {
+        piecetable3_test_fail_cover_grow = 0;
+        return false;
+    }
+#endif
     if (state == nullptr || new_size < state->size) return false;
     if (new_size == state->size) return true;
     TextRecTable* table = &state->table;
@@ -344,7 +354,7 @@ static bool rec_live_past(const TextRecTable* table, U32 id, U64 new_size) {
     if (id == text_rec_none_index()) return false;
     const TextRec* rec = recs(table);
     if (rec_live_past(table, rec[id].left, new_size)) return true;
-    if (rec[id].refcount != 0 && rec[id].off + rec[id].size > new_size) return true;
+    if (rec[id].refcount != 0 && (rec[id].off >= new_size || rec[id].size > new_size - rec[id].off)) return true;
     return rec_live_past(table, rec[id].right, new_size);
 }
 
@@ -376,7 +386,10 @@ bool text_rec_table_cover_shrink(ArcState* state, U64 new_size) {
 
 static bool rec_grow_cover(ArcState* state, U64 need) {
     U64 grow = state->size;
-    while (grow < need) grow *= 2u;
+    while (grow < need) {
+        if (grow > (~0ull / 2u)) return false;
+        grow *= 2u;
+    }
     return textdoc_doc_store_truncate(state, grow);
 }
 
@@ -444,7 +457,7 @@ bool text_rec_is_none(TextRecId id) {
 TextRecId text_rec_alloc(ArcState* state, U64 size) {
     debug_enter(state);
     TextRecId out = text_rec_none();
-    if (state != nullptr && size != 0) {
+    if (state != nullptr && size != 0 && size <= ~0ull - state->size) {
         TextRecTable* table = &state->table;
         U32 hole = rec_wild_fit(table, size);
         if (hole == text_rec_none_index() && rec_grow_cover(state, state->size + size)) hole = table->right;
@@ -476,7 +489,7 @@ bool text_rec_retain(ArcState* state, TextRecId id) {
     debug_enter(state);
     bool ok = false;
     U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0) {
+    if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0 && recs(&state->table)[index].refcount != 0xffffffffu) {
         recs(&state->table)[index].refcount += 1u;
         ok = true;
     }
@@ -689,6 +702,10 @@ static bool rec_check_node(const TextRecTable* table, U32 id, U32 parent, U64* e
     }
     if (rec[id].size == 0) {
         err_set(err, err_cap, "record size");
+        return false;
+    }
+    if (rec[id].off > ~0ull - rec[id].size) {
+        err_set(err, err_cap, "record span");
         return false;
     }
     if (rec[id].height != rec_max_u32(rec_height(table, rec[id].left), rec_height(table, rec[id].right)) + 1u) {

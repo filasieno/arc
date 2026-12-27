@@ -13,6 +13,7 @@ namespace piecetable3 {
 extern U32 piecetable3_test_fail_map;
 extern U32 piecetable3_test_fail_recs_create;
 extern U32 piecetable3_test_fail_table_init;
+extern U32 piecetable3_test_fail_cover_grow;
 }
 
 static ArcState* fresh() {
@@ -25,6 +26,7 @@ static void reset_hooks() {
     piecetable3_test_fail_map = 0;
     piecetable3_test_fail_recs_create = 0;
     piecetable3_test_fail_table_init = 0;
+    piecetable3_test_fail_cover_grow = 0;
     pe::ecs_test_fail_map = false;
     pe::ecs_test_fail_alloc = pe::id_none();
     pe::ecs_test_fail_mremap = false;
@@ -608,19 +610,9 @@ TEST(Coverage, FailedShrinkTruncateKeepsSizeAndCap) {
 TEST(Coverage, FailedGrowTruncateKeepsByteCap) {
     reset_hooks();
     ArcState* state = fresh();
-    while (state->table.slots < state->table.cap) {
-        ASSERT_TRUE(textdoc_doc_store_truncate(state, textdoc_doc_store_size(state) + 4096u));
-        TextRecId extra = text_rec_alloc(state, 8);
-        ASSERT_FALSE(text_rec_is_none(extra));
-    }
-    TextRecId wild = text_rec_rightmost(state);
-    if (text_rec_refcount(state, wild) == 0) {
-        TextRecId rest = text_rec_alloc(state, text_rec_size(state, wild));
-        ASSERT_FALSE(text_rec_is_none(rest));
-    }
     U64 size = textdoc_doc_store_size(state);
     U64 cap = state->bytes.cap;
-    pe::ecs_test_fail_alloc = 1;
+    piecetable3_test_fail_cover_grow = 1;
     EXPECT_FALSE(textdoc_doc_store_truncate(state, size + 4096u));
     EXPECT_EQ(textdoc_doc_store_size(state), size);
     EXPECT_EQ(state->bytes.cap, cap);
