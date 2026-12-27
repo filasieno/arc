@@ -21,7 +21,15 @@ struct TextDocRoot {
     U32 prev;
     U32 next;
     U32 next_free;
-    U32 reserved[11];
+    U32 tree;
+    U32 tree_gen;
+    U32 units;
+    U32 lines;
+    U32 bytes;
+    U32 rec;
+    U32 rec_gen;
+    U32 committed;
+    U32 reserved[3];
 };
 
 struct TextDocTable {
@@ -65,5 +73,7 @@ bool text_doc_root_unlink_all(TextDocRootTable* table, U32 current, U32 versions
 U32 text_doc_root_next_free(const TextDocRootTable* table, U32 index);
 bool text_doc_root_table_invariants(const TextDocRootTable* table, char* err, U32 err_cap);
 void text_doc_debug_check(ArcState* state, const char* when);
+TextDocRoot* text_doc_root_ptr(TextDocRootTable* table, U32 index);
+U32 text_doc_slot(ArcState* state, TextDocId id);
 
 }

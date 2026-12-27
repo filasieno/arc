@@ -1,0 +1,54 @@
+{
+  "name": "Four lines with empty line and long rope",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "ab\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nz"
+    },
+    {
+      "op": "lineCount",
+      "id": 1,
+      "expect": { "ok": true, "lineCount": 4 }
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 1,
+      "expect": { "ok": true, "eol": "\n" }
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "didChange",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": { "start": { "line": 2, "character": 4 }, "end": { "line": 2, "character": 4 } },
+          "text": "YYYY"
+        }
+      ]
+    },
+    {
+      "op": "didChange",
+      "id": 1,
+      "version": 2,
+      "changes": [
+        {
+          "range": { "start": { "line": 2, "character": 4 }, "end": { "line": 2, "character": 8 } },
+          "text": ""
+        }
+      ]
+    },
+    { "op": "willSave", "id": 1 },
+    { "op": "willSaveWaitUntil", "id": 1 },
+    { "op": "didSave", "id": 1 },
+    { "op": "commit", "id": 1 },
+    { "op": "collect", "id": 1 },
+    { "op": "didClose", "id": 1 }
+  ]
+}

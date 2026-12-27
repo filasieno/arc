@@ -8,7 +8,7 @@
 
 namespace piecetable3 {
 
-struct TextSystem;
+struct TextDocumentSystem;
 
 enum TextLinkKind : U8 {
     TextLinkNone = 0,
@@ -24,7 +24,8 @@ struct TextLink {
     U16 aux;
     U32 units;
     U32 leaves;
-    U32 target;
+    TextNodeHdl target;
+    U32 pad;
 };
 
 struct TextInlineNode {
@@ -39,8 +40,7 @@ struct TextInlineNode {
 
 struct TextSliceNode {
     TextNodeHeader header;
-    U32 rec_v;
-    U32 rec_gen;
+    TextRecId rec;
     U32 start;
     U32 len;
     U32 units;
@@ -56,7 +56,7 @@ struct RopeNode2 {
     U32 units;
     U32 height;
     TextLink child[2];
-    U8 pad[24];
+    U8 pad[56];
 };
 
 struct RopeNode3 {
@@ -64,11 +64,11 @@ struct RopeNode3 {
     U32 units;
     U32 height;
     TextLink child[3];
-    U8 pad[8];
+    U8 pad[32];
 };
 
 struct TextRopeRec {
-    U32 root;
+    TextNodeHdl root;
     U32 gen;
     U32 live;
     U32 next_free;
@@ -80,7 +80,7 @@ struct TextRopeRec {
 };
 
 struct TextRopeVer {
-    U32 root;
+    TextNodeHdl root;
     U32 version;
     U32 units;
     U32 prev;
@@ -132,14 +132,16 @@ constexpr U32 text_rope_inline_max() { return 16; }
 
 bool text_rope_table_init(TextRopeTable* table, pe::EcsArena* arena);
 bool text_rope_ver_table_init(TextRopeVerTable* table, pe::EcsArena* arena);
-TextNodeHdl text_rope_hdl_from_v(TextSystem* sys, U32 v);
-U8* text_rope_node_bytes(TextSystem* sys, TextNodeHdl hdl);
-TextNodeHeader* text_rope_node_header(TextSystem* sys, TextNodeHdl hdl);
-U32 text_rope_link_units(TextSystem* sys, TextLink link);
-U32 text_rope_link_leaves(TextSystem* sys, TextLink link);
-U32 text_rope_child_count(TextSystem* sys, TextNodeHdl node);
-TextNodeHdl text_rope_child(TextSystem* sys, TextNodeHdl node, U32 index);
-U8 text_rope_kind(TextSystem* sys, TextNodeHdl node);
-bool text_rope_check_root(TextSystem* sys, TextNodeHdl root, U32 units, char* err, U32 err_cap);
+TextNodeHdl text_rope_hdl_from_v(TextDocumentSystem* sys, U32 v);
+U8* text_rope_node_bytes(TextDocumentSystem* sys, TextNodeHdl hdl);
+TextNodeHeader* text_rope_node_header(TextDocumentSystem* sys, TextNodeHdl hdl);
+U32 text_rope_link_units(TextDocumentSystem* sys, TextLink link);
+U32 text_rope_link_leaves(TextDocumentSystem* sys, TextLink link);
+U32 text_rope_child_count(TextDocumentSystem* sys, TextNodeHdl node);
+TextNodeHdl text_rope_child(TextDocumentSystem* sys, TextNodeHdl node, U32 index);
+U8 text_rope_kind(TextDocumentSystem* sys, TextNodeHdl node);
+bool text_rope_check_root(TextDocumentSystem* sys, TextNodeHdl root, U32 units, char* err, U32 err_cap);
+bool text_document_system_boot(TextDocumentSystem* sys);
+void text_document_system_shutdown(TextDocumentSystem* sys);
 
 }

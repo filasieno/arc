@@ -36,6 +36,6 @@ struct TextRopeId {
 };
 
 struct ArcState;
-struct TextSystem;
+struct TextDocumentSystem;
 
 }

@@ -1,0 +1,45 @@
+{
+  "name": "Incremental insert on four lines",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "ab\n\nxxxx\nz"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "text": "YY",
+          "range": {
+            "start": { "line": 2, "character": 2 },
+            "end": { "line": 2, "character": 2 }
+          }
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "willSave",
+      "id": 1
+    },
+    {
+      "op": "willSaveWaitUntil",
+      "id": 1
+    },
+    {
+      "op": "didSave",
+      "id": 1
+    },
+    {
+      "op": "didClose",
+      "id": 1
+    }
+  ]
+}
