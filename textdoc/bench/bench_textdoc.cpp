@@ -5,6 +5,7 @@
 #include <benchmark/benchmark.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -235,6 +236,67 @@ BENCHMARK_DEFINE_F(TwentyKDeletesBench, MultilineDeletes)(benchmark::State& stat
 BENCHMARK_REGISTER_F(ThousandEditsBench, ThousandEdits)->Unit(benchmark::kMillisecond);
 BENCHMARK_REGISTER_F(TwentyKDeletesBench, MultilineDeletes)->Unit(benchmark::kMillisecond);
 
+static U64 now_ns() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (U64)ts.tv_sec * 1000000000ull + (U64)ts.tv_nsec;
+}
+
+static void dump_latencies(const char* name, const char* path, const BenchData* data) {
+    const U32 reps = 5;
+    U64* samples = (U64*)arena_alloc(data->arena, sizeof(U64) * (U64)data->edit_count * reps, 8);
+    for (U32 r = 0; r < reps; r++) {
+        ArcState* state = bench_state();
+        store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
+        for (U32 i = 0; i < data->edit_count; i++) {
+            const BenchEdit* edit = &data->edits[i];
+            U64 t0 = now_ns();
+            if (edit->full) store_change_full(state, TextDocId{1}, Version{(I32)i + 1}, edit->text, edit->bytes);
+            else store_change_range(state, TextDocId{1}, Version{(I32)i + 1}, edit->range, edit->text, edit->bytes);
+            U64 t1 = now_ns();
+            samples[(U64)r * data->edit_count + i] = t1 - t0;
+        }
+        arc_state_destroy(state);
+    }
+    printf("{\"name\":\"%s\",\"unit\":\"ns\",\"repetitions\":%u,\"ops\":%u,\"latency_ns\":[", name, reps, data->edit_count);
+    for (U32 i = 0; i < data->edit_count; i++) {
+        U64 vals[5];
+        for (U32 r = 0; r < reps; r++) vals[r] = samples[(U64)r * data->edit_count + i];
+        for (U32 a = 1; a < reps; a++) {
+            U64 key = vals[a];
+            U32 b = a;
+            while (b > 0 && vals[b - 1] > key) {
+                vals[b] = vals[b - 1];
+                b--;
+            }
+            vals[b] = key;
+        }
+        if (i) printf(",");
+        printf("%llu", (unsigned long long)vals[reps / 2]);
+    }
+    printf("]}\n");
+    FILE* out = fopen(path, "w");
+    if (!out) return;
+    fprintf(out, "{\"name\":\"%s\",\"unit\":\"ns\",\"repetitions\":%u,\"ops\":%u,\"latency_ns\":[", name, reps, data->edit_count);
+    for (U32 i = 0; i < data->edit_count; i++) {
+        U64 vals[5];
+        for (U32 r = 0; r < reps; r++) vals[r] = samples[(U64)r * data->edit_count + i];
+        for (U32 a = 1; a < reps; a++) {
+            U64 key = vals[a];
+            U32 b = a;
+            while (b > 0 && vals[b - 1] > key) {
+                vals[b] = vals[b - 1];
+                b--;
+            }
+            vals[b] = key;
+        }
+        if (i) fprintf(out, ",");
+        fprintf(out, "%llu", (unsigned long long)vals[reps / 2]);
+    }
+    fprintf(out, "]}\n");
+    fclose(out);
+}
+
 int main(int argc, char** argv) {
     BenchData thousand{};
     BenchData twenty{};
@@ -244,5 +306,7 @@ int main(int argc, char** argv) {
     if (::benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
     ::benchmark::RunSpecifiedBenchmarks();
     ::benchmark::Shutdown();
+    if (thousand.edit_count) dump_latencies("textdoc-1000-edits", "bench/latency-textdoc-1000.json", &thousand);
+    if (twenty.edit_count) dump_latencies("textdoc-20k-multiline-deletes", "bench/latency-textdoc-20k.json", &twenty);
     return 0;
 }
