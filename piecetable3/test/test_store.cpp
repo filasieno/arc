@@ -89,6 +89,20 @@ TEST(DocStore, WriteSizeWiderThanU32ClampsToStore) {
     arc_state_destroy(state);
 }
 
+TEST(DocStore, CreateCapRejectsUnroundableHugeSize) {
+    ArcState* state = arc_state_create_cap(~0ull);
+    EXPECT_EQ(state, nullptr);
+    if (state != nullptr) arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateRejectsUnroundableHugeSize) {
+    ArcState* state = fresh();
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, ~0ull));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
 TEST(DocStore, WriteThenReadRoundTrip) {
     ArcState* state = fresh();
     const char text[] = "piece-table-3";
@@ -475,6 +489,41 @@ TEST(TextRec, CheckInvariantsAcceptsHealthyTree) {
     err[0] = 0;
     EXPECT_TRUE(text_rec_check_invariants(state, err, 80)) << err;
     EXPECT_STREQ(err, "");
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocRejectsSizeThatOverflowsStore) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 4096);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRecId b = text_rec_alloc(state, ~0ull - 4096u + 1u);
+    EXPECT_TRUE(text_rec_is_none(b));
+    EXPECT_EQ(text_rec_off(state, a), 0u);
+    EXPECT_EQ(text_rec_size(state, a), 4096u);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocRejectsWrappedNeedWhenWildRemains) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 100);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRecId b = text_rec_alloc(state, ~0ull - 100u);
+    EXPECT_TRUE(text_rec_is_none(b));
+    EXPECT_EQ(text_rec_off(state, a), 0u);
+    EXPECT_EQ(text_rec_size(state, a), 100u);
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 3996u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocRejectsHugeSizeWithoutHanging) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 1ull << 63);
+    EXPECT_TRUE(text_rec_is_none(a));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
     arc_state_destroy(state);
 }
 

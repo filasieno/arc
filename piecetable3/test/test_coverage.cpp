@@ -590,6 +590,81 @@ TEST(Coverage, CompactStepLeavesRightmostHoleUnmerged) {
     arc_state_destroy(state);
 }
 
+TEST(Coverage, FailedShrinkTruncateKeepsSizeAndCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    U64 size = textdoc_doc_store_size(state);
+    U64 cap = state->bytes.cap;
+    pe::ecs_test_fail_mremap = true;
+    pe::ecs_test_fail_remap_map = true;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 4096));
+    EXPECT_EQ(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(state->bytes.cap, cap);
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, FailedGrowTruncateKeepsByteCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    while (state->table.slots < state->table.cap) {
+        ASSERT_TRUE(textdoc_doc_store_truncate(state, textdoc_doc_store_size(state) + 4096u));
+        TextRecId extra = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(extra));
+    }
+    TextRecId wild = text_rec_rightmost(state);
+    if (text_rec_refcount(state, wild) == 0) {
+        TextRecId rest = text_rec_alloc(state, text_rec_size(state, wild));
+        ASSERT_FALSE(text_rec_is_none(rest));
+    }
+    U64 size = textdoc_doc_store_size(state);
+    U64 cap = state->bytes.cap;
+    pe::ecs_test_fail_alloc = 1;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, size + 4096u));
+    EXPECT_EQ(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(state->bytes.cap, cap);
+    reset_hooks();
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, RetainRejectsRefcountOverflow) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    rec[a.v].refcount = 0xffffffffu;
+    EXPECT_FALSE(text_rec_retain(state, a));
+    EXPECT_EQ(text_rec_refcount(state, a), 0xffffffffu);
+    rec[a.v].refcount = 1;
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, InvariantsDetectWrappedRecordSpan) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 100);
+    ASSERT_FALSE(text_rec_is_none(a));
+    TextRecId wild = text_rec_rightmost(state);
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    U64 live_size = rec[a.v].size;
+    U64 wild_off = rec[wild.v].off;
+    U64 wild_size = rec[wild.v].size;
+    rec[a.v].size = 18446744073709551515ull;
+    rec[wild.v].off = 18446744073709551515ull;
+    rec[wild.v].size = 4197u;
+    state->table.used_bytes = 18446744073709551515ull;
+    state->table.unused_bytes = 4197u;
+    expect_broken(state, "record span");
+    rec[a.v].size = live_size;
+    rec[wild.v].off = wild_off;
+    rec[wild.v].size = wild_size;
+    state->table.used_bytes = live_size;
+    state->table.unused_bytes = wild_size;
+    arc_state_destroy(state);
+}
+
 TEST(Coverage, AllocFailsWhenStoreOrTableCannotGrow) {
     reset_hooks();
     ArcState* state = fresh();
