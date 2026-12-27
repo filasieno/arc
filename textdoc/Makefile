@@ -5,6 +5,9 @@ GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 BENCH_CFLAGS := $(shell pkgconf benchmark --cflags 2>/dev/null)
 BENCH_LIBS := $(shell pkgconf benchmark --libs 2>/dev/null)
+BENCH_CXXFLAGS := -std=c++20 -O3 -DNDEBUG -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc
+BENCH_LIB_SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp $(STORE_SRCS) src/messages.cpp src/invariants.cpp
+BENCH_LIB_OBJS = $(patsubst src/%.cpp,build/bench/%.o,$(BENCH_LIB_SRCS))
 
 STORE_SRCS = $(wildcard src/store/*.cpp)
 SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp $(STORE_SRCS) src/messages.cpp src/invariants.cpp src/server.cpp
@@ -34,8 +37,12 @@ build/store_debug/%.o: src/store/%.cpp | build
 	mkdir -p build/store_debug
 	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW -c $< -o $@
 
-build/bench_textdoc: $(LIB_OBJS) bench/bench_textdoc.cpp | build
-	$(CXX) -std=c++20 -O2 -g -Wall -Wextra -Iinclude -Isrc $(BENCH_CFLAGS) $(LIB_OBJS) bench/bench_textdoc.cpp -o $@ $(BENCH_LIBS) -lbenchmark -lpthread
+build/bench/%.o: src/%.cpp | build
+	mkdir -p $(dir $@)
+	$(CXX) $(BENCH_CXXFLAGS) -c $< -o $@
+
+build/bench_textdoc: $(BENCH_LIB_OBJS) bench/bench_textdoc.cpp | build
+	$(CXX) $(BENCH_CXXFLAGS) $(BENCH_CFLAGS) $(BENCH_LIB_OBJS) bench/bench_textdoc.cpp -o $@ $(BENCH_LIBS) -lbenchmark -lpthread
 
 oracle-deps:
 	cd oracle && npm install --omit=dev
@@ -49,7 +56,7 @@ test: all oracle-deps
 	node harness/utf8-edge.mjs
 	node harness/fuzz-matrix.mjs
 
-bench: all oracle-deps build/bench_textdoc
+bench: oracle-deps build/bench_textdoc
 	node harness/gen-bench-edits.mjs
 	node harness/gen-bench-20k.mjs
 	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=Thousand
