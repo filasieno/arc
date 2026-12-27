@@ -416,14 +416,14 @@ TEST(TextDoc, CollectDoesNotChangeOracleQueries) {
 
 TEST(TextDoc, CollectReclaimsOldTreeRecords) {
     ArcState* state = fresh();
-    open_text(state, "page-one");
+    open_text(state, "page-one-record");
     TextRootId first = store_piece_root(state, TextDocId{1}, Version{0});
-    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"page-two", 8);
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)"page-two-record", 15);
     TextRootId second = store_piece_root(state, TextDocId{1}, Version{1});
     EXPECT_NE(first.v, second.v);
     store_collect_all(state, TextDocId{1});
     EXPECT_EQ(store_piece_root(state, TextDocId{1}, Version{1}).v, second.v);
-    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"page-two", 8));
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"page-two-record", 15));
     StoreStats stats{};
     ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
     EXPECT_GT(stats.collectible_records, 0u);
@@ -606,7 +606,7 @@ TEST(TextDoc, PieceTreeSplitsWhenGrowing) {
     ArcState* state = fresh();
     open_text(state, "seed");
     for (I32 i = 1; i <= 20; i++) {
-        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 0}}, (const U8*)"x", 1);
+        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 0}}, (const U8*)"0123456789", 10);
     }
     StoreStats stats{};
     ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
@@ -619,10 +619,10 @@ TEST(TextDoc, PieceTreeMergesWhenShrinking) {
     ArcState* state = fresh();
     open_text(state, "seed");
     for (I32 i = 1; i <= 20; i++) {
-        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 0}}, (const U8*)"x", 1);
+        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 0}}, (const U8*)"0123456789", 10);
     }
     for (I32 i = 21; i <= 36; i++) {
-        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 1}}, (const U8*)"", 0);
+        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 10}}, (const U8*)"", 0);
     }
     StoreStats stats{};
     ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
@@ -695,7 +695,7 @@ TEST(TextDoc, MultiNodeInsertSplitsAndStaysBalanced) {
     ArcState* state = fresh();
     open_text(state, "seed");
     for (I32 i = 1; i <= 48; i++) {
-        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 0}}, (const U8*)"x", 1);
+        store_change_range(state, TextDocId{1}, Version{i}, Range{{0, 0}, {0, 0}}, (const U8*)"0123456789", 10);
         check_invariants(state);
     }
     StoreStats stats{};
@@ -749,6 +749,46 @@ TEST(TextDoc, RootListKeepsHeadAndTail) {
     store_collect(state, TextDocId{1}, Version{0});
     EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)"two", 3));
     EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{2}, (const U8*)"three", 5));
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, SmallInsertsEmbedAndMerge) {
+    ArcState* state = fresh();
+    open_text(state, "Z");
+    StoreStats before{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &before));
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{0, 1}, {0, 1}}, (const U8*)"ab", 2);
+    store_change_range(state, TextDocId{1}, Version{2}, Range{{0, 3}, {0, 3}}, (const U8*)"cd", 2);
+    U8 out[16];
+    U64 n = store_get_text(state, TextDocId{1}, out, 16);
+    ASSERT_EQ(n, 5u);
+    EXPECT_EQ(memcmp(out, "Zabcd", 5), 0);
+    StoreStats after{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &after));
+    EXPECT_EQ(after.record_count, before.record_count);
+    EXPECT_EQ(after.piece_count, before.piece_count);
+    check_invariants(state);
+    store_change_range(state, TextDocId{1}, Version{3}, Range{{0, 5}, {0, 5}}, (const U8*)"efghij", 6);
+    n = store_get_text(state, TextDocId{1}, out, 16);
+    ASSERT_EQ(n, 11u);
+    EXPECT_EQ(memcmp(out, "Zabcdefghij", 11), 0);
+    StoreStats promoted{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &promoted));
+    EXPECT_EQ(promoted.piece_count, 1u);
+    EXPECT_GT(promoted.record_count, after.record_count);
+    Chunk chunk{};
+    PieceId cursor{};
+    U32 embedded = 0;
+    U32 records = 0;
+    if (store_snapshot_first(state, TextDocId{1}, store_version(state, TextDocId{1}), &chunk, &cursor)) {
+        do {
+            if (chunk.record.v == 0xFFFFFFFFu) embedded++;
+            else records++;
+        } while (store_snapshot_next(state, TextDocId{1}, store_version(state, TextDocId{1}), &chunk, &cursor));
+    }
+    EXPECT_EQ(embedded, 0u);
+    EXPECT_EQ(records, 1u);
     check_invariants(state);
     arc_state_destroy(state);
 }

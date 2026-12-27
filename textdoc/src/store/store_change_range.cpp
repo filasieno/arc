@@ -64,7 +64,7 @@ bool store_change_range(ArcState* state, TextDocId id, Version version, Range ra
         added = (Piece*)arena_alloc(store->arena, sizeof(Piece) * piece_cap, 8);
         added_count = make_records_from_text(store, doc->id, version, decoded, ins, added, piece_cap);
     }
-    piece_root = piece_replace_units(store, piece_root, (U64)start_u, (U64)end_u, added, added_count);
+    piece_root = piece_replace_units(store, doc->id, piece_root, (U64)start_u, (U64)end_u, added, added_count);
 
     LineLeaf* new_lines = (LineLeaf*)arena_alloc(temp_arena(store), sizeof(LineLeaf) * (ins + 4), 8);
     U32 start_line = 0;

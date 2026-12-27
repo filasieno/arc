@@ -126,12 +126,27 @@ static void apply_edits(ArcState* state, const BenchData* data) {
     }
 }
 
-static constexpr U64 kTestArenaBytes = 10ull * 1024ull * 1024ull;
+static constexpr U64 kTestArenaBytes = 256ull * 1024ull * 1024ull;
 
 static ArcState* bench_state() {
     ArcState* state = arc_state_create_cap(kTestArenaBytes);
     arc_state_prefault(state);
     return state;
+}
+
+static void apply_edit(ArcState* state, const BenchEdit* edit, U32 index) {
+    if (edit->full) store_change_full(state, TextDocId{1}, Version{(I32)index + 1}, edit->text, edit->bytes);
+    else store_change_range(state, TextDocId{1}, Version{(I32)index + 1}, edit->range, edit->text, edit->bytes);
+}
+
+static void warm_store(ArcState* state, const BenchData* data) {
+    for (U32 pass = 0; pass < 2; pass++) {
+        store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
+        for (U32 i = 0; i < data->edit_count; i++) apply_edit(state, &data->edits[i], i);
+        arc_state_reset_scratch(state);
+    }
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
+    arc_state_reset_scratch(state);
 }
 
 static MemSample measure_memory(const BenchData* data) {
@@ -243,24 +258,26 @@ static U64 now_ns() {
 }
 
 static void dump_latencies(const char* name, const char* path, const BenchData* data) {
-    const U32 reps = 5;
+    const U32 reps = 21;
     U64* samples = (U64*)arena_alloc(data->arena, sizeof(U64) * (U64)data->edit_count * reps, 8);
     for (U32 r = 0; r < reps; r++) {
         ArcState* state = bench_state();
-        store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, data->initial, data->initial_bytes, data->initial_bytes);
+        warm_store(state, data);
         for (U32 i = 0; i < data->edit_count; i++) {
             const BenchEdit* edit = &data->edits[i];
+            arc_state_reset_scratch(state);
             U64 t0 = now_ns();
-            if (edit->full) store_change_full(state, TextDocId{1}, Version{(I32)i + 1}, edit->text, edit->bytes);
-            else store_change_range(state, TextDocId{1}, Version{(I32)i + 1}, edit->range, edit->text, edit->bytes);
+            apply_edit(state, edit, i);
             U64 t1 = now_ns();
             samples[(U64)r * data->edit_count + i] = t1 - t0;
         }
         arc_state_destroy(state);
     }
-    printf("{\"name\":\"%s\",\"unit\":\"ns\",\"repetitions\":%u,\"ops\":%u,\"latency_ns\":[", name, reps, data->edit_count);
+    FILE* out = fopen(path, "w");
+    printf("{\"name\":\"%s\",\"unit\":\"ns\",\"repetitions\":%u,\"ops\":%u,\"samples_ns\":[", name, reps, data->edit_count);
+    if (out) fprintf(out, "{\"name\":\"%s\",\"unit\":\"ns\",\"repetitions\":%u,\"ops\":%u,\"samples_ns\":[", name, reps, data->edit_count);
     for (U32 i = 0; i < data->edit_count; i++) {
-        U64 vals[5];
+        U64 vals[21];
         for (U32 r = 0; r < reps; r++) vals[r] = samples[(U64)r * data->edit_count + i];
         for (U32 a = 1; a < reps; a++) {
             U64 key = vals[a];
@@ -271,30 +288,28 @@ static void dump_latencies(const char* name, const char* path, const BenchData* 
             }
             vals[b] = key;
         }
-        if (i) printf(",");
-        printf("%llu", (unsigned long long)vals[reps / 2]);
+        if (i) {
+            printf(",");
+            if (out) fprintf(out, ",");
+        }
+        printf("[");
+        if (out) fprintf(out, "[");
+        for (U32 r = 0; r < reps; r++) {
+            if (r) {
+                printf(",");
+                if (out) fprintf(out, ",");
+            }
+            printf("%llu", (unsigned long long)vals[r]);
+            if (out) fprintf(out, "%llu", (unsigned long long)vals[r]);
+        }
+        printf("]");
+        if (out) fprintf(out, "]");
     }
     printf("]}\n");
-    FILE* out = fopen(path, "w");
-    if (!out) return;
-    fprintf(out, "{\"name\":\"%s\",\"unit\":\"ns\",\"repetitions\":%u,\"ops\":%u,\"latency_ns\":[", name, reps, data->edit_count);
-    for (U32 i = 0; i < data->edit_count; i++) {
-        U64 vals[5];
-        for (U32 r = 0; r < reps; r++) vals[r] = samples[(U64)r * data->edit_count + i];
-        for (U32 a = 1; a < reps; a++) {
-            U64 key = vals[a];
-            U32 b = a;
-            while (b > 0 && vals[b - 1] > key) {
-                vals[b] = vals[b - 1];
-                b--;
-            }
-            vals[b] = key;
-        }
-        if (i) fprintf(out, ",");
-        fprintf(out, "%llu", (unsigned long long)vals[reps / 2]);
+    if (out) {
+        fprintf(out, "]}\n");
+        fclose(out);
     }
-    fprintf(out, "]}\n");
-    fclose(out);
 }
 
 int main(int argc, char** argv) {

@@ -291,27 +291,45 @@ void clear_roots(Store* store, Doc* doc) {
     doc_init_roots(doc);
 }
 
+static U32 piece_lf(const U8* s, U32 start, U32 end);
+
 void write_piece(U8* e, const Piece& p) {
-    set_u32(e + 0, p.record.v);
-    set_u32(e + 4, p.start.byte);
-    set_u32(e + 8, p.end.byte);
-    set_u32(e + 12, (U32)p.unit_len);
-    set_u32(e + 16, p.line_feed_cnt);
-    set_u32(e + 20, p.start.line);
-    set_u32(e + 24, p.start.column);
-    set_u32(e + 28, p.end.line);
+    memset(e, 0, 32);
+    if (p.inline_size) {
+        e[0] = 0x80;
+        e[1] = p.inline_size;
+        memcpy(e + 2, p.inline_text, p.inline_size);
+        return;
+    }
+    e[0] = 0;
+    set_u32(e + 1, p.record.v);
+    set_u32(e + 5, p.start.byte);
+    set_u32(e + 9, p.end.byte);
+    set_u32(e + 13, (U32)p.unit_len);
+    set_u32(e + 17, p.line_feed_cnt);
+    set_u32(e + 21, p.start.line);
+    set_u32(e + 25, p.end.line);
 }
 
 Piece read_piece(const U8* e) {
     Piece p{};
-    p.record.v = get_u32(e + 0);
-    p.start.byte = get_u32(e + 4);
-    p.end.byte = get_u32(e + 8);
-    p.unit_len = get_u32(e + 12);
-    p.line_feed_cnt = get_u32(e + 16);
-    p.start.line = get_u32(e + 20);
-    p.start.column = get_u32(e + 24);
-    p.end.line = get_u32(e + 28);
+    if (e[0] == 0x80) {
+        p.inline_size = e[1];
+        if (p.inline_size > 9) p.inline_size = 9;
+        memcpy(p.inline_text, e + 2, p.inline_size);
+        p.start.byte = 0;
+        p.end.byte = p.inline_size;
+        p.unit_len = utf16_units(p.inline_text, p.inline_size);
+        p.line_feed_cnt = piece_lf(p.inline_text, 0, p.inline_size);
+        return p;
+    }
+    p.record.v = get_u32(e + 1);
+    p.start.byte = get_u32(e + 5);
+    p.end.byte = get_u32(e + 9);
+    p.unit_len = get_u32(e + 13);
+    p.line_feed_cnt = get_u32(e + 17);
+    p.start.line = get_u32(e + 21);
+    p.end.line = get_u32(e + 25);
     return p;
 }
 
@@ -347,6 +365,98 @@ Piece make_piece(Store* store, RecordId rec, U32 start, U32 end) {
     p.end.line = line;
     p.end.column = (U32)utf16_units(r->data + r->line_starts[line], end - r->line_starts[line]);
     return p;
+}
+
+Piece make_inline_piece(const U8* text, U32 bytes) {
+    Piece p{};
+    if (bytes > 9) bytes = 9;
+    p.inline_size = (U8)bytes;
+    if (bytes) memcpy(p.inline_text, text, bytes);
+    p.start.byte = 0;
+    p.end.byte = bytes;
+    p.unit_len = utf16_units(p.inline_text, bytes);
+    p.line_feed_cnt = piece_lf(p.inline_text, 0, bytes);
+    return p;
+}
+
+const U8* piece_text(Store* store, const Piece& piece, U64* bytes) {
+    if (piece.inline_size) {
+        *bytes = piece.inline_size;
+        return piece.inline_text;
+    }
+    Record* rec = &store->records[piece.record.v];
+    *bytes = piece.end.byte - piece.start.byte;
+    return rec->data + piece.start.byte;
+}
+
+Piece slice_piece(Store* store, Piece piece, U32 start, U32 end) {
+    if (piece.inline_size) return make_inline_piece(piece.inline_text + start, end - start);
+    return make_piece(store, piece.record, piece.start.byte + start, piece.start.byte + end);
+}
+
+static Piece piece_from_bytes(Store* store, TextDocId doc, Version version, const U8* text, U32 bytes) {
+    if (bytes < 10) return make_inline_piece(text, bytes);
+    RecordId rec = alloc_record(store, doc, text, bytes, version);
+    return make_piece(store, rec, 0, bytes);
+}
+
+Piece piece_prefix_units(Store* store, TextDocId doc, Version version, Piece piece, U64 units) {
+    U64 src_n = 0;
+    const U8* src = piece_text(store, piece, &src_n);
+    U32 byte = (U32)utf16_to_byte(src, src_n, units);
+    if (utf16_units(src, byte) == units) return slice_piece(store, piece, 0, byte);
+    U8* text = (U8*)arena_alloc(temp_arena(store), src_n + 4, 1);
+    U64 n = utf16_encode_wtf8(src, src_n, 0, units, text, src_n + 4);
+    return piece_from_bytes(store, doc, version, text, (U32)n);
+}
+
+Piece piece_suffix_units(Store* store, TextDocId doc, Version version, Piece piece, U64 units) {
+    U64 src_n = 0;
+    const U8* src = piece_text(store, piece, &src_n);
+    U32 byte = (U32)utf16_to_byte(src, src_n, units);
+    if (utf16_units(src, byte) == units) return slice_piece(store, piece, byte, (U32)src_n);
+    U8* text = (U8*)arena_alloc(temp_arena(store), src_n + 4, 1);
+    U64 n = utf16_encode_wtf8(src, src_n, units, piece.unit_len, text, src_n + 4);
+    return piece_from_bytes(store, doc, version, text, (U32)n);
+}
+
+U32 merge_inline_pieces(Store* store, TextDocId doc, Version version, const Piece* pieces, U32 count, Piece* out) {
+    U32 n = 0;
+    U32 i = 0;
+    while (i < count) {
+        if (!pieces[i].inline_size) {
+            out[n++] = pieces[i++];
+            continue;
+        }
+        U32 run = 0;
+        U32 bytes = 0;
+        while (i + run < count && pieces[i + run].inline_size) {
+            bytes += pieces[i + run].inline_size;
+            run++;
+        }
+        if (run == 1) {
+            out[n++] = pieces[i];
+        } else if (bytes < 10) {
+            U8 text[9];
+            U32 used = 0;
+            for (U32 k = 0; k < run; k++) {
+                memcpy(text + used, pieces[i + k].inline_text, pieces[i + k].inline_size);
+                used += pieces[i + k].inline_size;
+            }
+            out[n++] = make_inline_piece(text, used);
+        } else {
+            U8* text = (U8*)arena_alloc(temp_arena(store), bytes, 1);
+            U32 used = 0;
+            for (U32 k = 0; k < run; k++) {
+                memcpy(text + used, pieces[i + k].inline_text, pieces[i + k].inline_size);
+                used += pieces[i + k].inline_size;
+            }
+            RecordId rec = alloc_record(store, doc, text, bytes, version);
+            out[n++] = make_piece(store, rec, 0, bytes);
+        }
+        i += run;
+    }
+    return n;
 }
 
 void scan_text_lines(const U8* text, U64 bytes, LineLeaf* lines, U64* line_count, U64* units_out) {
@@ -415,11 +525,10 @@ U64 copy_units(Store* store, DocVer* ver, U64 start_u, U64 end_u, U8* out, U64 c
         piece_at_index(store, ver->piece_root, i, &p);
         U64 piece_end = seen + p.unit_len;
         if (piece_end > start_u && seen < end_u) {
-            Record* rec = &store->records[p.record.v];
             U64 local_start = start_u > seen ? start_u - seen : 0;
             U64 local_end = end_u < piece_end ? end_u - seen : p.unit_len;
-            const U8* src = rec->data + p.start.byte;
-            U64 src_n = p.end.byte - p.start.byte;
+            U64 src_n = 0;
+            const U8* src = piece_text(store, p, &src_n);
             U32 byte0 = (U32)utf16_to_byte(src, src_n, local_start);
             U32 byte1 = (U32)utf16_to_byte(src, src_n, local_end);
             U64 start_units = utf16_units(src, byte0);
@@ -450,7 +559,9 @@ U64 ver_bytes_of_pieces(Store* store, NodeId root) {
     for (U32 i = 0; i < count; i++) {
         Piece p{};
         piece_at_index(store, root, i, &p);
-        bytes += p.end.byte - p.start.byte;
+        U64 n = 0;
+        piece_text(store, p, &n);
+        bytes += n;
     }
     return bytes;
 }
@@ -460,7 +571,7 @@ void retain_tree_records(Store* store, NodeId root) {
     for (U32 i = 0; i < count; i++) {
         Piece p{};
         piece_at_index(store, root, i, &p);
-        if (p.end.byte > p.start.byte || piece_count_of(store, root) == 1) retain_record(store, p.record);
+        if (!p.inline_size) retain_record(store, p.record);
     }
 }
 
@@ -469,11 +580,15 @@ void release_tree_records(Store* store, NodeId root) {
     for (U32 i = 0; i < count; i++) {
         Piece p{};
         piece_at_index(store, root, i, &p);
-        release_record(store, p.record);
+        if (!p.inline_size) release_record(store, p.record);
     }
 }
 
 U32 make_records_from_text(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes, Piece* pieces, U32 piece_cap) {
+    if (bytes > 0 && bytes < 10 && piece_cap > 0) {
+        pieces[0] = make_inline_piece(text, (U32)bytes);
+        return 1;
+    }
     U32 piece_count = 0;
     U64 off = 0;
     while (off < bytes && piece_count < piece_cap) {

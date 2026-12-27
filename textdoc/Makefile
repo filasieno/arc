@@ -1,11 +1,18 @@
 CXX ?= clang++
 CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc
+SIMD ?= 0
+ifeq ($(SIMD),1)
+CXXFLAGS += -DTEXTDOC_SIMD -mavx2
+endif
 LDFLAGS ?= -luring
 GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 BENCH_CFLAGS := $(shell pkgconf benchmark --cflags 2>/dev/null)
 BENCH_LIBS := $(shell pkgconf benchmark --libs 2>/dev/null)
 BENCH_CXXFLAGS := -std=c++20 -O3 -DNDEBUG -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc
+ifeq ($(SIMD),1)
+BENCH_CXXFLAGS += -DTEXTDOC_SIMD -mavx2
+endif
 BENCH_LIB_SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp $(STORE_SRCS) src/messages.cpp src/invariants.cpp
 BENCH_LIB_OBJS = $(patsubst src/%.cpp,build/bench/%.o,$(BENCH_LIB_SRCS))
 
@@ -61,7 +68,7 @@ bench: oracle-deps build/bench_textdoc
 	node harness/gen-bench-20k.mjs
 	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=Thousand
 	./build/bench_textdoc --benchmark_min_time=0.5s --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_filter=TwentyK
-	node harness/bench-oracle.mjs
+	node --expose-gc harness/bench-oracle.mjs
 	node --expose-gc harness/bench-oracle.mjs bench/edits-20k-multiline-deletes.json
 
 clean:

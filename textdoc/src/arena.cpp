@@ -69,8 +69,9 @@ Arena* arena_create() {
 void arena_prefault(Arena* arena) {
     if (!arena) return;
     for (ArenaBlock* block = arena->blocks; block; block = block->next) {
-        for (U64 i = 0; i < block->cap; i += 4096) block->base[i] = block->base[i];
-        if (block->cap) block->base[block->cap - 1] = block->base[block->cap - 1];
+        volatile U8* page = block->base;
+        for (U64 i = 0; i < block->cap; i += 4096) page[i] = page[i];
+        if (block->cap) page[block->cap - 1] = page[block->cap - 1];
     }
 }
 

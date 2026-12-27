@@ -5,6 +5,7 @@
 #include "store/support.hpp"
 #include "store/piece_tree.hpp"
 #include "store/line_tree.hpp"
+#include "store/sumtree_simd.hpp"
 
 #include <string.h>
 
@@ -14,7 +15,7 @@ static void write_line_leaf(Store* store, NodeId id, const LineLeaf* lines, U32 
     U8* n = node_bytes(store, id);
     n[0] = 3;
     n[1] = (U8)count;
-    U64 units = 0;
+    U64 units[kLineLeafCap];
     memset(n + 16, 0, kLineLeafCap * 16);
     for (U32 i = 0; i < count; i++) {
         U8* e = n + 16 + i * 16;
@@ -22,9 +23,9 @@ static void write_line_leaf(Store* store, NodeId id, const LineLeaf* lines, U32 
         e[8] = lines[i].eol_len;
         e[9] = lines[i].eol0;
         e[10] = lines[i].eol1;
-        units += lines[i].content + lines[i].eol_len;
+        units[i] = lines[i].content + lines[i].eol_len;
     }
-    set_u64(n + 8, units);
+    set_u64(n + 8, sumtree_sum_u64(units, count));
     set_u32(n + 4, count);
 }
 
@@ -36,8 +37,8 @@ NodeId make_line_leaf(Store* store, const LineLeaf* lines, U32 count) {
 
 static void refresh_line_internal(Store* store, NodeId id) {
     U8* n = node_bytes(store, id);
-    U64 units = 0;
-    U32 lines = 0;
+    U64 units[kLineFan];
+    U32 lines[kLineFan];
     for (U32 i = 0; i < n[1]; i++) {
         NodeId child{get_u32(n + 16 + i * 16)};
         U8* c = node_bytes(store, child);
@@ -45,11 +46,11 @@ static void refresh_line_internal(Store* store, NodeId id) {
         U64 us = get_u64(c + 8);
         set_u32(n + 16 + i * 16 + 4, ls);
         set_u64(n + 16 + i * 16 + 8, us);
-        units += us;
-        lines += ls;
+        units[i] = us;
+        lines[i] = ls;
     }
-    set_u64(n + 8, units);
-    set_u32(n + 4, lines);
+    set_u64(n + 8, sumtree_sum_u64(units, n[1]));
+    set_u32(n + 4, sumtree_sum_u32(lines, n[1]));
 }
 
 static NodeId make_line_internal(Store* store, const NodeId* children, U32 count) {
@@ -108,36 +109,31 @@ U64 line_tree_count(Store* store, NodeId id) {
 U64 line_of_offset(Store* store, NodeId id, U64 offset, U64* line_start) {
     U8* n = node_bytes(store, id);
     if (n[0] == 3) {
-        U64 off = 0;
+        U64 units[kLineLeafCap];
         for (U32 i = 0; i < n[1]; i++) {
             U8* e = n + 16 + i * 16;
-            U64 len = get_u64(e) + e[8];
-            if (i + 1 == n[1] || offset < off + len) {
-                *line_start = off;
-                return i;
-            }
-            off += len;
+            units[i] = get_u64(e) + e[8];
         }
-        *line_start = 0;
-        return 0;
+        U64 off = 0;
+        U32 i = n[1] ? sumtree_find_u64(units, n[1], offset, &off) : 0;
+        *line_start = off;
+        return i;
     }
-    U64 seen_lines = 0;
-    U64 seen_units = 0;
+    U64 units[kLineFan];
+    U32 lines[kLineFan];
     for (U32 i = 0; i < n[1]; i++) {
         U8* e = n + 16 + i * 16;
-        U64 us = get_u64(e + 8);
-        U32 ls = get_u32(e + 4);
-        if (i + 1 == n[1] || offset < seen_units + us) {
-            U64 local_start = 0;
-            U64 line = line_of_offset(store, NodeId{get_u32(e)}, offset - seen_units, &local_start);
-            *line_start = seen_units + local_start;
-            return seen_lines + line;
-        }
-        seen_units += us;
-        seen_lines += ls;
+        lines[i] = get_u32(e + 4);
+        units[i] = get_u64(e + 8);
     }
-    *line_start = 0;
-    return 0;
+    U64 seen_units = 0;
+    U32 child = n[1] ? sumtree_find_u64(units, n[1], offset, &seen_units) : 0;
+    U32 seen_lines = sumtree_sum_u32(lines, child);
+    U8* e = n + 16 + child * 16;
+    U64 local_start = 0;
+    U64 line = line_of_offset(store, NodeId{get_u32(e)}, offset - seen_units, &local_start);
+    *line_start = seen_units + local_start;
+    return seen_lines + line;
 }
 
 static NodeId build_line_level_nodes(Store* store, const NodeId* nodes, U32 count) {
@@ -631,7 +627,7 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
     U8 nextb[4] = {0, 0, 0, 0};
     U8 prev_n = start_u > 0 ? unit_byte_at(store, ver, start_u - 1, prev) : 0;
     U8 next_n = unit_byte_at(store, ver, end_u, nextb);
-    if (ins_bytes == 1 && ins[0] == '\n' && prev_n && prev[0] == '\r' && prefix == 0 && sline > 0) {
+    if (ins_bytes == 1 && ins[0] == '\n' && prev_n && prev[0] == '\r' && prefix == 0 && sline > 0 && start_u == end_u) {
         *start_line = (U32)sline - 1;
         *end_line = (U32)sline - 1;
         LineLeaf joined{};
@@ -642,6 +638,36 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
         out[0] = joined;
         return 1;
     }
+    U8 join_leading_lf = 0;
+    if (prefix == 0 && sline > 0 && prev_n && prev[0] == '\r' && ins_bytes >= 1 && ins[0] == '\n') {
+        ins += 1;
+        ins_bytes -= 1;
+        if (ins_bytes) scan_text_lines(ins, ins_bytes, scanned, &ins_lc, &ins_units);
+        else {
+            scanned[0] = LineLeaf{0, 0, 0, 0, {0, 0, 0, 0, 0}};
+            ins_lc = 1;
+        }
+        join_leading_lf = 1;
+    }
+    if (join_leading_lf && ins_bytes == 0) {
+        LineLeaf joined{};
+        line_leaf_at(store, ver->line_root, sline - 1, &joined, &tmp);
+        joined.eol_len = 2;
+        joined.eol0 = '\r';
+        joined.eol1 = '\n';
+        *start_line = (U32)sline - 1;
+        if (end_col == 0) {
+            *end_line = eline > 0 ? (U32)eline - 1 : 0;
+            out[0] = joined;
+            return 1;
+        }
+        LineLeaf keep = end_leaf;
+        keep.content = suffix;
+        out[0] = joined;
+        out[1] = keep;
+        *end_line = (U32)eline;
+        return 2;
+    }
     if (ins_bytes == 0 && prev_n && prev[0] == '\r' && next_n && nextb[0] == '\n' && sline > 0) {
         LineLeaf joined{};
         line_leaf_at(store, ver->line_root, sline - 1, &joined, &tmp);
@@ -649,16 +675,6 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
         joined.eol0 = '\r';
         joined.eol1 = '\n';
         *start_line = (U32)sline - 1;
-        if (eline > sline) {
-            LineLeaf end_keep = end_leaf;
-            U64 end_col2 = end_u - end_base;
-            if (end_col2 > end_keep.content) end_col2 = end_keep.content;
-            end_keep.content = end_keep.content - end_col2;
-            out[0] = joined;
-            out[1] = end_keep;
-            *end_line = (U32)eline;
-            return 2;
-        }
         *end_line = (U32)eline;
         out[0] = joined;
         return 1;
@@ -682,6 +698,17 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
             line.eol1 = end_leaf.eol1;
         }
         out[0] = line;
+        if (join_leading_lf) {
+            LineLeaf joined{};
+            line_leaf_at(store, ver->line_root, sline - 1, &joined, &tmp);
+            joined.eol_len = 2;
+            joined.eol0 = '\r';
+            joined.eol1 = '\n';
+            out[1] = out[0];
+            out[0] = joined;
+            *start_line = (U32)sline - 1;
+            return 2;
+        }
         return 1;
     }
     U32 n = 0;
@@ -695,6 +722,23 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
     last.eol0 = end_leaf.eol0;
     last.eol1 = end_leaf.eol1;
     out[n++] = last;
+    if (n >= 2 && ins_bytes && ins[ins_bytes - 1] == '\r' && next_n && nextb[0] == '\n' && out[n - 2].eol_len == 1 && out[n - 2].eol0 == '\r') {
+        out[n - 2].eol_len = 2;
+        out[n - 2].eol1 = '\n';
+        out[n - 2].content += out[n - 1].content;
+        n--;
+    }
+    if (join_leading_lf) {
+        LineLeaf joined{};
+        line_leaf_at(store, ver->line_root, sline - 1, &joined, &tmp);
+        joined.eol_len = 2;
+        joined.eol0 = '\r';
+        joined.eol1 = '\n';
+        for (U32 i = n; i > 0; i--) out[i] = out[i - 1];
+        out[0] = joined;
+        n++;
+        *start_line = (U32)sline - 1;
+    }
     return n;
 }
 

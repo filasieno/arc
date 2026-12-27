@@ -78,6 +78,8 @@ struct Piece {
     Cursor end;
     U64 unit_len;
     U32 line_feed_cnt;
+    U8 inline_size;
+    U8 inline_text[9];
 };
 
 struct Chunk {

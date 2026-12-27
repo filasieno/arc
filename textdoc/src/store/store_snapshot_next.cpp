@@ -18,10 +18,11 @@ bool store_snapshot_next(ArcState* state, TextDocId id, Version version, Chunk* 
     if (cursor->v >= piece_count_of(store, ver->piece_root)) return false;
     Piece p{};
     piece_at_index(store, ver->piece_root, cursor->v, &p);
-    Record* rec = &store->records[p.record.v];
-    chunk->record = p.record;
-    chunk->bytes = rec->data + p.start.byte;
-    chunk->len = p.end.byte - p.start.byte;
+    U64 len = 0;
+    const U8* bytes = piece_bytes_at(store, ver->piece_root, cursor->v, &len);
+    chunk->record = p.inline_size ? RecordId{0xFFFFFFFFu} : p.record;
+    chunk->bytes = bytes;
+    chunk->len = len;
     chunk->start = p.start;
     chunk->end = p.end;
     cursor->v++;

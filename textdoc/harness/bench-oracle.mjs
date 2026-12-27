@@ -64,9 +64,12 @@ samples.sort((a, b) => a - b);
 const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
 const median = samples[Math.floor(samples.length / 2)];
 const memory = measureMemory();
-const latencyReps = 5;
+const latencyReps = 21;
 const latencySamples = Array.from({ length: data.edits.length }, () => []);
+for (let w = 0; w < 2; w++) applyOnce();
+if (global.gc) global.gc();
 for (let r = 0; r < latencyReps; r++) {
+  if (global.gc) global.gc();
   let doc = TextDocument.create('file://bench', 'text', 0, data.initial);
   for (let i = 0; i < data.edits.length; i++) {
     const t0 = performance.now();
@@ -75,17 +78,14 @@ for (let r = 0; r < latencyReps; r++) {
     latencySamples[i].push(Math.round((t1 - t0) * 1e6));
   }
 }
-const latencyNs = latencySamples.map((vals) => {
-  const sorted = vals.slice().sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-});
+const samplesNs = latencySamples.map((vals) => vals.slice().sort((a, b) => a - b));
 const latencyDump = {
   name: 'vscode-languageserver-textdocument',
   fixture,
   unit: 'ns',
   repetitions: latencyReps,
-  ops: latencyNs.length,
-  latency_ns: latencyNs,
+  ops: samplesNs.length,
+  samples_ns: samplesNs,
 };
 const latencyPath = fixture.includes('20k') ? join(root, '..', 'bench', 'latency-oracle-20k.json') : join(root, '..', 'bench', 'latency-oracle-1000.json');
 await writeFile(latencyPath, JSON.stringify(latencyDump) + '\n');

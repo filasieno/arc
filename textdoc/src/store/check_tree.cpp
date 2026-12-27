@@ -32,7 +32,7 @@ static U32 ceil_log(U32 value, U32 fan) {
     return height;
 }
 
-static bool check_piece_node(Store* store, NodeId id, U8 is_root, U32 depth, U32* leaf_depth, U32* pieces, U64* units, char* err, U64 err_cap) {
+static bool check_piece_node(Store* store, NodeId id, U8 is_root, U32 depth, U32* leaf_depth, U32* pieces, U64* units, U8* prev_inline, char* err, U64 err_cap) {
     if (id.v >= store->node_count) return tree_fail(err, err_cap, "piece node id is outside the pool");
     U8* n = node_bytes(store, id);
     if (n[0] == 1) {
@@ -42,8 +42,21 @@ static bool check_piece_node(Store* store, NodeId id, U8 is_root, U32 depth, U32
         if (is_root && n[1] > kPieceLeafCap) return tree_fail(err, err_cap, "piece root leaf exceeds capacity");
         U64 sum = 0;
         for (U32 i = 0; i < n[1]; i++) {
-            Piece p = read_piece(n + 16 + i * 32);
+            U8* slot = n + 16 + i * 32;
+            Piece p = read_piece(slot);
             if (p.unit_len == 0 && n[1] > 1) return tree_fail(err, err_cap, "piece tree contains a zero-length piece");
+            if (slot[0] == 0x80) {
+                if (slot[1] == 0 || slot[1] >= 10) return tree_fail(err, err_cap, "embedded piece size is outside 1..9");
+                if (p.inline_size != slot[1]) return tree_fail(err, err_cap, "embedded piece size disagrees with its slot");
+                if (p.end.byte - p.start.byte != p.inline_size) return tree_fail(err, err_cap, "embedded piece byte span disagrees with its size");
+                if (p.unit_len != utf16_units(slot + 2, slot[1])) return tree_fail(err, err_cap, "embedded piece units disagree with its text");
+                if (*prev_inline) return tree_fail(err, err_cap, "adjacent embedded pieces were not merged");
+                *prev_inline = 1;
+            } else {
+                if (p.record.v >= store->record_count) return tree_fail(err, err_cap, "piece record is outside the record table");
+                if (p.end.byte < p.start.byte) return tree_fail(err, err_cap, "piece byte span is reversed");
+                *prev_inline = 0;
+            }
             sum += p.unit_len;
             (*pieces)++;
         }
@@ -59,7 +72,7 @@ static bool check_piece_node(Store* store, NodeId id, U8 is_root, U32 depth, U32
         NodeId child{get_u32(n + 16 + i * 12)};
         U64 child_units = 0;
         U32 before = *pieces;
-        if (!check_piece_node(store, child, 0, depth + 1, leaf_depth, pieces, &child_units, err, err_cap)) return false;
+        if (!check_piece_node(store, child, 0, depth + 1, leaf_depth, pieces, &child_units, prev_inline, err, err_cap)) return false;
         if (child_units != get_u64(n + 16 + i * 12 + 4)) return tree_fail(err, err_cap, "piece child unit sum disagrees with the child");
         if (*pieces < before) return tree_fail(err, err_cap, "piece count walk failed");
         sum += child_units;
@@ -143,7 +156,8 @@ bool store_check_tree_invariants(ArcState* state, TextDocId id, char* err, U64 e
         U32 leaf_depth = 0xFFFFFFFFu;
         U32 pieces = 0;
         U64 units = 0;
-        if (!check_piece_node(store, ver->piece_root, 1, 0, &leaf_depth, &pieces, &units, err, err_cap)) return false;
+        U8 prev_inline = 0;
+        if (!check_piece_node(store, ver->piece_root, 1, 0, &leaf_depth, &pieces, &units, &prev_inline, err, err_cap)) return false;
         if (units != ver->units) {
             return tree_fail(err, err_cap, "piece tree units disagree with the version");
         }

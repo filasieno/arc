@@ -186,6 +186,24 @@ void store_collect(ArcState* state, TextDocId id, Version version) {
         }
         r = next;
     }
+    for (U32 i = 0; i < store->record_count; i++) store->records[i].refs = 0;
+    for (U32 d = 0; d < store->doc_count; d++) {
+        Doc* live_doc = &store->docs[d];
+        for (Root* live = doc_head(live_doc); live; live = live->next == &live_doc->sentinel ? nullptr : live->next) {
+            if (!live->ver.live || live->ver.form != DocForm::Tree) continue;
+            retain_tree_records(store, live->ver.piece_root);
+        }
+    }
+    for (U32 s = 0; s < store->segment_count; s++) {
+        store->segments[s].live_records = 0;
+        store->segments[s].free = 0;
+    }
+    store->segment_free_count = 0;
+    for (U32 i = 0; i < store->record_count; i++) {
+        Record* rec = &store->records[i];
+        if (rec->refs == 0 || rec->segment.v >= store->segment_count) continue;
+        store->segments[rec->segment.v].live_records++;
+    }
     gc_begin(store);
     while (store->gc_phase != GcPhase::Idle) store_gc_step(state, 64);
 }
