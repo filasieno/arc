@@ -809,6 +809,188 @@ TEST(TextDoc, SmallInsertsEmbedAndMerge) {
     arc_state_destroy(state);
 }
 
+static void expect_piece_walk(ArcState* state, TextDocId id, Version version, const U8* expect, U64 expect_n) {
+    PieceCursor cursor{};
+    PieceView view{};
+    U8 out[8192];
+    U64 n = 0;
+    U64 units = 0;
+    U32 pieces = 0;
+    if (store_piece_first(state, id, version, &cursor, &view)) {
+        do {
+            EXPECT_EQ(view.unit_offset, units);
+            ASSERT_LE(n + view.len, sizeof(out));
+            if (view.len) memcpy(out + n, view.bytes, view.len);
+            n += view.len;
+            units += view.piece.unit_len;
+            pieces++;
+            if (pieces > 100000) break;
+        } while (store_piece_next(state, id, version, &cursor, &view));
+    }
+    EXPECT_EQ(n, expect_n);
+    if (n == expect_n) EXPECT_EQ(memcmp(out, expect, n), 0);
+}
+
+static void expect_line_walk(ArcState* state, TextDocId id, Version version) {
+    LineCursor cursor{};
+    LineView view{};
+    U64 units = 0;
+    U32 lines = 0;
+    ASSERT_TRUE(store_line_first(state, id, version, &cursor, &view));
+    do {
+        EXPECT_EQ(view.unit_offset, units);
+        EXPECT_EQ(store_offset_at(state, id, Position{(I64)lines, 0}), (I64)units);
+        units += view.content + view.eol_len;
+        lines++;
+        if (lines > 100000) break;
+    } while (store_line_next(state, id, version, &cursor, &view));
+    EXPECT_EQ(lines, store_line_count(state, id));
+    EXPECT_EQ(units, store_units(state, id));
+}
+
+TEST(TextDoc, PieceIteratorWalksEmptyPageAndTree) {
+    ArcState* state = fresh();
+    open_text(state, "");
+    PieceCursor cursor{};
+    PieceView view{};
+    EXPECT_FALSE(store_piece_first(state, TextDocId{1}, Version{0}, &cursor, &view));
+    expect_line_walk(state, TextDocId{1}, Version{0});
+    check_invariants(state);
+
+    open_text(state, "Hello\nWorld");
+    expect_piece_walk(state, TextDocId{1}, Version{0}, (const U8*)"Hello\nWorld", 11);
+    expect_line_walk(state, TextDocId{1}, Version{0});
+    ASSERT_TRUE(store_piece_seek(state, TextDocId{1}, Version{0}, 6, &cursor, &view));
+    EXPECT_LE(view.unit_offset, 6u);
+    EXPECT_GT(view.unit_offset + view.piece.unit_len, 6u);
+    LineCursor line_cursor{};
+    LineView line_view{};
+    ASSERT_TRUE(store_line_seek(state, TextDocId{1}, Version{0}, 1, &line_cursor, &line_view));
+    EXPECT_EQ(line_view.content, 5u);
+    EXPECT_EQ(line_cursor.line, 1u);
+    check_invariants(state);
+
+    char big[5000];
+    memset(big, 'q', 4999);
+    big[4999] = 0;
+    store_change_full(state, TextDocId{1}, Version{1}, (const U8*)big, 4999);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    expect_piece_walk(state, TextDocId{1}, Version{1}, (const U8*)big, 4999);
+    expect_line_walk(state, TextDocId{1}, Version{1});
+    store_change_range(state, TextDocId{1}, Version{2}, Range{{0, 100}, {0, 200}}, (const U8*)"XYZ", 3);
+    check_invariants(state);
+    expect_line_walk(state, TextDocId{1}, Version{2});
+    ASSERT_TRUE(store_piece_first(state, TextDocId{1}, Version{2}, &cursor, &view));
+    U32 seen = 0;
+    do {
+        seen++;
+    } while (store_piece_next(state, TextDocId{1}, Version{2}, &cursor, &view));
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(seen, stats.piece_count);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{1}, (const U8*)big, 4999));
+    expect_piece_walk(state, TextDocId{1}, Version{1}, (const U8*)big, 4999);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, IteratorsSurviveEditsAndPreviousVersions) {
+    ArcState* state = fresh();
+    open_text(state, "abc\ndef\n");
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{1, 0}, {1, 3}}, (const U8*)"XYZ", 3);
+    EXPECT_TRUE(store_version_text_eq(state, TextDocId{1}, Version{0}, (const U8*)"abc\ndef\n", 8));
+    expect_piece_walk(state, TextDocId{1}, Version{0}, (const U8*)"abc\ndef\n", 8);
+    expect_piece_walk(state, TextDocId{1}, Version{1}, (const U8*)"abc\nXYZ\n", 8);
+    expect_line_walk(state, TextDocId{1}, Version{0});
+    expect_line_walk(state, TextDocId{1}, Version{1});
+    PieceCursor cursor{};
+    PieceView view{};
+    EXPECT_FALSE(store_piece_seek(state, TextDocId{1}, Version{1}, 99, &cursor, &view));
+    LineCursor line_cursor{};
+    LineView line_view{};
+    EXPECT_FALSE(store_line_seek(state, TextDocId{1}, Version{1}, 99, &line_cursor, &line_view));
+    EXPECT_FALSE(store_piece_next(state, TextDocId{1}, Version{1}, &cursor, &view));
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, IteratorsCoverMultilineTreeAndSurrogates) {
+    ArcState* state = fresh();
+    char text[6000];
+    U32 n = 0;
+    for (U32 line = 0; line < 80; line++) {
+        for (U32 c = 0; c < 60; c++) text[n++] = (char)('a' + (c % 26));
+        text[n++] = '\n';
+    }
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)text, n, n);
+    EXPECT_EQ(store_form(state, TextDocId{1}), DocForm::Tree);
+    expect_piece_walk(state, TextDocId{1}, Version{0}, (const U8*)text, n);
+    expect_line_walk(state, TextDocId{1}, Version{0});
+    for (U32 line = 0; line < 80; line += 7) {
+        LineCursor cursor{};
+        LineView view{};
+        ASSERT_TRUE(store_line_seek(state, TextDocId{1}, Version{0}, line, &cursor, &view));
+        EXPECT_EQ(view.content, 60u);
+        EXPECT_EQ(view.eol_len, 1u);
+    }
+    const U8 uni[] = {'a', 0xF0, 0x90, 0x90, 0x80, 'b', '\n', 'c'};
+    store_change_full(state, TextDocId{1}, Version{1}, uni, sizeof(uni));
+    expect_piece_walk(state, TextDocId{1}, Version{1}, uni, sizeof(uni));
+    expect_line_walk(state, TextDocId{1}, Version{1});
+    PieceCursor cursor{};
+    PieceView view{};
+    ASSERT_TRUE(store_piece_seek(state, TextDocId{1}, Version{1}, 2, &cursor, &view));
+    EXPECT_LE(view.unit_offset, 2u);
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CoverageExercisesTreeDemotionCloseAndInlineMerge) {
+    ArcState* state = fresh();
+    char big[5000];
+    memset(big, 'm', 4999);
+    big[4999] = 0;
+    open_text(state, big);
+    StoreStats stats{};
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.form, DocForm::Tree);
+    EXPECT_GT(stats.line_nodes, 0u);
+    store_change_range(state, TextDocId{1}, Version{1}, Range{{0, 200}, {0, 100}}, (const U8*)"", 0);
+    store_change_range(state, TextDocId{1}, Version{2}, Range{{0, 10}, {0, 10}}, (const U8*)"", 0);
+    store_change_range(state, TextDocId{1}, Version{3}, Range{{0, 20}, {0, 20}}, (const U8*)"ab", 2);
+    store_change_range(state, TextDocId{1}, Version{4}, Range{{0, 22}, {0, 22}}, (const U8*)"cd", 2);
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.bytes, 4903u);
+    U8 range[8];
+    U64 got = store_get_text_range(state, TextDocId{1}, Range{{0, 20}, {0, 24}}, range, 8);
+    ASSERT_EQ(got, 4u);
+    EXPECT_EQ(memcmp(range, "abcd", 4), 0);
+    store_change_range(state, TextDocId{1}, Version{5}, Range{{0, 0}, {0, 2000}}, (const U8*)"", 0);
+    ASSERT_TRUE(store_stats(state, TextDocId{1}, &stats));
+    EXPECT_EQ(stats.form, DocForm::Page);
+    EXPECT_EQ(stats.bytes, 2903u);
+    check_invariants(state);
+    EXPECT_TRUE(store_close(state, TextDocId{1}));
+    EXPECT_FALSE(store_has(state, TextDocId{1}));
+    arc_state_destroy(state);
+}
+
+TEST(TextDoc, CoverageRejectsBadOpenAndMissingQueries) {
+    ArcState* state = fresh();
+    EXPECT_FALSE(store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, (const U8*)"a", 1, kMaxDocBytes + 1));
+    EXPECT_FALSE(store_has(state, TextDocId{9}));
+    EXPECT_EQ(store_line_count(state, TextDocId{9}), 0u);
+    EXPECT_FALSE(store_piece_first(state, TextDocId{9}, Version{0}, nullptr, nullptr));
+    EXPECT_FALSE(store_line_seek(state, TextDocId{1}, Version{0}, 0, nullptr, nullptr));
+    open_text(state, "xy");
+    EXPECT_FALSE(store_change_full(state, TextDocId{9}, Version{1}, (const U8*)"z", 1));
+    EXPECT_FALSE(store_change_range(state, TextDocId{9}, Version{1}, Range{{0, 0}, {0, 0}}, (const U8*)"z", 1));
+    PieceCursor cursor{};
+    PieceView view{};
+    EXPECT_FALSE(store_piece_seek(state, TextDocId{1}, Version{0}, 9, &cursor, &view));
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, InvariantsHoldForDataDrivenInputs) {
     const char* inputs[] = {
         "",

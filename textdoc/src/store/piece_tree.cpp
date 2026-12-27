@@ -773,4 +773,115 @@ static NodeId piece_merge_inline_leaves(Store* store, TextDocId doc, NodeId root
     return build_piece_tree_from_pieces(store, merged, merged_count);
 }
 
+static void piece_iter_fill(Store* store, PieceCursor* cursor, PieceView* view) {
+    U8* leaf = node_bytes(store, NodeId{cursor->node[cursor->depth - 1]});
+    U32 slot = cursor->slot[cursor->depth - 1];
+    U8* e = leaf + 16 + slot * 32;
+    view->piece = read_piece(e);
+    if (e[0] == 0x80) {
+        view->bytes = e + 2;
+        view->len = e[1];
+    } else {
+        view->bytes = piece_text(store, view->piece, &view->len);
+    }
+    view->unit_offset = cursor->unit_offset;
+}
+
+bool piece_iter_first(Store* store, NodeId root, PieceCursor* cursor, PieceView* view) {
+    if (!cursor || !view || root.v >= store->node_count) return false;
+    memset(cursor, 0, sizeof(PieceCursor));
+    NodeId cur = root;
+    U64 base = 0;
+    while (cursor->depth < 32) {
+        U8* n = node_bytes(store, cur);
+        cursor->node[cursor->depth] = cur.v;
+        cursor->slot[cursor->depth] = 0;
+        cursor->depth++;
+        if (n[0] == 1) {
+            if (n[1] == 0) return false;
+            cursor->live = 1;
+            cursor->index = 0;
+            cursor->unit_offset = 0;
+            piece_iter_fill(store, cursor, view);
+            return true;
+        }
+        if (n[0] != 2 || n[1] == 0) return false;
+        cur = NodeId{get_u32(n + 16)};
+        (void)base;
+    }
+    return false;
+}
+
+bool piece_iter_next(Store* store, PieceCursor* cursor, PieceView* view) {
+    if (!cursor || !view || !cursor->live || cursor->depth == 0) return false;
+    U8* leaf = node_bytes(store, NodeId{cursor->node[cursor->depth - 1]});
+    U32 slot = cursor->slot[cursor->depth - 1];
+    cursor->unit_offset += piece_slot_units(leaf + 16 + slot * 32);
+    cursor->index++;
+    if (slot + 1 < leaf[1]) {
+        cursor->slot[cursor->depth - 1] = slot + 1;
+        piece_iter_fill(store, cursor, view);
+        return true;
+    }
+    U32 depth = cursor->depth - 1;
+    while (depth > 0) {
+        depth--;
+        U8* parent = node_bytes(store, NodeId{cursor->node[depth]});
+        U32 child = cursor->slot[depth] + 1;
+        if (child < parent[1]) {
+            cursor->slot[depth] = child;
+            cursor->depth = depth + 1;
+            NodeId cur{get_u32(parent + 16 + child * 12)};
+            while (cursor->depth < 32) {
+                U8* n = node_bytes(store, cur);
+                cursor->node[cursor->depth] = cur.v;
+                cursor->slot[cursor->depth] = 0;
+                cursor->depth++;
+                if (n[0] == 1) {
+                    if (n[1] == 0) return false;
+                    piece_iter_fill(store, cursor, view);
+                    return true;
+                }
+                if (n[0] != 2 || n[1] == 0) return false;
+                cur = NodeId{get_u32(n + 16)};
+            }
+            return false;
+        }
+    }
+    cursor->live = 0;
+    return false;
+}
+
+bool piece_iter_seek(Store* store, NodeId root, U64 units, PieceCursor* cursor, PieceView* view) {
+    if (!cursor || !view || root.v >= store->node_count) return false;
+    Path path{};
+    U32 leaf_index = 0;
+    U64 local = 0;
+    U64 leaf_base = 0;
+    piece_seek_units(store, root, units, &path, &leaf_index, &local, &leaf_base);
+    if (path.depth == 0) return false;
+    memset(cursor, 0, sizeof(PieceCursor));
+    cursor->depth = path.depth;
+    U32 index = leaf_index;
+    for (U32 d = 0; d < path.depth; d++) {
+        cursor->node[d] = path.frames[d].node.v;
+        cursor->slot[d] = d + 1 == path.depth ? leaf_index : path.frames[d].child;
+    }
+    for (U32 d = 0; d + 1 < path.depth; d++) {
+        U8* n = node_bytes(store, path.frames[d].node);
+        for (U32 c = 0; c < path.frames[d].child; c++) {
+            index += piece_node_count(node_bytes(store, NodeId{get_u32(n + 16 + c * 12)}));
+        }
+    }
+    U8* leaf = node_bytes(store, path.frames[path.depth - 1].node);
+    if (leaf[0] != 1 || leaf[1] == 0 || leaf_index >= leaf[1]) return false;
+    U64 base = leaf_base;
+    for (U32 i = 0; i < leaf_index; i++) base += piece_slot_units(leaf + 16 + i * 32);
+    cursor->index = index;
+    cursor->unit_offset = base;
+    cursor->live = 1;
+    piece_iter_fill(store, cursor, view);
+    return true;
+}
+
 }

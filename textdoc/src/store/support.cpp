@@ -536,13 +536,13 @@ U64 copy_units(Store* store, DocVer* ver, U64 start_u, U64 end_u, U8* out, U64 c
         }
         return utf16_encode_wtf8(text, bytes, start_u, end_u, out, cap);
     }
-    U64 seen = 0;
     U64 written = 0;
-    U32 count = piece_count_of(store, ver->piece_root);
-    U32 i = piece_index_at_units(store, ver->piece_root, start_u, &seen);
-    for (; i < count; i++) {
-        Piece p{};
-        piece_at_index(store, ver->piece_root, i, &p);
+    PieceCursor cursor{};
+    PieceView view{};
+    if (!piece_iter_seek(store, ver->piece_root, start_u, &cursor, &view)) return 0;
+    while (cursor.live) {
+        Piece p = view.piece;
+        U64 seen = view.unit_offset;
         U64 piece_end = seen + p.unit_len;
         if (piece_end > start_u && seen < end_u) {
             U64 local_start = start_u > seen ? start_u - seen : 0;
@@ -562,8 +562,8 @@ U64 copy_units(Store* store, DocVer* ver, U64 start_u, U64 end_u, U8* out, U64 c
                 written += utf16_encode_wtf8(src, src_n, local_start, local_end, out + written, cap - written);
             }
         }
-        seen = piece_end;
-        if (seen >= end_u) break;
+        if (piece_end >= end_u) break;
+        if (!piece_iter_next(store, &cursor, &view)) break;
     }
     return written;
 }

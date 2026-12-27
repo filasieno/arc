@@ -743,4 +743,116 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
     return n;
 }
 
+static void line_iter_fill(Store* store, LineCursor* cursor, LineView* view) {
+    U8* leaf = node_bytes(store, NodeId{cursor->node[cursor->depth - 1]});
+    U8* e = leaf + 16 + cursor->slot[cursor->depth - 1] * 16;
+    view->content = get_u64(e);
+    view->eol_len = e[8];
+    view->eol0 = e[9];
+    view->eol1 = e[10];
+    view->unit_offset = cursor->unit_offset;
+}
+
+bool line_iter_first(Store* store, NodeId root, LineCursor* cursor, LineView* view) {
+    if (!cursor || !view || root.v >= store->node_count) return false;
+    memset(cursor, 0, sizeof(LineCursor));
+    NodeId cur = root;
+    while (cursor->depth < 32) {
+        U8* n = node_bytes(store, cur);
+        cursor->node[cursor->depth] = cur.v;
+        cursor->slot[cursor->depth] = 0;
+        cursor->depth++;
+        if (n[0] == 3) {
+            if (n[1] == 0) return false;
+            cursor->live = 1;
+            line_iter_fill(store, cursor, view);
+            return true;
+        }
+        if (n[0] != 4 || n[1] == 0) return false;
+        cur = NodeId{get_u32(n + 16)};
+    }
+    return false;
+}
+
+bool line_iter_next(Store* store, LineCursor* cursor, LineView* view) {
+    if (!cursor || !view || !cursor->live || cursor->depth == 0) return false;
+    cursor->unit_offset += view->content + view->eol_len;
+    cursor->line++;
+    U8* leaf = node_bytes(store, NodeId{cursor->node[cursor->depth - 1]});
+    U32 slot = cursor->slot[cursor->depth - 1];
+    if (slot + 1 < leaf[1]) {
+        cursor->slot[cursor->depth - 1] = slot + 1;
+        line_iter_fill(store, cursor, view);
+        return true;
+    }
+    U32 depth = cursor->depth - 1;
+    while (depth > 0) {
+        depth--;
+        U8* parent = node_bytes(store, NodeId{cursor->node[depth]});
+        U32 child = cursor->slot[depth] + 1;
+        if (child < parent[1]) {
+            cursor->slot[depth] = child;
+            cursor->depth = depth + 1;
+            NodeId cur{get_u32(parent + 16 + child * 16)};
+            while (cursor->depth < 32) {
+                U8* n = node_bytes(store, cur);
+                cursor->node[cursor->depth] = cur.v;
+                cursor->slot[cursor->depth] = 0;
+                cursor->depth++;
+                if (n[0] == 3) {
+                    if (n[1] == 0) return false;
+                    line_iter_fill(store, cursor, view);
+                    return true;
+                }
+                if (n[0] != 4 || n[1] == 0) return false;
+                cur = NodeId{get_u32(n + 16)};
+            }
+            return false;
+        }
+    }
+    cursor->live = 0;
+    return false;
+}
+
+bool line_iter_seek(Store* store, NodeId root, U64 line, LineCursor* cursor, LineView* view) {
+    if (!cursor || !view || root.v >= store->node_count) return false;
+    memset(cursor, 0, sizeof(LineCursor));
+    NodeId cur = root;
+    U64 seen_lines = 0;
+    U64 seen_units = 0;
+    while (cursor->depth < 32) {
+        U8* n = node_bytes(store, cur);
+        cursor->node[cursor->depth] = cur.v;
+        if (n[0] == 3) {
+            if (line < seen_lines || line - seen_lines >= n[1]) return false;
+            U32 slot = (U32)(line - seen_lines);
+            U64 off = seen_units;
+            for (U32 i = 0; i < slot; i++) {
+                U8* e = n + 16 + i * 16;
+                off += get_u64(e) + e[8];
+            }
+            cursor->slot[cursor->depth] = slot;
+            cursor->depth++;
+            cursor->line = (U32)line;
+            cursor->unit_offset = off;
+            cursor->live = 1;
+            line_iter_fill(store, cursor, view);
+            return true;
+        }
+        if (n[0] != 4 || n[1] == 0) return false;
+        U32 child = 0;
+        for (; child < n[1]; child++) {
+            U8* e = n + 16 + child * 16;
+            U32 ls = get_u32(e + 4);
+            if (child + 1 == n[1] || line < seen_lines + ls) break;
+            seen_lines += ls;
+            seen_units += get_u64(e + 8);
+        }
+        cursor->slot[cursor->depth] = child;
+        cursor->depth++;
+        cur = NodeId{get_u32(n + 16 + child * 16)};
+    }
+    return false;
+}
+
 }

@@ -82,6 +82,39 @@ struct Piece {
     U8 inline_text[9];
 };
 
+struct PieceCursor {
+    U32 index;
+    U64 unit_offset;
+    U32 depth;
+    U32 node[32];
+    U32 slot[32];
+    U8 live;
+};
+
+struct LineCursor {
+    U32 line;
+    U64 unit_offset;
+    U32 depth;
+    U32 node[32];
+    U32 slot[32];
+    U8 live;
+};
+
+struct PieceView {
+    Piece piece;
+    const U8* bytes;
+    U64 len;
+    U64 unit_offset;
+};
+
+struct LineView {
+    U64 content;
+    U64 unit_offset;
+    U8 eol_len;
+    U8 eol0;
+    U8 eol1;
+};
+
 struct Chunk {
     RecordId record;
     const U8* bytes;
