@@ -1,15 +1,17 @@
 CXX ?= clang++
-CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude
+CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc
 LDFLAGS ?= -luring
 GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 BENCH_CFLAGS := $(shell pkgconf benchmark --cflags 2>/dev/null)
 BENCH_LIBS := $(shell pkgconf benchmark --libs 2>/dev/null)
 
-SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp src/store.cpp src/messages.cpp src/invariants.cpp src/server.cpp
-LIB_SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp src/store.cpp src/messages.cpp src/invariants.cpp
-OBJS = $(SRCS:src/%.cpp=build/%.o)
-LIB_OBJS = $(LIB_SRCS:src/%.cpp=build/%.o)
+STORE_SRCS = $(wildcard src/store/*.cpp)
+SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp $(STORE_SRCS) src/messages.cpp src/invariants.cpp src/server.cpp
+LIB_SRCS = src/arena.cpp src/utf8.cpp src/json.cpp src/state.cpp $(STORE_SRCS) src/messages.cpp src/invariants.cpp
+OBJS = $(patsubst src/%.cpp,build/%.o,$(SRCS))
+LIB_OBJS = $(patsubst src/%.cpp,build/%.o,$(LIB_SRCS))
+STORE_DEBUG_OBJS = $(patsubst src/store/%.cpp,build/store_debug/%.o,$(STORE_SRCS))
 
 .PHONY: all test bench clean oracle-deps
 
@@ -19,19 +21,21 @@ build:
 	mkdir -p build
 
 build/%.o: src/%.cpp | build
+	mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 build/textdoc-server: $(OBJS)
 	$(CXX) $(CXXFLAGS) $(OBJS) -o $@ $(LDFLAGS)
 
-build/test_textdoc: $(LIB_OBJS) test/test_textdoc.cpp test/test_main.cpp | build
-	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW $(GTEST_CFLAGS) build/arena.o build/utf8.o build/json.o build/state.o build/store_debug.o build/messages.o build/invariants.o test/test_textdoc.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
+build/test_textdoc: $(LIB_OBJS) $(STORE_DEBUG_OBJS) test/test_textdoc.cpp test/test_main.cpp | build
+	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW $(GTEST_CFLAGS) build/arena.o build/utf8.o build/json.o build/state.o $(STORE_DEBUG_OBJS) build/messages.o build/invariants.o test/test_textdoc.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
 
-build/store_debug.o: src/store.cpp | build
+build/store_debug/%.o: src/store/%.cpp | build
+	mkdir -p build/store_debug
 	$(CXX) $(CXXFLAGS) -DTEXTDOC_DEBUG_SLOW -c $< -o $@
 
 build/bench_textdoc: $(LIB_OBJS) bench/bench_textdoc.cpp | build
-	$(CXX) -std=c++20 -O2 -g -Wall -Wextra -Iinclude $(BENCH_CFLAGS) $(LIB_OBJS) bench/bench_textdoc.cpp -o $@ $(BENCH_LIBS) -lbenchmark -lpthread
+	$(CXX) -std=c++20 -O2 -g -Wall -Wextra -Iinclude -Isrc $(BENCH_CFLAGS) $(LIB_OBJS) bench/bench_textdoc.cpp -o $@ $(BENCH_LIBS) -lbenchmark -lpthread
 
 oracle-deps:
 	cd oracle && npm install --omit=dev
