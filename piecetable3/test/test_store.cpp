@@ -55,6 +55,8 @@ TEST(DocStore, ArenasUseMemfdMapping) {
     ArcState* state = fresh();
     EXPECT_GE(state->bytes.fd, 0);
     EXPECT_GE(state->recs.fd, 0);
+    EXPECT_GE(state->docs.fd, 0);
+    EXPECT_GE(state->roots.fd, 0);
     check_table(state);
     arc_state_destroy(state);
 }

@@ -2,6 +2,7 @@
 
 #include "ecs/arena.hpp"
 #include "piecetable3/types.hpp"
+#include "text_doc_store.hpp"
 
 namespace piecetable3 {
 
@@ -41,7 +42,11 @@ struct TextRecTable {
 struct ArcState {
     pe::EcsArena bytes;
     pe::EcsArena recs;
+    pe::EcsArena docs;
+    pe::EcsArena roots;
     TextRecTable table;
+    TextDocTable doc_table;
+    TextDocRootTable root_table;
     U64 size;
     U64 extent;
 };

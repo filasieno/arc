@@ -16,4 +16,9 @@ struct TextRecId {
     U32 gen;
 };
 
+struct TextDocId {
+    U32 v;
+    U32 gen;
+};
+
 }

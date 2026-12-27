@@ -182,6 +182,16 @@ Growth extends the existing wild block. Growth does not create a new wild block.
 
 AVL records stay in fixed slots. They are not relocatable. Records are fixed size, so table fragmentation is not a concern. The record table grows and is not required to shrink. The default AVL table extent is 4K. The table starts at one extent and grows by whole 4K extents. Table growth does not double.
 
+## Text documents and version roots
+
+`TextDocTable` identifies text documents by `TextDocId`. A `TextDocId` stores a generation and the slot of a `TextDocRootRec`. `TextDocRootRec` stores the offset of the current root in `TextDocRootTable`, the generation, and the number of versions.
+
+The root contains everything required to access one document version and is managed by a private API. A root stores the version, the generation, and a circular doubly linked list of the previous version roots.
+
+`TextDocTable` and `TextDocRootTable` each use their own arena. Both tables use a 4K extent. Both tables use a classical pool: an unused record sits on a free list, and a used record holds the live fields.
+
+Generation 0 is reserved as an invalid id. Slot 0 stays free and is never added to the free list. A free root is tagged by version 0, because LSP version 0 does not exist. The root record size is a power of two so later fields can be added in place.
+
 ## Non-goals for this first version
 
 - Replacing the running `textdoc/` server
