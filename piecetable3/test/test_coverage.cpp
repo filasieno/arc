@@ -304,6 +304,52 @@ TEST(Coverage, SlotGenerationWrapsToOne) {
     arc_state_destroy(state);
 }
 
+TEST(Coverage, StaleIdStaysInvalidAfterGenerationWrap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 16);
+    TextRecId b = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(a));
+    ASSERT_FALSE(text_rec_is_none(b));
+    ASSERT_EQ(b.gen, 1u);
+    ASSERT_TRUE(text_rec_free(state, a));
+    ASSERT_TRUE(text_rec_free(state, b));
+    ASSERT_TRUE(text_rec_compact(state));
+    TextRec* rec = (TextRec*)state->table.arena->ptr;
+    TextRecId x = text_rec_alloc(state, 16);
+    U32 slot = state->table.free_head;
+    rec[slot].gen = 0xffffffffu;
+    TextRecId c = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(x));
+    ASSERT_FALSE(text_rec_is_none(c));
+    ASSERT_EQ(c.v, slot);
+    ASSERT_EQ(c.gen, 0xffffffffu);
+    ASSERT_TRUE(text_rec_free(state, x));
+    ASSERT_TRUE(text_rec_free(state, c));
+    ASSERT_TRUE(text_rec_compact(state));
+    TextRecId reused = text_rec_none();
+    for (U32 i = 0; i < 8; i++) {
+        TextRecId id = text_rec_alloc(state, 16);
+        if (text_rec_is_none(id)) break;
+        if (id.v == slot) {
+            reused = id;
+            break;
+        }
+    }
+    if (!text_rec_is_none(reused)) {
+        ASSERT_EQ(text_rec_write(state, reused, 0, "REUSED-SLOT-BYTE", 16), 16u);
+    }
+    TextRecId stale{slot, 1};
+    char out[16];
+    memset(out, 0, sizeof(out));
+    EXPECT_EQ(text_rec_read(state, stale, 0, out, 16), 0u);
+    EXPECT_EQ(text_rec_refcount(state, stale), 0u);
+    EXPECT_EQ(text_rec_size(state, stale), 0u);
+    EXPECT_EQ(text_rec_read(state, b, 0, out, 16), 0u);
+    EXPECT_EQ(text_rec_refcount(state, b), 0u);
+    arc_state_destroy(state);
+}
+
 static void expect_broken(ArcState* state, const char* needle) {
     char err[80];
     err[0] = 0;
