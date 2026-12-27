@@ -232,17 +232,27 @@ The dual-augmented sumtree is the option that keeps one persistent structure, on
 
 A line-start array or Fenwick tree can beat O(log P) on pure line lookup. They add edit maintenance that this store is trying to drop. They remain fallback choices if later benches show break-sum seeks dominating, which is unlikely next to piece splice and text copy.
 
+## Implementation notes
+
+The module is implemented under `textdoc/piece_sumtree/` and does not edit the previous store sources.
+
+Node size is `TEXTDOC_NODE_BYTES`, default 512, and can be changed for benchmarks with `make -C textdoc/piece_sumtree NODE_BYTES=1024`. Leaf and fan-out capacities are derived from that size.
+
+Slotted pages are used for leaf values. Embedded text is variable length, so a slot directory belongs with the index. Internal nodes do not need a heap: child ids are fixed width. Index arrays sit at the top of the page immediately after the header. Values sit at the bottom of the page. Seek reads the top arrays first and touches a value only after the child or piece is chosen.
+
+Text buffers have no per-piece header in the byte stream. A buffer is raw decoded bytes. Line starts, refcounts, version, and document id live in a side table. Opening a large document keeps one buffer and one piece over that buffer.
+
+Small inserts of 1..9 bytes, including newline-only inserts, become embedded pieces. Adjacent embedded pieces merge. A newline-only insert longer than 9 bytes becomes one buffer piece. Inserts of 10 or more bytes append one headerless buffer piece.
+
+Edits use layered split and concat. Split walks down and divides the leaf, then rebuilds each side. Concat joins trees of equal height directly and otherwise concatenates along the facing edge, splicing a taller join result into the parent and splitting that parent if it overflows. Occupancy repair then borrows or merges upward.
+
 ## Module boundary and later wiring
-
-This design step adds only this document under `textdoc/piece_sumtree/`.
-
-Later implementation rules:
 
 - New sources live only in `textdoc/piece_sumtree/`.
 - Current `piece_tree` and `line_tree` sources stay readable and runnable.
 - Tests, harness cases, fuzzers, and the oracle are not rewritten.
-- Wiring, when requested, is a store-side choice of which tree backend to compile or open. The public API does not change.
-- Acceptance is the existing `make -C textdoc test` path: Google Test, harness versus oracle, data-driven cases, UTF-8 edge cases, and the fuzz matrix.
+- `make -C textdoc/piece_sumtree test` builds the new backend and runs the existing Google Test suite, harness, and oracle.
+- Acceptance is that unchanged suite: Google Test, harness versus oracle, data-driven cases, UTF-8 edge cases, and the fuzz matrix.
 
 ## Implementation order, when coding starts
 
