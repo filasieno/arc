@@ -4,8 +4,10 @@
 #include "text_doc_store.hpp"
 #include "text_document_system_store.hpp"
 #include "text_rec_store.hpp"
+#include "text_rope_store.hpp"
 
 #include "ecs/arena.hpp"
+#include "pe/mem.hpp"
 
 namespace piecetable3 {
 
@@ -112,12 +114,52 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
         return false;
     }
     state->text.scratch.used = 0;
+    if (!text_store_probe_alloc(text_rope_default_extent()) || pe::ecs_arena_create(&state->text.ropes, text_rope_default_extent()) != pe::Status::Ok) {
+        pe::ecs_arena_destroy(&state->text.scratch);
+        pe::ecs_arena_destroy(&state->text.roots);
+        pe::ecs_arena_destroy(&state->text.docs);
+        pe::ecs_arena_destroy(&state->text.recs);
+        pe::ecs_arena_destroy(&state->text.bytes);
+        return false;
+    }
+    state->text.ropes.used = state->text.ropes.cap;
+    if (!text_store_commit_pages(state->text.ropes.ptr, 0, state->text.ropes.cap) || !text_rope_table_init(&state->text.rope_table, &state->text.ropes)) {
+        pe::ecs_arena_destroy(&state->text.ropes);
+        pe::ecs_arena_destroy(&state->text.scratch);
+        pe::ecs_arena_destroy(&state->text.roots);
+        pe::ecs_arena_destroy(&state->text.docs);
+        pe::ecs_arena_destroy(&state->text.recs);
+        pe::ecs_arena_destroy(&state->text.bytes);
+        return false;
+    }
+    if (!text_store_probe_alloc(text_rope_ver_default_extent()) || pe::ecs_arena_create(&state->text.rope_vers, text_rope_ver_default_extent()) != pe::Status::Ok) {
+        pe::ecs_arena_destroy(&state->text.ropes);
+        pe::ecs_arena_destroy(&state->text.scratch);
+        pe::ecs_arena_destroy(&state->text.roots);
+        pe::ecs_arena_destroy(&state->text.docs);
+        pe::ecs_arena_destroy(&state->text.recs);
+        pe::ecs_arena_destroy(&state->text.bytes);
+        return false;
+    }
+    state->text.rope_vers.used = state->text.rope_vers.cap;
+    if (!text_store_commit_pages(state->text.rope_vers.ptr, 0, state->text.rope_vers.cap) || !text_rope_ver_table_init(&state->text.rope_ver_table, &state->text.rope_vers)) {
+        pe::ecs_arena_destroy(&state->text.rope_vers);
+        pe::ecs_arena_destroy(&state->text.ropes);
+        pe::ecs_arena_destroy(&state->text.scratch);
+        pe::ecs_arena_destroy(&state->text.roots);
+        pe::ecs_arena_destroy(&state->text.docs);
+        pe::ecs_arena_destroy(&state->text.recs);
+        pe::ecs_arena_destroy(&state->text.bytes);
+        return false;
+    }
     text_document_system_init(&state->text);
     state->text.segs = segment_pool_create();
     state->text.hdls = text_node_hdl_pool_create();
     if (state->text.segs == nullptr || state->text.hdls == nullptr) {
         text_node_hdl_pool_destroy(state->text.hdls);
         segment_pool_destroy(state->text.segs);
+        pe::ecs_arena_destroy(&state->text.rope_vers);
+        pe::ecs_arena_destroy(&state->text.ropes);
         pe::ecs_arena_destroy(&state->text.scratch);
         pe::ecs_arena_destroy(&state->text.roots);
         pe::ecs_arena_destroy(&state->text.docs);
@@ -143,6 +185,8 @@ void text_system_fini(ArcState* state) {
     text_doc_debug_check(state, "before");
     text_node_hdl_pool_destroy(state->text.hdls);
     segment_pool_destroy(state->text.segs);
+    pe::ecs_arena_destroy(&state->text.rope_vers);
+    pe::ecs_arena_destroy(&state->text.ropes);
     pe::ecs_arena_destroy(&state->text.scratch);
     pe::ecs_arena_destroy(&state->text.roots);
     pe::ecs_arena_destroy(&state->text.docs);
@@ -151,6 +195,34 @@ void text_system_fini(ArcState* state) {
     state->text.segs = nullptr;
     state->text.hdls = nullptr;
     state->text.ready = 0;
+}
+
+bool text_document_system_boot(TextDocumentSystem* sys) {
+    if (sys == nullptr) return false;
+    pe::mem_set(sys, 0, sizeof(TextDocumentSystem));
+    ArcState state{};
+    state.text = *sys;
+    if (!text_system_init_store(&state, pe::ecs_arena_min(), text_store_default_extent())) return false;
+    *sys = state.text;
+    sys->table.arena = &sys->recs;
+    sys->doc_table.arena = &sys->docs;
+    sys->root_table.arena = &sys->roots;
+    sys->rope_table.arena = &sys->ropes;
+    sys->rope_ver_table.arena = &sys->rope_vers;
+    return true;
+}
+
+void text_document_system_shutdown(TextDocumentSystem* sys) {
+    if (sys == nullptr || sys->ready == 0) return;
+    ArcState state{};
+    state.text = *sys;
+    state.text.table.arena = &state.text.recs;
+    state.text.doc_table.arena = &state.text.docs;
+    state.text.root_table.arena = &state.text.roots;
+    state.text.rope_table.arena = &state.text.ropes;
+    state.text.rope_ver_table.arena = &state.text.rope_vers;
+    text_system_fini(&state);
+    pe::mem_set(sys, 0, sizeof(TextDocumentSystem));
 }
 
 }

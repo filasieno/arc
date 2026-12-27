@@ -30,6 +30,10 @@ Follow Data-Oriented Design. Access paths first. Process homogeneous tables. Do 
 
 Do not leak data structure internals. Container layout lives in private store headers. Public headers expose an incomplete type, the opaque pointer, and the API. ID types remain public value types so callers can keep them on the stack. Only the owning container may read or write layout fields, SoA columns, or raw ID indexes. External code uses typed IDs, accessors, and first/next/empty. Do not publish column pointers, count-as-ID cursors, or unwrap helpers that expose the internal index.
 
+## Tree algorithms
+
+Forbid recursion in tree algorithms. Walk, search, insert, delete, split, merge, rebalance, and validate with an explicit stack.
+
 ## State and globals
 
 No static variables, no globals, and no `thread_local`. Compiler state lives in a threaded `ArcState*` passed first. Container routines stay table-first. File-local helper functions may stay `static`; they must not keep storage.

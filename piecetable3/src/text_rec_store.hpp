@@ -4,6 +4,7 @@
 #include "piecetable3/types.hpp"
 #include "piecetable3/text_document_system.hpp"
 #include "text_doc_store.hpp"
+#include "text_rope_store.hpp"
 
 namespace piecetable3 {
 
@@ -49,9 +50,13 @@ struct TextDocumentSystem {
     pe::EcsArena docs;
     pe::EcsArena roots;
     pe::EcsArena scratch;
+    pe::EcsArena ropes;
+    pe::EcsArena rope_vers;
     TextRecTable table;
     TextDocTable doc_table;
     TextDocRootTable root_table;
+    TextRopeTable rope_table;
+    TextRopeVerTable rope_ver_table;
     SegmentPool* segs;
     TextNodeHdlPool* hdls;
     U64 size;

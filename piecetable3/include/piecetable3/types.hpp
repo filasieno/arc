@@ -30,4 +30,12 @@ struct TextNodeHdl {
     U32 gen;
 };
 
+struct TextRopeId {
+    U32 v;
+    U32 gen;
+};
+
+struct ArcState;
+struct TextDocumentSystem;
+
 }

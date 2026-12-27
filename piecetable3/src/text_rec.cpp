@@ -246,10 +246,18 @@ static bool rec_table_grow(TextRecTable* table, U32 need) {
 static U32 rec_slot_alloc(TextRecTable* table) {
     if (table->free_head != text_rec_none_index()) {
         U32 id = table->free_head;
+        if (id == 0) return text_rec_none_index();
         table->free_head = recs(table)[id].next_free;
         table->free -= 1u;
         recs(table)[id].next_free = text_rec_none_index();
         return id;
+    }
+    if (table->slots == 0) {
+        if (!rec_table_grow(table, 1)) return text_rec_none_index();
+        table->slots = 1;
+        recs(table)[0].live = 0;
+        recs(table)[0].gen = 0;
+        recs(table)[0].next_free = text_rec_none_index();
     }
     if (!rec_table_grow(table, table->slots + 1u)) return text_rec_none_index();
     U32 id = table->slots;
@@ -259,6 +267,7 @@ static U32 rec_slot_alloc(TextRecTable* table) {
 }
 
 static void rec_slot_free(TextRecTable* table, U32 id) {
+    if (id == 0) return;
     TextRec* rec = &recs(table)[id];
     rec->parent = text_rec_none_index();
     rec->left = text_rec_none_index();
@@ -277,7 +286,7 @@ static void rec_slot_free(TextRecTable* table, U32 id) {
 }
 
 static U32 rec_index(const TextRecTable* table, TextRecId id) {
-    if (id.v == text_rec_none_index() || id.v >= table->slots) return text_rec_none_index();
+    if (id.v == 0 || id.v >= table->slots) return text_rec_none_index();
     const TextRec* rec = recs(table);
     if (rec[id.v].live == 0 || rec[id.v].gen != id.gen) return text_rec_none_index();
     return id.v;
@@ -285,8 +294,9 @@ static U32 rec_index(const TextRecTable* table, TextRecId id) {
 
 static TextRecId rec_id(const TextRecTable* table, U32 index) {
     TextRecId id{};
-    if (index == text_rec_none_index()) {
-        id.v = text_rec_none_index();
+    if (index == 0 || index == text_rec_none_index()) {
+        id.v = 0;
+        id.gen = 0;
         return id;
     }
     id.v = index;
@@ -318,7 +328,11 @@ bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover) {
     table->live_blocks = 0;
     table->used_bytes = 0;
     table->unused_bytes = 0;
-    if (!rec_table_grow(table, 1)) return false;
+    if (!rec_table_grow(table, 2)) return false;
+    table->slots = 1;
+    recs(table)[0].live = 0;
+    recs(table)[0].gen = 0;
+    recs(table)[0].next_free = text_rec_none_index();
     U32 id = rec_slot_alloc(table);
     TextRec* rec = &recs(table)[id];
     rec->refcount = 0;
@@ -460,12 +474,13 @@ static void debug_exit(ArcState* state) { (void)state; }
 
 TextRecId text_rec_none() {
     TextRecId id{};
-    id.v = text_rec_none_index();
+    id.v = 0;
+    id.gen = 0;
     return id;
 }
 
 bool text_rec_is_none(TextRecId id) {
-    return id.v == text_rec_none_index();
+    return id.v == 0;
 }
 
 TextRecId text_rec_alloc(ArcState* state, U64 size) {
@@ -705,7 +720,7 @@ static void err_set(char* err, U32 err_cap, const char* msg) {
 static bool rec_check_node(const TextRecTable* table, U32 id, U32 parent, U64* expect_off, U32* used, char* err, U32 err_cap) {
     if (id == text_rec_none_index()) return true;
     const TextRec* rec = recs(table);
-    if (id >= table->slots || rec[id].live == 0) {
+    if (id == 0 || id >= table->slots || rec[id].live == 0) {
         err_set(err, err_cap, "record index");
         return false;
     }
@@ -747,8 +762,16 @@ bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap) {
         return false;
     }
     const TextRecTable* table = &state->text.table;
+    if (table->slots == 0 || recs(table)[0].live != 0 || table->free_head == 0) {
+        err_set(err, err_cap, "dead handle");
+        return false;
+    }
     if (table->root == text_rec_none_index() || table->left == text_rec_none_index() || table->right == text_rec_none_index()) {
         err_set(err, err_cap, "ends");
+        return false;
+    }
+    if (table->root == 0 || table->left == 0 || table->right == 0) {
+        err_set(err, err_cap, "dead handle");
         return false;
     }
     if (recs(table)[table->root].parent != text_rec_none_index()) {
@@ -782,7 +805,7 @@ bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap) {
     U32 cur = table->free_head;
     const TextRec* rec = recs(table);
     while (cur != text_rec_none_index()) {
-        if (cur >= table->slots || rec[cur].live != 0) {
+        if (cur == 0 || cur >= table->slots || rec[cur].live != 0) {
             err_set(err, err_cap, "free list");
             return false;
         }

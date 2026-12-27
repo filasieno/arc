@@ -163,6 +163,9 @@ TEST(Coverage, RecordApisRejectNullAndInvalidIds) {
     bad.gen = 1;
     char buf[4];
     EXPECT_TRUE(text_rec_is_none(none));
+    EXPECT_EQ(none.v, 0u);
+    EXPECT_EQ(state->text.table.slots > 0u, true);
+    EXPECT_EQ(((TextRec*)state->text.recs.ptr)[0].live, 0u);
     EXPECT_TRUE(text_rec_is_none(text_rec_alloc(nullptr, 8)));
     EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 0)));
     EXPECT_FALSE(text_rec_free(nullptr, none));
