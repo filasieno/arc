@@ -122,7 +122,7 @@ static U32 count_lines(const U8* text, U64 bytes) {
     return lines;
 }
 
-U32 text_doc_max_lines(ArcState* state) {
+U32 text_system_max_lines(ArcState* state) {
     if (state == nullptr) return 0;
     return 4;
 }
@@ -140,7 +140,7 @@ static bool line_matches(ArcState* state, LineLink link, const U8* text, U32 sta
 }
 
 static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, const U8* text, U64 bytes, U32 version) {
-    if (count_lines(text, bytes) > text_doc_max_lines(state)) return false;
+    if (count_lines(text, bytes) > text_system_max_lines(state)) return false;
     TextRecId rec = text_rec_none();
     if (bytes != 0) {
         rec = text_rec_alloc(state, bytes);
@@ -172,7 +172,7 @@ static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, con
         lines += 1u;
         if (i >= bytes && eol == LineEolNone) break;
         if (i >= bytes) {
-            if (lines >= text_doc_max_lines(state)) return false;
+            if (lines >= text_system_max_lines(state)) return false;
             links[lines] = line_link_empty(LineEolNone);
             lines += 1u;
             break;
@@ -280,11 +280,11 @@ static I64 clamp_i64(I64 v, I64 lo, I64 hi) {
     return v;
 }
 
-TextDocId text_doc_open(ArcState* state, const U8* text, U64 bytes, U32 version) {
+TextDocId text_system_open(ArcState* state, const U8* text, U64 bytes, U32 version) {
     TextDocId none = text_doc_none();
-    if (state == nullptr) return none;
+    if (state == nullptr || state->text.ready == 0) return none;
     if (text == nullptr && bytes != 0) return none;
-    if (count_lines(text, bytes) > text_doc_max_lines(state)) return none;
+    if (count_lines(text, bytes) > text_system_max_lines(state)) return none;
     TextDocId id = text_doc_alloc(state);
     if (text_doc_is_none(id)) return none;
     TextDocRoot* root = current_root(state, id);
@@ -301,14 +301,14 @@ TextDocId text_doc_open(ArcState* state, const U8* text, U64 bytes, U32 version)
     return id;
 }
 
-bool text_doc_close(ArcState* state, TextDocId id) {
+bool text_system_close(ArcState* state, TextDocId id) {
     return text_doc_free(state, id);
 }
 
-bool text_doc_change_full(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version) {
+bool text_system_change_full(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version) {
     if (state == nullptr || !text_doc_live(state, id)) return false;
     if (text == nullptr && bytes != 0) return false;
-    if (count_lines(text, bytes) > text_doc_max_lines(state)) return false;
+    if (count_lines(text, bytes) > text_system_max_lines(state)) return false;
     if (!text_doc_add_version(state, id)) return false;
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;
@@ -339,7 +339,7 @@ static I64 offset_of(ArcState* state, TextDocRoot* root, TextPos pos) {
     return units + ch;
 }
 
-bool text_doc_change_range(ArcState* state, TextDocId id, TextRange range, const U8* text, U64 bytes, U32 version) {
+bool text_system_change_range(ArcState* state, TextDocId id, TextRange range, const U8* text, U64 bytes, U32 version) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;
     U8* cur = nullptr;
@@ -391,45 +391,45 @@ bool text_doc_change_range(ArcState* state, TextDocId id, TextRange range, const
     pe::mem_copy(next, state->text.scratch.ptr, start_b);
     if (ins != 0) pe::mem_copy(next + start_b, text, ins);
     pe::mem_copy(next + start_b + ins, state->text.scratch.ptr + end_b, cur_bytes - end_b);
-    return text_doc_change_full(state, id, next, next_bytes, version);
+    return text_system_change_full(state, id, next, next_bytes, version);
 }
 
-bool text_doc_commit(ArcState* state, TextDocId id) {
+bool text_system_commit(ArcState* state, TextDocId id) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;
     root->committed = 1;
     return true;
 }
 
-bool text_doc_has(ArcState* state, TextDocId id) {
+bool text_system_has(ArcState* state, TextDocId id) {
     return text_doc_live(state, id);
 }
 
-U32 text_doc_lsp_version(ArcState* state, TextDocId id) {
+U32 text_system_lsp_version(ArcState* state, TextDocId id) {
     TextDocRoot* root = current_root(state, id);
     return root == nullptr ? 0 : root->reserved[0];
 }
 
-U32 text_doc_line_count(ArcState* state, TextDocId id) {
+U32 text_system_line_count(ArcState* state, TextDocId id) {
     TextDocRoot* root = current_root(state, id);
     return root == nullptr ? 0 : root->lines;
 }
 
-U32 text_doc_units(ArcState* state, TextDocId id) {
+U32 text_system_units(ArcState* state, TextDocId id) {
     TextDocRoot* root = current_root(state, id);
     return root == nullptr ? 0 : root->units;
 }
 
-U64 text_doc_bytes(ArcState* state, TextDocId id) {
+U64 text_system_bytes(ArcState* state, TextDocId id) {
     TextDocRoot* root = current_root(state, id);
     return root == nullptr ? 0 : root->bytes;
 }
 
-U64 text_doc_get_text(ArcState* state, TextDocId id, U8* out, U64 cap) {
+U64 text_system_get_text(ArcState* state, TextDocId id, U8* out, U64 cap) {
     return emit_tree(state, current_root(state, id), out, cap);
 }
 
-U64 text_doc_get_text_version(ArcState* state, TextDocId id, U32 version, U8* out, U64 cap) {
+U64 text_system_get_text_version(ArcState* state, TextDocId id, U32 version, U8* out, U64 cap) {
     U32 slot = text_doc_slot(state, id);
     if (slot == text_doc_none_index()) return 0;
     TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
@@ -442,7 +442,7 @@ U64 text_doc_get_text_version(ArcState* state, TextDocId id, U32 version, U8* ou
     return 0;
 }
 
-TextRecId text_doc_record(ArcState* state, TextDocId id) {
+TextRecId text_system_record(ArcState* state, TextDocId id) {
     TextDocRoot* root = current_root(state, id);
     TextRecId rec = text_rec_none();
     if (root == nullptr) return rec;
@@ -451,7 +451,7 @@ TextRecId text_doc_record(ArcState* state, TextDocId id) {
     return rec;
 }
 
-U64 text_doc_get_range(ArcState* state, TextDocId id, TextRange range, U8* out, U64 cap) {
+U64 text_system_get_range(ArcState* state, TextDocId id, TextRange range, U8* out, U64 cap) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return 0;
     U8* cur = nullptr;
@@ -498,7 +498,7 @@ U64 text_doc_get_range(ArcState* state, TextDocId id, TextRange range, U8* out, 
     return n;
 }
 
-TextPos text_doc_position_at(ArcState* state, TextDocId id, I64 offset) {
+TextPos text_system_position_at(ArcState* state, TextDocId id, I64 offset) {
     TextPos pos{0, 0};
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr || root->tree == 0) return pos;
@@ -527,11 +527,11 @@ TextPos text_doc_position_at(ArcState* state, TextDocId id, I64 offset) {
     return pos;
 }
 
-I64 text_doc_offset_at(ArcState* state, TextDocId id, TextPos pos) {
+I64 text_system_offset_at(ArcState* state, TextDocId id, TextPos pos) {
     return offset_of(state, current_root(state, id), pos);
 }
 
-TextRange text_doc_line_range(ArcState* state, TextDocId id, I64 line) {
+TextRange text_system_line_range(ArcState* state, TextDocId id, I64 line) {
     TextRange range{};
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr || root->tree == 0) return range;
@@ -549,7 +549,7 @@ TextRange text_doc_line_range(ArcState* state, TextDocId id, I64 line) {
     return range;
 }
 
-U32 text_doc_eol(ArcState* state, TextDocId id, I64 line, U8* out, U32 cap) {
+U32 text_system_eol(ArcState* state, TextDocId id, I64 line, U8* out, U32 cap) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr || root->tree == 0 || out == nullptr) return 0;
     U8* raw = node_raw(state, root->tree);
@@ -574,7 +574,7 @@ U32 text_doc_eol(ArcState* state, TextDocId id, I64 line, U8* out, U32 cap) {
     return 0;
 }
 
-TextNodeHdl text_doc_tree(ArcState* state, TextDocId id) {
+TextNodeHdl text_system_tree(ArcState* state, TextDocId id) {
     TextNodeHdl none{};
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr || root->tree == 0) return none;
@@ -583,13 +583,13 @@ TextNodeHdl text_doc_tree(ArcState* state, TextDocId id) {
     return none;
 }
 
-bool text_doc_tree_check(ArcState* state, TextDocId id, char* err, U32 err_cap) {
-    TextNodeHdl tree = text_doc_tree(state, id);
+bool text_system_tree_check(ArcState* state, TextDocId id, char* err, U32 err_cap) {
+    TextNodeHdl tree = text_system_tree(state, id);
     if (text_node_hdl_is_none(tree)) return false;
     return line_tree_check(state, state->text.segs, state->text.hdls, tree, err, err_cap);
 }
 
-bool text_doc_drop_old_versions(ArcState* state, TextDocId id) {
+bool text_system_drop_old_versions(ArcState* state, TextDocId id) {
     U32 slot = text_doc_slot(state, id);
     if (slot == text_doc_none_index()) return false;
     TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;

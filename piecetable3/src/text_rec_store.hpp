@@ -66,6 +66,7 @@ struct TextDocumentSystem {
     U32 compact_seg;
     U32 compact_off;
     U32 write_version;
+    U32 ready;
 };
 
 struct ArcState {

@@ -109,7 +109,7 @@ static bool next_root(ArcState* state, TextNodeHdl* out) {
     return false;
 }
 
-void text_doc_gc_begin(ArcState* state) {
+void text_system_gc_begin(ArcState* state) {
     if (state == nullptr) return;
     paint_all_white(state);
     state->text.gc_phase = GcMark;
@@ -282,23 +282,23 @@ static U32 compact_step(ArcState* state, U32 budget) {
     return spent;
 }
 
-U32 text_doc_gc_step(ArcState* state, U32 budget) {
+U32 text_system_gc_step(ArcState* state, U32 budget) {
     if (state == nullptr || budget == 0) return 0;
-    if (state->text.gc_phase == GcIdle) text_doc_gc_begin(state);
+    if (state->text.gc_phase == GcIdle) text_system_gc_begin(state);
     if (state->text.gc_phase == GcMark) return mark_step(state, budget);
     if (state->text.gc_phase == GcSweep) return sweep_step(state, budget);
     if (state->text.gc_phase == GcCompact) return compact_step(state, budget);
     return 0;
 }
 
-bool text_doc_gc_pending(ArcState* state) {
+bool text_system_gc_pending(ArcState* state) {
     return state != nullptr && state->text.gc_phase != GcIdle;
 }
 
-void text_doc_collect(ArcState* state) {
+void text_system_collect(ArcState* state) {
     if (state == nullptr) return;
-    text_doc_gc_begin(state);
-    while (text_doc_gc_pending(state)) text_doc_gc_step(state, 32);
+    text_system_gc_begin(state);
+    while (text_system_gc_pending(state)) text_system_gc_step(state, 32);
 }
 
 }

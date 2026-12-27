@@ -186,6 +186,8 @@ static bool parse_pos_range(Json* j, TextRange* range) {
 static bool parse_change(Json* j, Req* req, U32 idx) {
     if (!eat(j, '{')) return false;
     req->changes[idx].has_range = 0;
+    req->changes[idx].has_range_length = 0;
+    req->changes[idx].range_length = 0;
     req->changes[idx].bytes = 0;
     req->changes[idx].text = (const U8*)req->change_text[idx];
     for (;;) {
@@ -198,6 +200,9 @@ static bool parse_change(Json* j, Req* req, U32 idx) {
         } else if (streq(key, "range")) {
             req->changes[idx].has_range = 1;
             parse_pos_range(j, &req->changes[idx].range);
+        } else if (streq(key, "rangeLength")) {
+            req->changes[idx].has_range_length = 1;
+            req->changes[idx].range_length = parse_i64(j);
         } else if (!skip_value(j)) {
             return false;
         }
@@ -346,50 +351,56 @@ int main() {
         if (streq(req.op, "create") || streq(req.op, "didOpen")) {
             if (req.declared > 4ll * 1024 * 1024 * 1024) fail("too_large");
             else {
-                if (!text_doc_is_none(ids[slot])) text_doc_close(state, ids[slot]);
-                ids[slot] = text_doc_open(state, (const U8*)req.text, req.has_text ? req.text_len : 0, (U32)req.version);
+                if (!text_doc_is_none(ids[slot])) text_system_close(state, ids[slot]);
+                DidOpenTextDocumentParams params{};
+                params.text_document.version = (U32)req.version;
+                params.text_document.text = (const U8*)req.text;
+                params.text_document.bytes = req.has_text ? req.text_len : 0;
+                ids[slot] = text_system_did_open(state, params);
                 if (text_doc_is_none(ids[slot])) fail("too_many_lines");
                 else {
                     append_str(out, &n, "{\"ok\":true,\"version\":");
-                    append_i64(out, &n, text_doc_lsp_version(state, ids[slot]));
+                    append_i64(out, &n, text_system_lsp_version(state, ids[slot]));
                     append_str(out, &n, ",\"lineCount\":");
-                    append_i64(out, &n, text_doc_line_count(state, ids[slot]));
+                    append_i64(out, &n, text_system_line_count(state, ids[slot]));
                     append_char(out, &n, '}');
                 }
             }
         } else if (streq(req.op, "didClose")) {
-            if (!text_doc_is_none(ids[slot])) text_doc_close(state, ids[slot]);
+            DidCloseTextDocumentParams params{};
+            params.text_document.id = ids[slot];
+            if (!text_doc_is_none(ids[slot])) text_system_did_close(state, params);
             ids[slot] = text_doc_none();
             append_str(out, &n, "{\"ok\":true}");
         } else if (text_doc_is_none(ids[slot])) {
             fail("missing");
         } else if (streq(req.op, "update") || streq(req.op, "didChange")) {
             DidChangeTextDocumentParams params{};
-            params.id = ids[slot];
-            params.version = (U32)req.version;
+            params.text_document.id = ids[slot];
+            params.text_document.version = (U32)req.version;
             params.changes = req.changes;
             params.change_count = req.change_count;
-            if (!did_change(state, params)) {
+            if (!text_system_did_change(state, params)) {
                 fail("change_failed");
             } else {
                 U8 text[8192];
-                U64 tn = text_doc_get_text(state, ids[slot], text, sizeof(text));
+                U64 tn = text_system_get_text(state, ids[slot], text, sizeof(text));
                 append_str(out, &n, "{\"ok\":true,\"version\":");
-                append_i64(out, &n, text_doc_lsp_version(state, ids[slot]));
+                append_i64(out, &n, text_system_lsp_version(state, ids[slot]));
                 append_str(out, &n, ",\"lineCount\":");
-                append_i64(out, &n, text_doc_line_count(state, ids[slot]));
+                append_i64(out, &n, text_system_line_count(state, ids[slot]));
                 append_str(out, &n, ",\"text\":");
                 append_json_string(out, &n, text, (U32)tn);
                 append_char(out, &n, '}');
             }
         } else if (streq(req.op, "getText")) {
             U8 text[8192];
-            U64 tn = req.has_range ? text_doc_get_range(state, ids[slot], req.range, text, sizeof(text)) : text_doc_get_text(state, ids[slot], text, sizeof(text));
+            U64 tn = req.has_range ? text_system_get_range(state, ids[slot], req.range, text, sizeof(text)) : text_system_get_text(state, ids[slot], text, sizeof(text));
             append_str(out, &n, "{\"ok\":true,\"text\":");
             append_json_string(out, &n, text, (U32)tn);
             append_char(out, &n, '}');
         } else if (streq(req.op, "positionAt")) {
-            TextPos p = text_doc_position_at(state, ids[slot], req.offset);
+            TextPos p = text_system_position_at(state, ids[slot], req.offset);
             append_str(out, &n, "{\"ok\":true,\"line\":");
             append_i64(out, &n, p.line);
             append_str(out, &n, ",\"character\":");
@@ -397,14 +408,14 @@ int main() {
             append_char(out, &n, '}');
         } else if (streq(req.op, "offsetAt")) {
             append_str(out, &n, "{\"ok\":true,\"offset\":");
-            append_i64(out, &n, text_doc_offset_at(state, ids[slot], TextPos{req.line, req.character}));
+            append_i64(out, &n, text_system_offset_at(state, ids[slot], TextPos{req.line, req.character}));
             append_char(out, &n, '}');
         } else if (streq(req.op, "lineCount")) {
             append_str(out, &n, "{\"ok\":true,\"lineCount\":");
-            append_i64(out, &n, text_doc_line_count(state, ids[slot]));
+            append_i64(out, &n, text_system_line_count(state, ids[slot]));
             append_char(out, &n, '}');
         } else if (streq(req.op, "getLineRange")) {
-            TextRange r = text_doc_line_range(state, ids[slot], req.line);
+            TextRange r = text_system_line_range(state, ids[slot], req.line);
             append_str(out, &n, "{\"ok\":true,\"start\":{\"line\":");
             append_i64(out, &n, r.start_line);
             append_str(out, &n, ",\"character\":");
@@ -416,35 +427,41 @@ int main() {
             append_str(out, &n, "}}");
         } else if (streq(req.op, "getEOLCharacters")) {
             U8 eol[2];
-            U32 en = text_doc_eol(state, ids[slot], req.line, eol, 2);
+            U32 en = text_system_eol(state, ids[slot], req.line, eol, 2);
             append_str(out, &n, "{\"ok\":true,\"eol\":");
             append_json_string(out, &n, eol, en);
             append_char(out, &n, '}');
         } else if (streq(req.op, "collect")) {
-            text_doc_collect(state);
+            text_system_collect(state);
             append_str(out, &n, "{\"ok\":true}");
         } else if (streq(req.op, "commit")) {
-            text_doc_commit(state, ids[slot]);
+            text_system_commit(state, ids[slot]);
             append_str(out, &n, "{\"ok\":true}");
         } else if (streq(req.op, "didSave")) {
             DidSaveTextDocumentParams params{};
-            params.id = ids[slot];
-            did_save(state, params);
+            params.text_document.id = ids[slot];
+            params.has_text = req.has_text;
+            params.text = (const U8*)req.text;
+            params.bytes = req.has_text ? req.text_len : 0;
+            text_system_did_save(state, params);
             append_str(out, &n, "{\"ok\":true}");
         } else if (streq(req.op, "willSave")) {
             WillSaveTextDocumentParams params{};
-            params.id = ids[slot];
-            will_save(state, params);
+            params.text_document.id = ids[slot];
+            params.reason = TextDocumentSaveManual;
+            text_system_will_save(state, params);
             append_str(out, &n, "{\"ok\":true}");
         } else if (streq(req.op, "willSaveWaitUntil")) {
             WillSaveTextDocumentParams params{};
-            params.id = ids[slot];
-            will_save_wait_until(state, params);
+            params.text_document.id = ids[slot];
+            params.reason = TextDocumentSaveManual;
+            TextEdit edits[1];
+            text_system_will_save_wait_until(state, params, edits, 1);
             append_str(out, &n, "{\"ok\":true,\"edits\":[]}");
         } else if (streq(req.op, "invariants")) {
             char err[80];
             err[0] = 0;
-            if (!text_doc_tree_check(state, ids[slot], err, 80)) fail(err[0] ? err : "invariant");
+            if (!text_system_tree_check(state, ids[slot], err, 80)) fail(err[0] ? err : "invariant");
             else append_str(out, &n, "{\"ok\":true}");
         } else fail("unknown");
         U8 out_header[4];
