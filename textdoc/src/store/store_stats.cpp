@@ -23,6 +23,7 @@ bool store_stats(ArcState* state, TextDocId id, StoreStats* stats) {
     stats->line_count = ver->line_count;
     stats->piece_root = TextRootId{ver->piece_root.v};
     stats->line_root = TextRootId{ver->line_root.v};
+    stats->page_cap = ver->page_cap;
     if (ver->form == DocForm::Tree) {
         stats->piece_count = piece_count_of(store, ver->piece_root);
         stats->piece_units = piece_units_of(store, ver->piece_root);

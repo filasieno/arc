@@ -5,8 +5,6 @@
 #include "store/support.hpp"
 #include "store/piece_tree.hpp"
 #include "store/line_tree.hpp"
-#include "store/sumtree_simd.hpp"
-
 #include <string.h>
 
 namespace textdoc {
@@ -15,7 +13,7 @@ static void write_line_leaf(Store* store, NodeId id, const LineLeaf* lines, U32 
     U8* n = node_bytes(store, id);
     n[0] = 3;
     n[1] = (U8)count;
-    U64 units[kLineLeafCap];
+    U64 units = 0;
     memset(n + 16, 0, kLineLeafCap * 16);
     for (U32 i = 0; i < count; i++) {
         U8* e = n + 16 + i * 16;
@@ -23,9 +21,9 @@ static void write_line_leaf(Store* store, NodeId id, const LineLeaf* lines, U32 
         e[8] = lines[i].eol_len;
         e[9] = lines[i].eol0;
         e[10] = lines[i].eol1;
-        units[i] = lines[i].content + lines[i].eol_len;
+        units += lines[i].content + lines[i].eol_len;
     }
-    set_u64(n + 8, sumtree_sum_u64(units, count));
+    set_u64(n + 8, units);
     set_u32(n + 4, count);
 }
 
@@ -37,8 +35,8 @@ NodeId make_line_leaf(Store* store, const LineLeaf* lines, U32 count) {
 
 static void refresh_line_internal(Store* store, NodeId id) {
     U8* n = node_bytes(store, id);
-    U64 units[kLineFan];
-    U32 lines[kLineFan];
+    U64 units = 0;
+    U32 lines = 0;
     for (U32 i = 0; i < n[1]; i++) {
         NodeId child{get_u32(n + 16 + i * 16)};
         U8* c = node_bytes(store, child);
@@ -46,11 +44,11 @@ static void refresh_line_internal(Store* store, NodeId id) {
         U64 us = get_u64(c + 8);
         set_u32(n + 16 + i * 16 + 4, ls);
         set_u64(n + 16 + i * 16 + 8, us);
-        units[i] = us;
-        lines[i] = ls;
+        units += us;
+        lines += ls;
     }
-    set_u64(n + 8, sumtree_sum_u64(units, n[1]));
-    set_u32(n + 4, sumtree_sum_u32(lines, n[1]));
+    set_u64(n + 8, units);
+    set_u32(n + 4, lines);
 }
 
 static NodeId make_line_internal(Store* store, const NodeId* children, U32 count) {
@@ -109,26 +107,29 @@ U64 line_tree_count(Store* store, NodeId id) {
 U64 line_of_offset(Store* store, NodeId id, U64 offset, U64* line_start) {
     U8* n = node_bytes(store, id);
     if (n[0] == 3) {
-        U64 units[kLineLeafCap];
-        for (U32 i = 0; i < n[1]; i++) {
-            U8* e = n + 16 + i * 16;
-            units[i] = get_u64(e) + e[8];
-        }
         U64 off = 0;
-        U32 i = n[1] ? sumtree_find_u64(units, n[1], offset, &off) : 0;
+        U32 i = 0;
+        for (U32 k = 0; k + 1 < n[1]; k++) {
+            U8* e = n + 16 + k * 16;
+            U64 len = get_u64(e) + e[8];
+            U64 mask = 0ull - (U64)(offset >= off + len);
+            off += len & mask;
+            i += (U32)(mask & 1u);
+        }
         *line_start = off;
         return i;
     }
-    U64 units[kLineFan];
-    U32 lines[kLineFan];
-    for (U32 i = 0; i < n[1]; i++) {
-        U8* e = n + 16 + i * 16;
-        lines[i] = get_u32(e + 4);
-        units[i] = get_u64(e + 8);
-    }
     U64 seen_units = 0;
-    U32 child = n[1] ? sumtree_find_u64(units, n[1], offset, &seen_units) : 0;
-    U32 seen_lines = sumtree_sum_u32(lines, child);
+    U32 seen_lines = 0;
+    U32 child = 0;
+    for (U32 k = 0; k + 1 < n[1]; k++) {
+        U8* slot = n + 16 + k * 16;
+        U64 us = get_u64(slot + 8);
+        U64 mask = 0ull - (U64)(offset >= seen_units + us);
+        seen_units += us & mask;
+        seen_lines += get_u32(slot + 4) & (U32)mask;
+        child += (U32)(mask & 1u);
+    }
     U8* e = n + 16 + child * 16;
     U64 local_start = 0;
     U64 line = line_of_offset(store, NodeId{get_u32(e)}, offset - seen_units, &local_start);
@@ -740,6 +741,119 @@ U32 splice_lines(Store* store, DocVer* ver, U64 start_u, U64 end_u, const U8* in
         *start_line = (U32)sline - 1;
     }
     return n;
+}
+
+static void line_iter_fill(Store* store, LineCursor* cursor, LineView* view) {
+    U8* leaf = node_bytes(store, NodeId{cursor->node[cursor->depth - 1]});
+    U8* e = leaf + 16 + cursor->slot[cursor->depth - 1] * 16;
+    view->content = get_u64(e);
+    view->eol_len = e[8];
+    view->eol0 = e[9];
+    view->eol1 = e[10];
+    view->unit_offset = cursor->unit_offset;
+}
+
+bool line_iter_first(Store* store, NodeId root, LineCursor* cursor, LineView* view) {
+    if (!cursor || !view || root.v >= store->node_count) return false;
+    memset(cursor, 0, sizeof(LineCursor));
+    NodeId cur = root;
+    while (cursor->depth < 32) {
+        U8* n = node_bytes(store, cur);
+        cursor->node[cursor->depth] = cur.v;
+        cursor->slot[cursor->depth] = 0;
+        cursor->depth++;
+        if (n[0] == 3) {
+            if (n[1] == 0) return false;
+            cursor->live = 1;
+            line_iter_fill(store, cursor, view);
+            return true;
+        }
+        if (n[0] != 4 || n[1] == 0) return false;
+        cur = NodeId{get_u32(n + 16)};
+    }
+    return false;
+}
+
+bool line_iter_next(Store* store, LineCursor* cursor, LineView* view) {
+    if (!cursor || !view || !cursor->live || cursor->depth == 0) return false;
+    cursor->unit_offset += view->content + view->eol_len;
+    cursor->line++;
+    U8* leaf = node_bytes(store, NodeId{cursor->node[cursor->depth - 1]});
+    U32 slot = cursor->slot[cursor->depth - 1];
+    if (slot + 1 < leaf[1]) {
+        cursor->slot[cursor->depth - 1] = slot + 1;
+        line_iter_fill(store, cursor, view);
+        return true;
+    }
+    U32 depth = cursor->depth - 1;
+    while (depth > 0) {
+        depth--;
+        U8* parent = node_bytes(store, NodeId{cursor->node[depth]});
+        U32 child = cursor->slot[depth] + 1;
+        if (child < parent[1]) {
+            cursor->slot[depth] = child;
+            cursor->depth = depth + 1;
+            NodeId cur{get_u32(parent + 16 + child * 16)};
+            while (cursor->depth < 32) {
+                U8* n = node_bytes(store, cur);
+                cursor->node[cursor->depth] = cur.v;
+                cursor->slot[cursor->depth] = 0;
+                cursor->depth++;
+                if (n[0] == 3) {
+                    if (n[1] == 0) return false;
+                    line_iter_fill(store, cursor, view);
+                    return true;
+                }
+                if (n[0] != 4 || n[1] == 0) return false;
+                cur = NodeId{get_u32(n + 16)};
+            }
+            return false;
+        }
+    }
+    cursor->live = 0;
+    return false;
+}
+
+bool line_iter_seek(Store* store, NodeId root, U64 line, LineCursor* cursor, LineView* view) {
+    if (!cursor || !view || root.v >= store->node_count) return false;
+    memset(cursor, 0, sizeof(LineCursor));
+    NodeId cur = root;
+    U64 seen_lines = 0;
+    U64 seen_units = 0;
+    while (cursor->depth < 32) {
+        U8* n = node_bytes(store, cur);
+        cursor->node[cursor->depth] = cur.v;
+        if (n[0] == 3) {
+            if (line < seen_lines || line - seen_lines >= n[1]) return false;
+            U32 slot = (U32)(line - seen_lines);
+            U64 off = seen_units;
+            for (U32 i = 0; i < slot; i++) {
+                U8* e = n + 16 + i * 16;
+                off += get_u64(e) + e[8];
+            }
+            cursor->slot[cursor->depth] = slot;
+            cursor->depth++;
+            cursor->line = (U32)line;
+            cursor->unit_offset = off;
+            cursor->live = 1;
+            line_iter_fill(store, cursor, view);
+            return true;
+        }
+        if (n[0] != 4 || n[1] == 0) return false;
+        U32 child = 0;
+        for (U32 k = 0; k + 1 < n[1]; k++) {
+            U8* e = n + 16 + k * 16;
+            U32 ls = get_u32(e + 4);
+            U64 mask = 0ull - (U64)(line >= seen_lines + ls);
+            seen_lines += ls & (U32)mask;
+            seen_units += get_u64(e + 8) & mask;
+            child += (U32)(mask & 1u);
+        }
+        cursor->slot[cursor->depth] = child;
+        cursor->depth++;
+        cur = NodeId{get_u32(n + 16 + child * 16)};
+    }
+    return false;
 }
 
 }

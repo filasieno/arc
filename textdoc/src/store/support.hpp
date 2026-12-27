@@ -6,10 +6,10 @@ namespace textdoc {
 
 Store* S(ArcState* state);
 Arena* temp_arena(Store* store);
-void set_u32(U8* p, U32 v);
-U32 get_u32(const U8* p);
-void set_u64(U8* p, U64 v);
-U64 get_u64(const U8* p);
+inline void set_u32(U8* p, U32 v) { __builtin_memcpy(p, &v, 4); }
+inline U32 get_u32(const U8* p) { U32 v; __builtin_memcpy(&v, p, 4); return v; }
+inline void set_u64(U8* p, U64 v) { __builtin_memcpy(p, &v, 8); }
+inline U64 get_u64(const U8* p) { U64 v; __builtin_memcpy(&v, p, 8); return v; }
 U8* node_bytes(Store* store, NodeId id);
 void ensure_node_gc(Store* store, U32 cap);
 void shade_node(Store* store, NodeId id);
@@ -40,7 +40,13 @@ U64 copy_units(Store* store, DocVer* ver, U64 start_u, U64 end_u, U8* out, U64 c
 U8 unit_byte_at(Store* store, DocVer* ver, U64 offset, U8* out);
 U64 ver_bytes_of_pieces(Store* store, NodeId root);
 void retain_tree_records(Store* store, NodeId root);
+void retain_tree_records_unique(Store* store, NodeId root, U8* seen);
 void release_tree_records(Store* store, NodeId root);
+void retain_page(Store* store, PageId id);
+void release_page(Store* store, PageId id);
+const U8* page_bytes(Store* store, DocVer* ver, U64* bytes);
+U32 page_cap_for(U64 bytes);
+PageId alloc_page_for_demote(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes);
 U32 make_records_from_text(Store* store, TextDocId doc, Version version, const U8* text, U64 bytes, Piece* pieces, U32 piece_cap);
 bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, U64 bytes);
 I64 clamp_offset_ver(Store* store, DocVer* ver, Position position);

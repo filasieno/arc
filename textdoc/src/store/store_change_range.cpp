@@ -44,6 +44,25 @@ bool store_change_range(ArcState* state, TextDocId id, Version version, Range ra
         return publish_from_text(store, doc, version, decoded, ins);
     }
     if (ver->form == DocForm::Empty && ins == 0) return publish_from_text(store, doc, version, decoded, 0);
+    if (ver->form == DocForm::Page) {
+        U64 old_n = 0;
+        U8* old = (U8*)arena_alloc(temp_arena(store), ver->bytes * 3 + 4, 1);
+        if (ver->form == DocForm::Page) {
+            const U8* page = page_bytes(store, ver, &old_n);
+            if (page && old_n) memcpy(old, page, old_n);
+        } else {
+            old_n = copy_units(store, ver, 0, ver->units, old, ver->bytes * 3 + 4);
+        }
+        U64 next_cap = old_n * 3 + ins * 3 + 8;
+        U8* next = (U8*)arena_alloc(temp_arena(store), next_cap, 1);
+        U64 next_n = utf16_replace_wtf8(old, old_n, (U64)start_u, (U64)end_u, decoded, ins, next, next_cap);
+        if (store->persist) {
+            return publish_from_text(store, doc, version, next, next_n);
+        }
+        if (ver->form == DocForm::Page) release_page(store, ver->page);
+        else if (ver->form == DocForm::Tree) release_tree_records(store, ver->piece_root);
+        return publish_from_text(store, doc, version, next, next_n);
+    }
 
     store->write_version = version;
     store->last_version = version;
@@ -86,7 +105,17 @@ bool store_change_range(ArcState* state, TextDocId id, Version version, Range ra
     ver->line_count = line_tree_count(store, line_root);
     ver->form = ver->bytes == 0 ? DocForm::Empty : DocForm::Tree;
     if (ver->form == DocForm::Empty) ver->line_count = 1;
-    if (ver->form == DocForm::Tree) retain_tree_records(store, piece_root);
+    if (ver->form == DocForm::Tree && ver->bytes <= 4096) {
+        U8* text = (U8*)arena_alloc(temp_arena(store), ver->bytes * 3 + 4, 1);
+        U64 n = copy_units(store, ver, 0, ver->units, text, ver->bytes * 3 + 4);
+        ver->form = DocForm::Page;
+        ver->page_cap = page_cap_for(n);
+        ver->page = alloc_page_for_demote(store, doc->id, version, text, n);
+        retain_page(store, ver->page);
+        ver->piece_root = NodeId{0};
+        ver->line_root = NodeId{0};
+        return true;
+    }
 #ifdef TEXTDOC_DEBUG_SLOW
     debug_slow_check(state, id, "after");
 #endif

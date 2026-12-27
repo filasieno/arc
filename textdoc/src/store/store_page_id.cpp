@@ -11,10 +11,10 @@
 namespace textdoc {
 
 PageId store_page_id(ArcState* state, TextDocId id, Version version) {
-    (void)state;
-    (void)id;
-    (void)version;
-    return PageId{0xFFFFFFFFu};
+    Doc* doc = find_doc(S(state), id);
+    DocVer* ver = find_ver(doc, version);
+    if (!ver || ver->form != DocForm::Page) return PageId{0xFFFFFFFFu};
+    return ver->page;
 }
 
 }
