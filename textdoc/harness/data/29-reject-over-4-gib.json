@@ -1,0 +1,14 @@
+{
+  "name": "reject over 4 gib",
+  "input": [
+    {
+      "op": "create",
+      "id": 1,
+      "text": "",
+      "declaredSize": 4294967297,
+      "expectFail": true
+    }
+  ],
+  "dense": false,
+  "queries": []
+}

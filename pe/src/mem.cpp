@@ -72,36 +72,20 @@ static Chunk* chunk_create(Size bytes) noexcept {
     return chunk;
 }
 
-Arena* arena_open(Size chunk_bytes) noexcept {
-    Size page = page_bytes();
-    Size cap = align_up_size(sizeof(Arena), page);
-    void* p = mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return nullptr;
-    Arena* arena = static_cast<Arena*>(p);
-    mem_set(arena, 0, sizeof(Arena));
-    if (arena_create(arena, chunk_bytes) != Status::Ok) {
-        munmap(p, cap);
-        return nullptr;
-    }
-    return arena;
-}
-
-Void arena_close(Arena* arena) noexcept {
-    if (arena == nullptr) return;
-    arena_destroy(arena);
-    Size page = page_bytes();
-    Size cap = align_up_size(sizeof(Arena), page);
-    munmap(arena, cap);
-}
-
-Status arena_create(Arena* arena, Size chunk_bytes) noexcept {
-    if (arena == nullptr) return Status::BadArg;
+Arena* arena_create(Size chunk_bytes) noexcept {
     if (chunk_bytes < 4096) chunk_bytes = 4096;
     Chunk* chunk = chunk_create(chunk_bytes);
-    if (chunk == nullptr) return Status::Full;
+    if (chunk == nullptr) return nullptr;
+    Size start = align_up_size(chunk->used, alignof(Arena));
+    if (start + sizeof(Arena) > chunk->cap) {
+        munmap(chunk->ptr, chunk->cap);
+        return nullptr;
+    }
+    chunk->used = start + sizeof(Arena);
+    Arena* arena = reinterpret_cast<Arena*>(chunk->ptr + start);
     arena->head = chunk;
     arena->current = chunk;
-    return Status::Ok;
+    return arena;
 }
 
 Void arena_destroy(Arena* arena) noexcept {
@@ -112,8 +96,6 @@ Void arena_destroy(Arena* arena) noexcept {
         munmap(chunk->ptr, chunk->cap);
         chunk = next;
     }
-    arena->head = nullptr;
-    arena->current = nullptr;
 }
 
 Void* arena_alloc(Arena* arena, Size bytes, Size align) noexcept {
@@ -146,82 +128,6 @@ Char* arena_dup(Arena* arena, const Char* src, U32 len) noexcept {
     for (U32 i = 0; i < len; ++i) out[i] = src[i];
     out[len] = 0;
     return out;
-}
-
-Table* table_alloc(Arena* arena) noexcept {
-    if (arena == nullptr) return nullptr;
-    Table* table = static_cast<Table*>(arena_alloc(arena, sizeof(Table), alignof(Table)));
-    if (table == nullptr) return nullptr;
-    mem_set(table, 0, sizeof(Table));
-    return table;
-}
-
-Status table_init(Table* table, Arena* arena, U32 elem_size, U32 page_elems) noexcept {
-    if (table == nullptr || arena == nullptr || elem_size == 0 || page_elems == 0) return Status::BadArg;
-    table->arena = arena;
-    table->pages = nullptr;
-    table->page_count = 0;
-    table->page_cap = 0;
-    table->elem_size = elem_size;
-    table->page_elems = page_elems;
-    table->count = 0;
-    return Status::Ok;
-}
-
-static Status table_grow_pages(Table* table) noexcept {
-    U32 new_cap = table->page_cap == 0 ? 4u : table->page_cap * 2u;
-    U8** pages = static_cast<U8**>(arena_alloc(table->arena, sizeof(U8*) * new_cap, alignof(U8*)));
-    if (pages == nullptr) return Status::Full;
-    for (U32 i = 0; i < table->page_count; ++i) pages[i] = table->pages[i];
-    table->pages = pages;
-    table->page_cap = new_cap;
-    return Status::Ok;
-}
-
-static Status table_add_page(Table* table) noexcept {
-    if (table->page_count == table->page_cap) {
-        Status st = table_grow_pages(table);
-        if (st != Status::Ok) return st;
-    }
-    Size bytes = static_cast<Size>(table->elem_size) * table->page_elems;
-    U8* page = static_cast<U8*>(arena_alloc(table->arena, bytes, 16));
-    if (page == nullptr) return Status::Full;
-    mem_set(page, 0, bytes);
-    table->pages[table->page_count++] = page;
-    return Status::Ok;
-}
-
-static Void* table_slot(Table* table, U32 index) noexcept {
-    U32 page = index / table->page_elems;
-    U32 slot = index % table->page_elems;
-    return table->pages[page] + static_cast<Size>(slot) * table->elem_size;
-}
-
-Void* table_at(Table* table, U32 index) noexcept {
-    if (table == nullptr || index >= table->count) return nullptr;
-    return table_slot(table, index);
-}
-
-Status table_push(Table* table, const Void* elem) noexcept {
-    U32 page = table->count / table->page_elems;
-    if (page == table->page_count) {
-        Status st = table_add_page(table);
-        if (st != Status::Ok) return st;
-    }
-    Void* dst = table_slot(table, table->count);
-    if (elem != nullptr) mem_copy(dst, elem, table->elem_size);
-    else mem_set(dst, 0, table->elem_size);
-    table->count += 1;
-    return Status::Ok;
-}
-
-Status table_resize(Table* table, U32 count) noexcept {
-    while (table->count < count) {
-        Status st = table_push(table, nullptr);
-        if (st != Status::Ok) return st;
-    }
-    table->count = count;
-    return Status::Ok;
 }
 
 } // namespace pe

@@ -1,0 +1,14 @@
+{
+  "name": "multiple lines",
+  "input": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "ABCDE\nFGHIJ\nKLMNO\n"
+    }
+  ],
+  "dense": true
+}

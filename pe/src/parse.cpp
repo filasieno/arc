@@ -28,14 +28,14 @@ Status parse_program(ArcState* st, const Char* src, U32 len) noexcept {
     Status generated = ir_gen(st, error);
     if (generated != Status::Ok) return generated;
 #if defined(PE_DEBUG)
-    Status checked = ir_typecheck(st, arc_program(st), error);
+    Status checked = ir_typecheck(st, error);
     if (checked != Status::Ok) return checked;
 #endif
     Status timed = program_bta(st, error);
     if (timed != Status::Ok) return timed;
     SymId main_name = program_syms(arc_program(st)) == nullptr ? SymId{} : sym_find(program_syms(arc_program(st)), "main", 4);
     ir_set_main_sprite(arc_program(st), program_find_sprite(arc_program(st), main_name));
-    return program_validate(st, arc_program(st));
+    return program_validate(st);
 }
 
 } // namespace pe

@@ -16,7 +16,7 @@ private:
     friend U32 sym_off(SymId id) noexcept;
     friend SymId sym_make(U32 off) noexcept;
 public:
-    constexpr SymId() : off(id_none()) {}
+    constexpr SymId() : off(0xffffffffu) {}
 };
 
 SymTab* sym_alloc(Arena* arena) noexcept;

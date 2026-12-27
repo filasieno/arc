@@ -8,7 +8,7 @@
 #include <gtest/gtest.h>
 
 TEST(Sym, InternIdentityAndInternOrder) {
-    pe::Arena* arena = pe::arena_open(1u << 16);
+    pe::Arena* arena = pe::arena_create(1u << 16);
     ASSERT_NE(arena, nullptr);
     pe::SymTab* tab = pe::sym_alloc(arena);
     ASSERT_EQ(pe::sym_init(tab, arena), pe::Status::Ok);
@@ -23,11 +23,11 @@ TEST(Sym, InternIdentityAndInternOrder) {
     EXPECT_TRUE(pe::sym_eq(pe::sym_first(tab), a));
     EXPECT_TRUE(pe::sym_eq(pe::sym_next(tab, a), c));
     EXPECT_TRUE(pe::sym_eq(pe::sym_find(tab, "beta", 4), c));
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Sym, HashmapGrowthKeepsIdentity) {
-    pe::Arena* arena = pe::arena_open(1u << 20);
+    pe::Arena* arena = pe::arena_create(1u << 20);
     ASSERT_NE(arena, nullptr);
     pe::SymTab* tab = pe::sym_alloc(arena);
     ASSERT_EQ(pe::sym_init(tab, arena), pe::Status::Ok);
@@ -48,7 +48,7 @@ TEST(Sym, HashmapGrowthKeepsIdentity) {
     pe::U32 seen = 0;
     for (pe::SymId id = pe::sym_first(tab); !pe::sym_none(id); id = pe::sym_next(tab, id)) ++seen;
     EXPECT_EQ(seen, n);
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(AstIr, TypecheckWithoutIrThenGen) {
@@ -70,7 +70,7 @@ TEST(AstIr, TypecheckWithoutIrThenGen) {
     pe::AstParamId param = pe::ast_sprite_param_first(pe::arc_ast(state), sprite);
     pe::ast_set_param_class(pe::arc_ast(state), param, cls);
     pe::ast_index_slots(pe::arc_ast(state));
-    ASSERT_EQ(pe::ast_layout_classes(state, pe::arc_ast(state)), pe::Status::Ok);
+    ASSERT_EQ(pe::ast_layout_classes(state), pe::Status::Ok);
     ASSERT_EQ(pe::scope_build(state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ast_typecheck(state, nullptr), pe::Status::Ok);
     ASSERT_EQ(pe::ir_gen(state, nullptr), pe::Status::Ok);

@@ -53,25 +53,10 @@ IrSpriteId program_find_sprite(const Program* program, SymId name) noexcept {
 U32 program_sprite_value_argc(const Program* program, IrSpriteId sprite) noexcept {
     if (program == nullptr || !ir_sprite_live(program, sprite)) return 0;
     U32 n = 0;
-    U32 begin = program->sprite_param_begin[ir_sprite_idx(sprite)];
-    U32 count = program->sprite_param_count[ir_sprite_idx(sprite)];
-    for (U32 i = 0; i < count; ++i) {
-        if (program->param_type[begin + i] != static_cast<U8>(Type::Frame)) ++n;
+    for (IrParamId p = ir_sprite_param_first(program, sprite); !ir_param_none(p); p = ir_sprite_param_next(program, sprite, p)) {
+        if (ir_param_type(program, p) != static_cast<U8>(Type::Frame)) ++n;
     }
     return n;
-}
-
-IrParamId program_sprite_value_param(const Program* program, IrSpriteId sprite, U32 value_index) noexcept {
-    if (program == nullptr || !ir_sprite_live(program, sprite)) return IrParamId{};
-    U32 seen = 0;
-    U32 begin = program->sprite_param_begin[ir_sprite_idx(sprite)];
-    U32 count = program->sprite_param_count[ir_sprite_idx(sprite)];
-    for (U32 i = 0; i < count; ++i) {
-        if (program->param_type[begin + i] == static_cast<U8>(Type::Frame)) continue;
-        if (seen == value_index) return ir_param_from_idx(begin + i);
-        ++seen;
-    }
-    return IrParamId{};
 }
 
 IrClassId program_find_class(const Program* program, SymId name) noexcept {
@@ -361,8 +346,8 @@ IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) n
     return ir_slot_from_idx(id);
 }
 
-Status program_layout_classes(ArcState* st, Program* program) noexcept {
-    if (st == nullptr || program == nullptr) return Status::BadArg;
+static Status layout_classes_tables(Program* program) noexcept {
+    if (program == nullptr) return Status::BadArg;
     for (IrClassId c = ir_class_first(program); !ir_class_none(c); c = ir_next_class(program, c)) ir_set_class_slot_count(program, c, 0);
     for (IrSlotId i = ir_slot_first(program); !ir_slot_none(i); i = ir_next_slot(program, i)) {
         IrSpriteId sprite = ir_slot_sprite(program, i);
@@ -376,10 +361,20 @@ Status program_layout_classes(ArcState* st, Program* program) noexcept {
     return Status::Ok;
 }
 
+Status program_layout_classes(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return layout_classes_tables(arc_program(st));
+}
+
+Status residual_layout_classes(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return layout_classes_tables(arc_residual(st));
+}
+
 static Bool stmt_is_term(U8 op) noexcept { return op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Return) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Jmp) || op == static_cast<U8>(StmtOp::Br); }
 
-Status program_validate(ArcState* st, const Program* program) noexcept {
-    if (st == nullptr || program == nullptr) return Status::BadArg;
+static Status validate_tables(const Program* program) noexcept {
+    if (program == nullptr) return Status::BadArg;
     SymId main_name = program_syms(program) == nullptr ? SymId{} : sym_find(program_syms(program), "main", 4);
     if (sym_none(main_name)) return Status::BadArg;
     IrSpriteId main = program_find_sprite(program, main_name);
@@ -504,6 +499,16 @@ Status program_validate(ArcState* st, const Program* program) noexcept {
     (void)routine_jobs;
     (void)sprite_jobs;
     return Status::Ok;
+}
+
+Status program_validate(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return validate_tables(arc_program(st));
+}
+
+Status residual_validate(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return validate_tables(arc_residual(st));
 }
 
 } // namespace pe

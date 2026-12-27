@@ -7,7 +7,7 @@
 #include <gtest/gtest.h>
 
 TEST(Env, InsertKeepsPreviousRoot) {
-    pe::Arena* arena = pe::arena_open(1u << 16);
+    pe::Arena* arena = pe::arena_create(1u << 16);
     ASSERT_NE(arena, nullptr);
     pe::SymTab* tab = pe::sym_alloc(arena);
     ASSERT_EQ(pe::sym_init(tab, arena), pe::Status::Ok);
@@ -30,11 +30,11 @@ TEST(Env, InsertKeepsPreviousRoot) {
     EXPECT_TRUE(pe::env_find(env, root1, a) == pe::store_addr_piece(addr_a));
     EXPECT_TRUE(pe::store_addr_none(pe::env_find(env, root1, b)));
     EXPECT_TRUE(pe::env_find(env, root2, b) == pe::store_addr_piece(addr_b));
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Mem, ArenaAllocReturnsZeroedBytes) {
-    pe::Arena* arena = pe::arena_open(1u << 16);
+    pe::Arena* arena = pe::arena_create(1u << 16);
     ASSERT_NE(arena, nullptr);
     pe::U8* first = static_cast<pe::U8*>(pe::arena_alloc(arena, 32, 1));
     ASSERT_NE(first, nullptr);
@@ -42,11 +42,11 @@ TEST(Mem, ArenaAllocReturnsZeroedBytes) {
     pe::U8* second = static_cast<pe::U8*>(pe::arena_alloc(arena, 32, 1));
     ASSERT_NE(second, nullptr);
     for (pe::U32 i = 0; i < 32; ++i) EXPECT_EQ(second[i], 0);
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Piece, GrowthZerosNewCells) {
-    pe::Arena* arena = pe::arena_open(1u << 16);
+    pe::Arena* arena = pe::arena_create(1u << 16);
     ASSERT_NE(arena, nullptr);
     pe::PieceTable* table = pe::piece_alloc(arena);
     ASSERT_EQ(pe::piece_init(table, arena), pe::Status::Ok);
@@ -62,7 +62,7 @@ TEST(Piece, GrowthZerosNewCells) {
     pe::Cell loaded{};
     ASSERT_EQ(pe::piece_get(table, pe::piece_table_root(table), pe::piece_addr_begin(), &loaded), pe::Status::Ok);
     EXPECT_EQ(loaded.data, static_cast<pe::I64>('a'));
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(Print, PreviousPrintSurvivesLaterPrint) {
@@ -75,12 +75,12 @@ TEST(Print, PreviousPrintSurvivesLaterPrint) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_program(state, printer), pe::Status::Ok);
     pe::PieceRoot first_root = pe::print_root(printer);
     char first[512];
     pe::U32 first_len = 0;
     ASSERT_EQ(pe::print_flatten(printer, first_root, first, sizeof(first), &first_len), pe::Status::Ok);
-    ASSERT_EQ(pe::print_division(state, pe::arc_program(state), printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_division(state, printer), pe::Status::Ok);
     char again[512];
     pe::U32 again_len = 0;
     ASSERT_EQ(pe::print_flatten(printer, pe::print_saved_root(printer), again, sizeof(again), &again_len), pe::Status::Ok);
@@ -110,7 +110,7 @@ TEST(Parse, SourceCopySurvivesCallerMutation) {
 }
 
 TEST(Piece, WriteKeepsPreviousVersion) {
-    pe::Arena* arena = pe::arena_open(1u << 16);
+    pe::Arena* arena = pe::arena_create(1u << 16);
     ASSERT_NE(arena, nullptr);
     pe::PieceTable* table = pe::piece_alloc(arena);
     ASSERT_EQ(pe::piece_init(table, arena), pe::Status::Ok);
@@ -125,5 +125,5 @@ TEST(Piece, WriteKeepsPreviousVersion) {
     ASSERT_EQ(pe::piece_get(table, root1, addr, &new_cell), pe::Status::Ok);
     EXPECT_EQ(old_cell.data, 7);
     EXPECT_EQ(new_cell.data, 9);
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }

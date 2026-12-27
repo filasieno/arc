@@ -281,7 +281,7 @@ TEST(BtaOp, TailFrameStatic) {
 }
 
 TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
-    pe::Arena* arena = pe::arena_open(1u << 20);
+    pe::Arena* arena = pe::arena_create(1u << 20);
     ASSERT_NE(arena, nullptr);
     pe::Program* program = pe::program_alloc(arena);
     pe::SymTab* syms = pe::sym_alloc(arena);
@@ -315,13 +315,13 @@ TEST(BtaOp, FrameOpcodeHasStaticTransfer) {
     pe::ir_set_sprite_entry(program, sprite, frame_stmt);
     pe::ir_set_main_sprite(program, sprite);
     pe::ArcState* state = pe::arc_alloc();
-    ASSERT_EQ(pe::program_layout_classes(state, program), pe::Status::Ok);
     pe::program_assign(pe::arc_program(state), program);
+    ASSERT_EQ(pe::program_layout_classes(state), pe::Status::Ok);
     ASSERT_EQ(pe::program_bta(state, nullptr), pe::Status::Ok);
     pe::program_assign(program, pe::arc_program(state));
     EXPECT_TRUE(pe::stmt_has_flag(pe::ir_stmt_flags(program, frame_stmt), pe::FlagStatic));
     pe::arc_close(state);
-    pe::arena_close(arena);
+    pe::arena_destroy(arena);
 }
 
 TEST(BtaOp, AllocStatic) {
@@ -374,8 +374,7 @@ TEST(BtaOp, LiftMarksStaticOperandOfDynamicStatement) {
     ASSERT_EQ(load_src(state, "class stream;\nsprite main(stream frame, int x) {\n  let int y = x + 1;\n  halt y;\n}\n"), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     EXPECT_TRUE(has_op_flag(pe::arc_program(state), pe::StmtOp::Add, pe::FlagLift));
     pe::arc_close(state);
 }
@@ -393,7 +392,6 @@ TEST(BtaOp, ResidualPassesDebugTypecheck) {
     ASSERT_EQ(load_src(state, "class stream;\nsprite main(stream frame, int x) {\n  halt x;\n}\n"), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::AbsVal dyn{};
     dyn.op = static_cast<pe::U8>(pe::AbsOp::Dynamic);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, &dyn, 1), pe::Status::Ok);
     pe::arc_close(state);
 }

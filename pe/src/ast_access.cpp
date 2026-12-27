@@ -204,10 +204,6 @@ Bool ast_arg_none(AstArgId id) noexcept { return ast_arg_idx(id) == id_none(); }
 Void ast_reset_slots(Ast* ast) noexcept { if (ast != nullptr) ast->slot_count = 0; }
 Void ast_index_slots(Ast* ast) noexcept { if (ast != nullptr) ast->slots_indexed = 1; }
 Bool ast_slots_indexed(const Ast* ast) noexcept { return ast != nullptr && ast->slots_indexed != 0; }
-U32 ast_prec_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->prec_count; }
-AstOpPrec ast_prec_at(const Ast* ast, U32 i) noexcept { return ast == nullptr || i >= ast->prec_count ? AstOpPrec{} : ast->prec[i]; }
-U32 ast_keyword_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->keyword_count; }
-AstKeyword ast_keyword_at(const Ast* ast, U32 i) noexcept { return ast == nullptr || i >= ast->keyword_count ? AstKeyword{} : ast->keyword[i]; }
 Tok ast_keyword_tok(const Ast* ast, const Char* text, U32 len) noexcept {
     if (ast == nullptr || text == nullptr) return Tok::Ident;
     for (U32 i = 0; i < ast->keyword_count; ++i) {
@@ -253,8 +249,4 @@ Arena* ast_arena(const Ast* ast) noexcept { return ast == nullptr ? nullptr : as
 SymTab* ast_syms(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->syms; }
 ScopeGraph* ast_names(const Ast* ast) noexcept { return ast == nullptr ? nullptr : ast->names; }
 Void ast_set_names(Ast* ast, ScopeGraph* names) noexcept { if (ast != nullptr) ast->names = names; }
-U32 ast_stmt_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->stmt_count; }
-U32 ast_expr_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->expr_count; }
-U32 ast_routine_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->routine_count; }
-U32 ast_sprite_count(const Ast* ast) noexcept { return ast == nullptr ? 0 : ast->sprite_count; }
 } // namespace pe

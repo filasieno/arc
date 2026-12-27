@@ -324,8 +324,11 @@ static IrStmtId stmt_map_get(const IdMap* map, AstStmtId stmt) noexcept {
 }
 static Void stmt_map_set(IdMap* map, AstStmtId stmt, IrStmtId ir) noexcept { ast_stmt_map_set(map, stmt, &ir); }
 
-static Status ir_lower(ArcState* st, Ast* ast, Program* program, ParseError* error) noexcept {
-    if (st == nullptr || ast == nullptr || program == nullptr) return Status::BadArg;
+static Status ir_lower(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = arc_ast(st);
+    Program* program = arc_program(st);
+    if (ast == nullptr || program == nullptr) return Status::BadArg;
     IdMap* map = id_map_alloc(program_arena(program));
     IdMap* body = id_map_alloc(program_arena(program));
     if (ast_stmt_map_init(map, ast, sizeof(IrStmtId)) != Status::Ok || ast_stmt_map_init(body, ast, sizeof(IrStmtId)) != Status::Ok) return Status::Full;
@@ -426,8 +429,10 @@ static IrStmtId find_unit_label(const Program* program, IrStmtId entry, SymId na
     return found;
 }
 
-static Status resolve_calls(ArcState* st, Program* program, ParseError* error) noexcept {
-    if (st == nullptr || program == nullptr) return Status::BadArg;
+static Status resolve_calls(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Program* program = arc_program(st);
+    if (program == nullptr) return Status::BadArg;
     for (IrStmtId i = ir_stmt_first(program); !ir_stmt_none(i); i = ir_next_stmt(program, i)) {
         U8 op = ir_stmt_op(program, i);
         if (op == static_cast<U8>(StmtOp::Call)) {
@@ -546,8 +551,7 @@ static Status resolve_unit_labels(Program* program, IrStmtId entry, ParseError* 
     return Status::Ok;
 }
 
-Status program_resolve_labels(ArcState* st, Program* program, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
+static Status resolve_labels_tables(Program* program, ParseError* error) noexcept {
     if (program == nullptr) return Status::BadArg;
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
         Status status = resolve_unit_labels(program, ir_routine_entry(program, r), error);
@@ -558,6 +562,16 @@ Status program_resolve_labels(ArcState* st, Program* program, ParseError* error)
         if (status != Status::Ok) return status;
     }
     return Status::Ok;
+}
+
+Status program_resolve_labels(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return resolve_labels_tables(arc_program(st), error);
+}
+
+Status residual_resolve_labels(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return resolve_labels_tables(arc_residual(st), error);
 }
 
 struct TypeEnv {
@@ -1130,8 +1144,11 @@ static IrSlotId ir_slot_matching(const Ast* ast, const Program* program, AstSlot
     return ir_slot_none(ir) ? IrSlotId{} : ir;
 }
 
-static Status copy_decls(ArcState* st, Ast* ast, Program* program) noexcept {
-    if (st == nullptr || ast == nullptr || program == nullptr) return Status::BadArg;
+static Status copy_decls(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    Ast* ast = arc_ast(st);
+    Program* program = arc_program(st);
+    if (ast == nullptr || program == nullptr) return Status::BadArg;
     for (AstClassId c = ast_class_first(ast); !ast_class_none(c); c = ast_next_class(ast, c)) {
         IrClassId id = program_add_class(program, ast_class_name(ast, c));
         if (ir_class_none(id)) return Status::Full;
@@ -1212,19 +1229,16 @@ static Status bind_sprite_params(Program* program, IrSpriteId sprite, TypeEnv* e
 
 Status ir_gen(ArcState* st, ParseError* error) noexcept {
     if (st == nullptr) return Status::BadArg;
-    Ast* ast = arc_ast(st);
-    Program* program = arc_program(st);
-    Status copied = copy_decls(st, ast, program);
+    Status copied = copy_decls(st);
     if (copied != Status::Ok) return copied;
-    Status lowered = ir_lower(st, ast, program, error);
+    Status lowered = ir_lower(st, error);
     if (lowered != Status::Ok) return lowered;
-    Status calls = resolve_calls(st, program, error);
+    Status calls = resolve_calls(st, error);
     if (calls != Status::Ok) return calls;
-    return program_resolve_labels(st, program, error);
+    return program_resolve_labels(st, error);
 }
 
-Status ir_typecheck(ArcState* st, Program* program, ParseError* error) noexcept {
-    if (st == nullptr) return Status::BadArg;
+static Status typecheck_tables(Program* program, ParseError* error) noexcept {
     if (program == nullptr) return Status::BadArg;
     for (IrRoutineId r = ir_routine_first(program); !ir_routine_none(r); r = ir_next_routine(program, r)) {
         TypeEnv env{};
@@ -1263,6 +1277,16 @@ Status ir_typecheck(ArcState* st, Program* program, ParseError* error) noexcept 
         }
     }
     return Status::Ok;
+}
+
+Status ir_typecheck(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return typecheck_tables(arc_program(st), error);
+}
+
+Status residual_typecheck(ArcState* st, ParseError* error) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    return typecheck_tables(arc_residual(st), error);
 }
 
 } // namespace pe

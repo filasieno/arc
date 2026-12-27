@@ -113,7 +113,7 @@ private:
     friend U32 ir_atom_idx(IrAtomId id) noexcept;
     friend IrAtomId ir_atom_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrAtomId() : idx(id_none()) {}
+    constexpr IrAtomId() : idx(0xffffffffu) {}
 };
 
 struct IrStmtId {
@@ -123,7 +123,7 @@ private:
     friend U32 ir_stmt_idx(IrStmtId id) noexcept;
     friend IrStmtId ir_stmt_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrStmtId() : idx(id_none()) {}
+    constexpr IrStmtId() : idx(0xffffffffu) {}
 };
 
 struct IrRoutineId {
@@ -133,7 +133,7 @@ private:
     friend U32 ir_routine_idx(IrRoutineId id) noexcept;
     friend IrRoutineId ir_routine_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrRoutineId() : idx(id_none()) {}
+    constexpr IrRoutineId() : idx(0xffffffffu) {}
 };
 
 struct IrSpriteId {
@@ -143,7 +143,7 @@ private:
     friend U32 ir_sprite_idx(IrSpriteId id) noexcept;
     friend IrSpriteId ir_sprite_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrSpriteId() : idx(id_none()) {}
+    constexpr IrSpriteId() : idx(0xffffffffu) {}
 };
 
 struct IrClassId {
@@ -153,7 +153,7 @@ private:
     friend U32 ir_class_idx(IrClassId id) noexcept;
     friend IrClassId ir_class_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrClassId() : idx(id_none()) {}
+    constexpr IrClassId() : idx(0xffffffffu) {}
 };
 
 struct IrBufId {
@@ -163,7 +163,7 @@ private:
     friend U32 ir_buf_idx(IrBufId id) noexcept;
     friend IrBufId ir_buf_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrBufId() : idx(id_none()) {}
+    constexpr IrBufId() : idx(0xffffffffu) {}
 };
 
 struct IrParamId {
@@ -173,7 +173,7 @@ private:
     friend U32 ir_param_idx(IrParamId id) noexcept;
     friend IrParamId ir_param_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrParamId() : idx(id_none()) {}
+    constexpr IrParamId() : idx(0xffffffffu) {}
 };
 
 struct IrSlotId {
@@ -184,7 +184,7 @@ private:
     friend U32 ir_slot_idx(IrSlotId id) noexcept;
     friend IrSlotId ir_slot_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrSlotId() : idx(id_none()) {}
+    constexpr IrSlotId() : idx(0xffffffffu) {}
 };
 
 struct IrArgId {
@@ -194,7 +194,7 @@ private:
     friend U32 ir_arg_idx(IrArgId id) noexcept;
     friend IrArgId ir_arg_from_idx(U32 idx) noexcept;
 public:
-    constexpr IrArgId() : idx(id_none()) {}
+    constexpr IrArgId() : idx(0xffffffffu) {}
 };
 
 struct Atom {
@@ -235,7 +235,6 @@ IrClassId program_find_class(const Program* program, SymId name) noexcept;
 IrBufId program_find_buf(const Program* program, SymId name) noexcept;
 IrSlotId program_find_slot(const Program* program, SymId sprite_name, SymId var_name) noexcept;
 U32 program_sprite_value_argc(const Program* program, IrSpriteId sprite) noexcept;
-IrParamId program_sprite_value_param(const Program* program, IrSpriteId sprite, U32 value_index) noexcept;
 
 IrAtomId program_add_atom(Program* program, AtomOp op, I64 payload) noexcept;
 IrAtomId program_add_local(Program* program, SymId name) noexcept;
@@ -249,12 +248,14 @@ IrClassId program_add_class(Program* program, SymId name) noexcept;
 IrBufId program_add_buf(Program* program, SymId name) noexcept;
 IrParamId program_add_param(Program* program, SymId name) noexcept;
 IrSlotId program_add_slot(Program* program, IrSpriteId sprite, SymId var_name) noexcept;
-Status program_layout_classes(ArcState* st, Program* program) noexcept;
+Status program_layout_classes(ArcState* st) noexcept;
+Status residual_layout_classes(ArcState* st) noexcept;
 Status program_add_phi_arg(Program* program, IrAtomId atom, IrStmtId pred) noexcept;
 Status program_add_phi_pred(Program* program, IrAtomId atom, SymId pred) noexcept;
 Status program_set_br(Program* program, IrStmtId br, SymId then_name, SymId else_name) noexcept;
 
-Status program_validate(ArcState* st, const Program* program) noexcept;
+Status program_validate(ArcState* st) noexcept;
+Status residual_validate(ArcState* st) noexcept;
 Status program_check(ArcState* st) noexcept;
 Bool ir_atom_none(IrAtomId id) noexcept;
 Bool ir_stmt_none(IrStmtId id) noexcept;
@@ -438,16 +439,6 @@ IrParamId ir_sprite_param_next(const Program* program, IrSpriteId sprite, IrPara
 IrArgId ir_stmt_arg_first(const Program* program, IrStmtId stmt) noexcept;
 IrArgId ir_stmt_arg_next(const Program* program, IrStmtId stmt, IrArgId id) noexcept;
 IrArgId ir_stmt_arg_second(const Program* program, IrStmtId stmt) noexcept;
-U32 ir_stmt_count(const Program* program) noexcept;
-U32 ir_atom_count(const Program* program) noexcept;
-U32 ir_slot_count(const Program* program) noexcept;
-U32 ir_param_count(const Program* program) noexcept;
-U32 ir_sprite_count(const Program* program) noexcept;
-U32 ir_routine_count(const Program* program) noexcept;
-U32 ir_class_count(const Program* program) noexcept;
-U32 ir_buf_count(const Program* program) noexcept;
-I64 ir_class_word(IrClassId id) noexcept;
-IrClassId ir_class_from_word(I64 word) noexcept;
 Bool ir_stmt_has_flag(const Program* program, IrStmtId id, U32 bit) noexcept;
 IrParamId ir_sprite_value_param_first(const Program* program, IrSpriteId sprite) noexcept;
 IrParamId ir_sprite_value_param_next(const Program* program, IrSpriteId sprite, IrParamId id) noexcept;
@@ -495,7 +486,6 @@ Void ir_sprite_map_set(struct IdMap* map, IrSpriteId id, const Void* value) noex
 Void ir_sprite_map_get(const struct IdMap* map, IrSpriteId id, Void* value) noexcept;
 Void ir_routine_map_set(struct IdMap* map, IrRoutineId id, const Void* value) noexcept;
 Void ir_routine_map_get(const struct IdMap* map, IrRoutineId id, Void* value) noexcept;
-Status program_truncate(Program* program, U32 stmt_count, U32 arg_count, U32 atom_count) noexcept;
 ProgramMark program_mark(const Program* program) noexcept;
 Status program_rollback(Program* program, ProgramMark mark) noexcept;
 Void program_mark_slots_indexed(Program* program) noexcept;

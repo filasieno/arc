@@ -34,7 +34,10 @@ static Void scope_error(ParseError* error, const Char* msg) noexcept {
     error->message[n] = 0;
 }
 
-Status scope_init(ScopeGraph* graph, Arena* arena) noexcept {
+Status scope_init(ArcState* st) noexcept {
+    if (st == nullptr) return Status::BadArg;
+    ScopeGraph* graph = arc_scopes(st);
+    Arena* arena = arc_arena(st);
     if (graph == nullptr || arena == nullptr) return Status::BadArg;
     mem_set(graph, 0, sizeof(ScopeGraph));
     graph->arena = arena;
@@ -193,13 +196,6 @@ Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) 
     return false;
 }
 
-ScopeId scope_unit(ArcState* st, U8 unit_kind, UnitId unit) noexcept {
-    const Ast* ast = arc_ast(st);
-    if (ast == nullptr || ast_names(ast) == nullptr) return ScopeId{};
-    if (unit_kind == static_cast<U8>(AstUnitKind::Routine)) return scope_for_routine(ast_names(ast), unit_as_routine(unit));
-    return scope_for_sprite(ast_names(ast), unit_as_sprite(unit));
-}
-
 static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, ParseError* error) noexcept {
     IdBitSet* seen = id_bitset_alloc(ast_arena(ast));
     AstStmtList* stack = ast_stmt_list_alloc(ast_arena(ast));
@@ -344,7 +340,7 @@ Status scope_build(ArcState* st, ParseError* error) noexcept {
     Ast* ast = arc_ast(st);
     if (ast_names(ast) == nullptr) return Status::BadArg;
     ScopeGraph* graph = ast_names(ast);
-    if (scope_init(graph, ast_arena(ast)) != Status::Ok) return Status::Full;
+    if (scope_init(st) != Status::Ok) return Status::Full;
     graph->root = add_scope(graph, ScopeId{}, ScopeKind::Root, UnitId{});
     if (scope_none(graph->root)) return Status::Full;
 

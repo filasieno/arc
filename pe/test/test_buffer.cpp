@@ -141,11 +141,10 @@ TEST(Buffer, StaticBufferFoldsToConstant) {
                       "  halt x;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 11"), nullptr);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "load"), nullptr);
     pe::arc_close(state);
@@ -211,11 +210,10 @@ TEST(Buffer, StaticMapLookupFoldsToId) {
     pe::Value source{};
     ASSERT_EQ(pe::arc_run(state, nullptr, 0, &source), pe::Status::Ok);
     EXPECT_EQ(source.data, 2);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 2"), nullptr);
     pe::arc_close(state);
 }
@@ -463,11 +461,10 @@ TEST(Buffer, StaticLazyFoldsToConstant) {
                       "  halt x;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 11"), nullptr);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "load"), nullptr);
     pe::arc_close(state);
@@ -507,11 +504,10 @@ TEST(Buffer, StaticFixedFoldsToConstant) {
                       "  halt x;\n"
                       "}\n";
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Ok);
+    ASSERT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Ok);
     pe::Printer* printer = pe::printer_alloc(pe::arc_arena(state));
     ASSERT_EQ(pe::print_open(printer, pe::arc_arena(state)), pe::Status::Ok);
-    ASSERT_EQ(pe::print_program(state, residual, printer), pe::Status::Ok);
+    ASSERT_EQ(pe::print_residual_program(state, printer), pe::Status::Ok);
     EXPECT_NE(std::strstr(pe::print_buf(printer), "halt 13"), nullptr);
     EXPECT_EQ(std::strstr(pe::print_buf(printer), "load"), nullptr);
     pe::arc_close(state);
@@ -630,8 +626,7 @@ TEST(Buffer, FreedLazyStaticLoadKeepsRuntime) {
     ASSERT_EQ(pe::arc_load(state, src, pe::cstr_len(src)), pe::Status::Ok) << pe::arc_error(state)->message;
     pe::Value source{};
     EXPECT_EQ(pe::arc_run(state, nullptr, 0, &source), pe::Status::Runtime);
-    pe::Program* residual = pe::program_alloc(pe::arc_arena(state));
-    EXPECT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0, residual), pe::Status::Runtime);
+    EXPECT_EQ(pe::arc_specialize(state, nullptr, 0, nullptr, 0), pe::Status::Runtime);
     pe::arc_close(state);
 }
 

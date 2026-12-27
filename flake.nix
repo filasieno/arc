@@ -86,10 +86,13 @@
           llvmPackages.llvm
           pkg-config
           ccache
-        ] ++ [ ak_gtest ];
+          nodejs
+        ] ++ [ ak_gtest pkgs.gbenchmark ];
 
         buildInputs = with pkgs; [
           llvmPackages.libcxx
+          liburing
+          gbenchmark
         ];
 
         shellHook = ''

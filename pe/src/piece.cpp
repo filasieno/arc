@@ -352,8 +352,18 @@ Bool piece_addr_none(PieceAddr id) noexcept { return piece_addr_idx(id) == id_no
 PieceRoot piece_table_root(const PieceTable* table) noexcept { return table == nullptr ? PieceRoot{} : piece_root_from_idx(table->root); }
 PieceAddr piece_addr_begin() noexcept { return piece_addr_from_idx(0); }
 PieceAddr piece_addr_add(PieceAddr addr, U32 n) noexcept { return piece_addr_from_idx(piece_addr_idx(addr) + n); }
-PieceAddr piece_addr_from_payload(I64 value) noexcept { return value < 0 ? PieceAddr{} : piece_addr_from_idx(static_cast<U32>(value)); }
-I64 piece_addr_payload(PieceAddr addr) noexcept { return piece_addr_none(addr) ? -1 : static_cast<I64>(piece_addr_idx(addr)); }
+PieceAddr piece_addr_next(PieceAddr addr) noexcept { return piece_addr_none(addr) ? PieceAddr{} : piece_addr_add(addr, 1u); }
+Cell piece_addr_cell(PieceAddr addr, U8 kind) noexcept {
+    Cell cell{};
+    cell.kind = kind;
+    cell.data = piece_addr_none(addr) ? -1 : static_cast<I64>(piece_addr_idx(addr));
+    return cell;
+}
+Bool piece_cell_addr(Cell cell, PieceAddr* out) noexcept {
+    if (out == nullptr || cell.data < 0) return false;
+    *out = piece_addr_from_idx(static_cast<U32>(cell.data));
+    return true;
+}
 Bool operator==(PieceRoot a, PieceRoot b) noexcept { return piece_root_idx(a) == piece_root_idx(b); }
 Bool operator!=(PieceRoot a, PieceRoot b) noexcept { return piece_root_idx(a) != piece_root_idx(b); }
 Bool operator==(PieceAddr a, PieceAddr b) noexcept { return piece_addr_idx(a) == piece_addr_idx(b); }

@@ -220,7 +220,7 @@ TEST(Cesk, FreshFrameKeepsSlotInitializer) {
     bind.kind = static_cast<pe::U8>(pe::ValKind::Int);
     bind.is_static = 1;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_slots(state, pe::arc_program(state), nullptr, 0, &bind, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(state, nullptr, 0, &bind, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 2);
     pe::arc_close(state);
 }
@@ -244,7 +244,7 @@ TEST(Cesk, SharedFrameKeepsMainBind) {
     bind.kind = static_cast<pe::U8>(pe::ValKind::Int);
     bind.is_static = 1;
     pe::Value result{};
-    ASSERT_EQ(pe::cesk_run_slots(state, pe::arc_program(state), nullptr, 0, &bind, 1, &result), pe::Status::Ok);
+    ASSERT_EQ(pe::cesk_run_slots(state, nullptr, 0, &bind, 1, &result), pe::Status::Ok);
     EXPECT_EQ(result.data, 8);
     pe::arc_close(state);
 }

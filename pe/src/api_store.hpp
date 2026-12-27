@@ -13,7 +13,7 @@
 namespace pe {
 
 struct ArcState {
-    Arena arena;
+    Arena* arena;
     SymTab syms;
     SymTab residual_syms;
     PieceTable source;

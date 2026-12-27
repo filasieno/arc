@@ -1319,7 +1319,7 @@ Status frontend_link(ArcState* st, ParseError* error) noexcept {
         }
     }
     attach_slots(ast);
-    return ast_layout_classes(st, ast);
+    return ast_layout_classes(st);
 }
 
 } // namespace pe

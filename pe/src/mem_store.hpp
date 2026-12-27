@@ -15,14 +15,4 @@ struct Arena {
     Chunk* current;
 };
 
-struct Table {
-    Arena* arena;
-    U8** pages;
-    U32 page_count;
-    U32 page_cap;
-    U32 elem_size;
-    U32 page_elems;
-    U32 count;
-};
-
 } // namespace pe

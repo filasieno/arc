@@ -1,0 +1,37 @@
+{
+  "name": "Trailing newline produces empty last line",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "uri": "file://foo/bar",
+      "languageId": "text",
+      "version": 0,
+      "text": "ABCDE\nFGHIJ\n"
+    },
+    {
+      "op": "lineCount",
+      "id": 1,
+      "expect": {
+        "ok": true,
+        "lineCount": 3
+      }
+    },
+    {
+      "op": "getLineRange",
+      "id": 1,
+      "line": 2,
+      "expect": {
+        "ok": true,
+        "start": {
+          "line": 2,
+          "character": 0
+        },
+        "end": {
+          "line": 2,
+          "character": 0
+        }
+      }
+    }
+  ]
+}
