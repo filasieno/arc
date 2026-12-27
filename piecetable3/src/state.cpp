@@ -1,4 +1,5 @@
 #include "piecetable3/state.hpp"
+#include "text_doc_store.hpp"
 #include "text_rec_store.hpp"
 
 #include <sys/mman.h>
@@ -10,15 +11,13 @@ U32 piecetable3_test_fail_map = 0;
 U32 piecetable3_test_fail_recs_create = 0;
 U32 piecetable3_test_fail_table_init = 0;
 U32 piecetable3_test_fail_cover_grow = 0;
+U32 piecetable3_test_fail_commit = 0;
+U32 piecetable3_test_fail_meminfo = 0;
+U32 piecetable3_test_fail_grow_target = 0;
+U32 piecetable3_test_fail_doc_init = 0;
+U32 piecetable3_test_fail_root_init = 0;
+U32 piecetable3_test_skip_doc_check = 0;
 #endif
-
-static bool store_round(U64 size, U64* out) {
-    if (size < pe::ecs_arena_min()) size = pe::ecs_arena_min();
-    U64 align = pe::ecs_arena_min();
-    if (size > ~0ull - (align - 1u)) return false;
-    *out = pe::ecs_arena_align(size, align);
-    return true;
-}
 
 static ArcState* state_map() {
     void* ptr = MAP_FAILED;
@@ -35,32 +34,39 @@ static void state_unmap(ArcState* state) {
     munmap(state, 4096);
 }
 
-ArcState* arc_state_create() {
-    return arc_state_create_cap(pe::ecs_arena_min());
-}
-
-ArcState* arc_state_create_cap(U64 cap) {
+static ArcState* state_create(U64 size, U64 extent) {
     ArcState* state = state_map();
     if (state == nullptr) return nullptr;
-    U64 rounded = 0;
-    if (!store_round(cap, &rounded) || pe::ecs_arena_create(&state->bytes, rounded) != pe::Status::Ok) {
+    if (!text_store_probe_alloc(size) || pe::ecs_arena_create(&state->bytes, size) != pe::Status::Ok) {
         state_unmap(state);
         return nullptr;
     }
     state->bytes.used = state->bytes.cap;
     state->size = state->bytes.cap;
+    state->extent = extent;
+    if (!text_store_commit_pages(state->bytes.ptr, 0, state->size)) {
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
 #if defined(TEXTDOC_DEBUG_SLOW)
-    if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = true;
+    if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = 2;
 #endif
-    if (pe::ecs_arena_create(&state->recs, sizeof(TextRec) * 8u) != pe::Status::Ok) {
+    if (!text_store_probe_alloc(text_rec_default_extent()) || pe::ecs_arena_create(&state->recs, text_rec_default_extent()) != pe::Status::Ok) {
 #if defined(TEXTDOC_DEBUG_SLOW)
-        pe::ecs_test_fail_map = false;
+        pe::ecs_test_fail_map = 0;
 #endif
         pe::ecs_arena_destroy(&state->bytes);
         state_unmap(state);
         return nullptr;
     }
     state->recs.used = state->recs.cap;
+    if (!text_store_commit_pages(state->recs.ptr, 0, state->recs.cap)) {
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
 #if defined(TEXTDOC_DEBUG_SLOW)
     if (piecetable3_test_fail_table_init != 0) state->size = 0;
 #endif
@@ -70,13 +76,72 @@ ArcState* arc_state_create_cap(U64 cap) {
         state_unmap(state);
         return nullptr;
     }
+    if (!text_store_probe_alloc(text_doc_default_extent()) || pe::ecs_arena_create(&state->docs, text_doc_default_extent()) != pe::Status::Ok) {
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
+    state->docs.used = state->docs.cap;
+    if (!text_store_commit_pages(state->docs.ptr, 0, state->docs.cap)) {
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
+    if (!text_doc_table_init(&state->doc_table, &state->docs)) {
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
+    if (!text_store_probe_alloc(text_doc_root_default_extent()) || pe::ecs_arena_create(&state->roots, text_doc_root_default_extent()) != pe::Status::Ok) {
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
+    state->roots.used = state->roots.cap;
+    if (!text_store_commit_pages(state->roots.ptr, 0, state->roots.cap)) {
+        pe::ecs_arena_destroy(&state->roots);
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
+    if (!text_doc_root_table_init(&state->root_table, &state->roots)) {
+        pe::ecs_arena_destroy(&state->roots);
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
     text_rec_debug_check(state, "after");
+    text_doc_debug_check(state, "after");
     return state;
+}
+
+ArcState* arc_state_create() {
+    return state_create(pe::ecs_arena_min(), text_store_default_extent());
+}
+
+ArcState* arc_state_create_cap(U64 cap) {
+    U64 rounded = 0;
+    if (!text_store_round(cap, &rounded)) return nullptr;
+    return state_create(rounded, rounded);
 }
 
 void arc_state_destroy(ArcState* state) {
     if (state == nullptr) return;
     text_rec_debug_check(state, "before");
+    text_doc_debug_check(state, "before");
+    pe::ecs_arena_destroy(&state->roots);
+    pe::ecs_arena_destroy(&state->docs);
     pe::ecs_arena_destroy(&state->recs);
     pe::ecs_arena_destroy(&state->bytes);
     state_unmap(state);

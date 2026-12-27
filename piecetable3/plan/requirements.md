@@ -164,6 +164,36 @@ That rewrite is local to the cut character. It is not an open-time conversion of
 - The sum of piece `unit_len` values equals the document UTF-16 length.
 - The original open piece keeps the decoded wire bytes for the life of that version.
 
+## Text store pages and the wild block
+
+The text store size is a multiple of 4096 bytes.
+
+The document store is created with one extent. The extent is the growth module. The default extent is 64 MB. `arc_state_create_cap` declares the extent. Growth adds whole extents. Growth does not double the store size. Growth is not capped at one extent.
+
+A truncate request that is not a multiple of 4096 rounds to the next 4096-byte page. Shrink happens only on those 4096-byte page boundaries. A forced grow then adds whole extents until the store covers that rounded size.
+
+The rightmost record is the wild block. The wild block always exists. Its size is never zero. Allocation takes bytes from the wild block and leaves a non-zero wild remainder. If a request would consume the whole wild block, automatic allocation grows the store in extents first so a non-zero wild remains.
+
+The document store and the AVL record table use ECS arenas backed by a Linux memfd. Each arena sizes that memfd with `ftruncate` and maps it with `mmap` `MAP_SHARED`. Arena create and grow commit the new pages so the operating system can refuse the allocation when RAM is not available without swap.
+
+Automatic allocation and forced allocation both test whether the memory can be provided before asking the operating system to grow the store. The checks cover the rounded extent target, the wild block, available RAM, and a probe allocation that uses the same memfd and mmap path and commits pages. If any check fails, the allocation fails and the store stays unchanged. A huge growth may fail. The probe lets the operating system refuse the allocation when RAM is not available without swap.
+
+Growth extends the existing wild block. Growth does not create a new wild block. The wild record keeps its identity, and its size grows by the added bytes.
+
+AVL records stay in fixed slots. They are not relocatable. Records are fixed size, so table fragmentation is not a concern. The record table grows and is not required to shrink. The default AVL table extent is 4K. The table starts at one extent and grows by whole 4K extents. Table growth does not double.
+
+## Text documents and version roots
+
+`TextDocTable` identifies text documents by `TextDocId`. A `TextDocId` stores a generation and the slot of a `TextDocRootRec`. `TextDocRootRec` stores the offset of the current root in `TextDocRootTable`, the generation, and the number of versions.
+
+The root contains everything required to access one document version and is managed by a private API. A root stores the version, the generation, and a circular doubly linked list of the previous version roots.
+
+`TextDocTable` and `TextDocRootTable` each use their own arena. Both tables use a 4K extent. Both tables use a classical pool: an unused record sits on a free list, and a used record holds the live fields.
+
+Generation 0 is reserved as an invalid id. Slot 0 stays free and is never added to the free list. A free root is tagged by version 0, because LSP version 0 does not exist. The root record size is a power of two so later fields can be added in place.
+
+`TextDocTable` and `TextDocRootTable` each have invariant checks. The checks cover arena geometry, reserved slot 0, live and free record fields, free-list membership, generation, version circles, and used/free counts. A live document version count equals the number of roots in its circle, the document version equals the pointed root version, and walking exactly that many previous roots returns to the current root. A combined check also requires every live root to belong to exactly one document. `TEXTDOC_DEBUG_SLOW` runs the combined check on public entry and exit.
+
 ## Non-goals for this first version
 
 - Replacing the running `textdoc/` server
