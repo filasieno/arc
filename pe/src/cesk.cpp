@@ -15,7 +15,7 @@ static constexpr U32 cesk_store_none = 0xffffffffu;
 using Kernel = Void (*)(Cesk* machine, IrStmtId pc) noexcept;
 
 struct JobLists {
-    IrStmtList ids[static_cast<U32>(StmtOp::Count)];
+    IrStmtList* ids[static_cast<U32>(StmtOp::Count)];
 };
 
 struct AtomJobs {
@@ -64,7 +64,7 @@ struct MachineExt {
     EnvBind* env_binds;
     U32 env_live_cap;
     U32 kont_peak;
-    IdMap buf_desc;
+    IdMap* buf_desc;
     U32 buf_desc_n;
 };
 
@@ -305,13 +305,13 @@ static Cell remap_frame_cell(const PieceAddr* old_base, const PieceAddr* new_bas
 static PieceAddr buf_desc_at(const Cesk* m, IrBufId buf) noexcept {
     PieceAddr desc{};
     const MachineExt* ext = ext_of(const_cast<Cesk*>(m));
-    if (id_map_ready(&ext->buf_desc)) ir_buf_map_get(&ext->buf_desc, buf, &desc);
+    if (id_map_ready(ext->buf_desc)) ir_buf_map_get(ext->buf_desc, buf, &desc);
     return desc;
 }
 
 static Void set_buf_desc(Cesk* m, IrBufId buf, PieceAddr desc) noexcept {
     MachineExt* ext = ext_of(m);
-    if (id_map_ready(&ext->buf_desc)) ir_buf_map_set(&ext->buf_desc, buf, &desc);
+    if (id_map_ready(ext->buf_desc)) ir_buf_map_set(ext->buf_desc, buf, &desc);
 }
 
 static Status compact_store(Cesk* m) noexcept {
@@ -1231,7 +1231,8 @@ static Status init_buffers(Cesk* m) noexcept {
     MachineExt* ext = ext_of(m);
     ext->buf_desc_n = 0;
     for (IrBufId walk = ir_buf_first(m->program); !ir_buf_none(walk); walk = ir_next_buf(m->program, walk)) ext->buf_desc_n += 1u;
-    if (ir_buf_map_init(&ext->buf_desc, m->program, sizeof(PieceAddr)) != Status::Ok) return Status::Full;
+    ext->buf_desc = id_map_alloc(m->arena);
+    if (ext->buf_desc == nullptr || ir_buf_map_init(ext->buf_desc, m->program, sizeof(PieceAddr)) != Status::Ok) return Status::Full;
     for (IrBufId buf = ir_buf_first(m->program); !ir_buf_none(buf); buf = ir_next_buf(m->program, buf)) {
         PieceAddr desc = piece_store_end(ext->store, m->store_root);
         Value base{-1, static_cast<U8>(ValKind::BufDesc)};
@@ -1411,13 +1412,14 @@ static Void kernel_halt(Cesk* m, IrStmtId pc) noexcept {
 static Status cesk_jobs_init(const Program* program, JobLists* jobs) noexcept {
     if (program == nullptr || jobs == nullptr) return Status::BadArg;
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        if (ir_stmt_list_init(&jobs->ids[k], program) != Status::Ok) return Status::Full;
+        jobs->ids[k] = ir_stmt_list_alloc(program_arena(program));
+        if (jobs->ids[k] == nullptr || ir_stmt_list_init(jobs->ids[k], program) != Status::Ok) return Status::Full;
     }
     return Status::Ok;
 }
 
 static Void classify(Cesk* m, JobLists* jobs) noexcept {
-    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) ir_stmt_list_clear(&jobs->ids[k]);
+    for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) ir_stmt_list_clear(jobs->ids[k]);
     if (m->halted || m->status != Status::Ok) return;
     if (!ir_stmt_live(m->program, m->pc)) {
         m->status = Status::Runtime;
@@ -1428,7 +1430,7 @@ static Void classify(Cesk* m, JobLists* jobs) noexcept {
         m->status = Status::Runtime;
         return;
     }
-    if (ir_stmt_list_push(&jobs->ids[op], m->pc) != Status::Ok) m->status = Status::Full;
+    if (ir_stmt_list_push(jobs->ids[op], m->pc) != Status::Ok) m->status = Status::Full;
 }
 
 static Status cesk_init(Cesk* m, MachineExt* ext, const Program* program, Arena* arena, const Value* args, U32 argc, const Bind* binds, U32 bind_count) noexcept {
@@ -1512,7 +1514,7 @@ static Status cesk_step(Void* raw, Bool* done) noexcept {
     classify(m, run->jobs);
     if (m->status != Status::Ok) return m->status;
     for (U32 k = 0; k < static_cast<U32>(StmtOp::Count); ++k) {
-        for (IrStmtId pc = ir_stmt_list_first(&run->jobs->ids[k]); !ir_stmt_none(pc); pc = ir_stmt_list_next(&run->jobs->ids[k], pc)) {
+        for (IrStmtId pc = ir_stmt_list_first(run->jobs->ids[k]); !ir_stmt_none(pc); pc = ir_stmt_list_next(run->jobs->ids[k], pc)) {
             run->kernels[k](m, pc);
         }
     }

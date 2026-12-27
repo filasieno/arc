@@ -197,15 +197,15 @@ Bool scope_name_class(ArcState* st, ScopeId scope, SymId name, AstClassId* cls) 
 }
 
 static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, ParseError* error) noexcept {
-    IdBitSet seen{};
-    AstStmtList stack{};
-    if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
+    IdBitSet* seen = id_bitset_alloc(ast_arena(ast));
+    AstStmtList* stack = ast_stmt_list_alloc(ast_arena(ast));
+    if (ast_stmt_bits_init(seen, ast) != Status::Ok || ast_stmt_list_init(stack, ast) != Status::Ok) return Status::Full;
     if (ast_stmt_live(ast, entry)) {
-        ast_stmt_bits_mark(&seen, entry);
-        if (ast_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
+        ast_stmt_bits_mark(seen, entry);
+        if (ast_stmt_list_push(stack, entry) != Status::Ok) return Status::Full;
     }
-    while (!ast_stmt_list_empty(&stack)) {
-        AstStmtId pc = ast_stmt_list_pop(&stack);
+    while (!ast_stmt_list_empty(stack)) {
+        AstStmtId pc = ast_stmt_list_pop(stack);
         if (!ast_stmt_live(ast, pc)) continue;
         U8 op = ast_stmt_op(ast, pc);
         if (op == static_cast<U8>(AstStmtOp::Label)) {
@@ -229,9 +229,9 @@ static Status declare_unit_locals(Ast* ast, AstStmtId entry, ScopeId scope, Pars
         if (!ast_stmt_none(ast_stmt_next(ast, pc))) edges[edge_n++] = ast_stmt_next(ast, pc);
         for (U32 e = 0; e < edge_n; ++e) {
             AstStmtId next = edges[e];
-            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(&seen, next)) continue;
-            ast_stmt_bits_mark(&seen, next);
-            if (ast_stmt_list_push(&stack, next) != Status::Ok) return Status::Full;
+            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(seen, next)) continue;
+            ast_stmt_bits_mark(seen, next);
+            if (ast_stmt_list_push(stack, next) != Status::Ok) return Status::Full;
         }
         if (op == static_cast<U8>(AstStmtOp::Br)) {
             if (!sym_none(ast_stmt_sym(ast, pc)) && add_ref(ast_names(ast), scope, ast_stmt_sym(ast, pc), NameNs::Label) != Status::Ok) return Status::Full;
@@ -269,15 +269,15 @@ static Status add_expr_ref(Ast* ast, ScopeId scope, AstExprId expr) noexcept {
 }
 
 static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexcept {
-    IdBitSet seen{};
-    AstStmtList stack{};
-    if (ast_stmt_bits_init(&seen, ast) != Status::Ok || ast_stmt_list_init(&stack, ast) != Status::Ok) return Status::Full;
+    IdBitSet* seen = id_bitset_alloc(ast_arena(ast));
+    AstStmtList* stack = ast_stmt_list_alloc(ast_arena(ast));
+    if (ast_stmt_bits_init(seen, ast) != Status::Ok || ast_stmt_list_init(stack, ast) != Status::Ok) return Status::Full;
     if (ast_stmt_live(ast, entry)) {
-        ast_stmt_bits_mark(&seen, entry);
-        if (ast_stmt_list_push(&stack, entry) != Status::Ok) return Status::Full;
+        ast_stmt_bits_mark(seen, entry);
+        if (ast_stmt_list_push(stack, entry) != Status::Ok) return Status::Full;
     }
-    while (!ast_stmt_list_empty(&stack)) {
-        AstStmtId pc = ast_stmt_list_pop(&stack);
+    while (!ast_stmt_list_empty(stack)) {
+        AstStmtId pc = ast_stmt_list_pop(stack);
         if (!ast_stmt_live(ast, pc)) continue;
         U8 op = ast_stmt_op(ast, pc);
         if (op == static_cast<U8>(AstStmtOp::If) || op == static_cast<U8>(AstStmtOp::Br)) {
@@ -327,9 +327,9 @@ static Status collect_unit_refs(Ast* ast, AstStmtId entry, ScopeId scope) noexce
         if (!ast_stmt_none(ast_stmt_next(ast, pc))) edges[edge_n++] = ast_stmt_next(ast, pc);
         for (U32 e = 0; e < edge_n; ++e) {
             AstStmtId next = edges[e];
-            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(&seen, next)) continue;
-            ast_stmt_bits_mark(&seen, next);
-            if (ast_stmt_list_push(&stack, next) != Status::Ok) return Status::Full;
+            if (!ast_stmt_live(ast, next) || ast_stmt_bits_marked(seen, next)) continue;
+            ast_stmt_bits_mark(seen, next);
+            if (ast_stmt_list_push(stack, next) != Status::Ok) return Status::Full;
         }
     }
     return Status::Ok;

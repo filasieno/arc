@@ -196,25 +196,31 @@ SymId sym_next(const SymTab* tab, SymId id) noexcept {
     return tab->id[dense + 1u];
 }
 
-Status sym_col_init(U8** col, Arena* arena, const SymTab* tab) noexcept {
-    if (col == nullptr || arena == nullptr || tab == nullptr) return Status::BadArg;
+SymCol* sym_col_alloc(Arena* arena, const SymTab* tab) noexcept {
+    if (arena == nullptr || tab == nullptr) return nullptr;
+    SymCol* col = static_cast<SymCol*>(arena_alloc(arena, sizeof(SymCol), alignof(SymCol)));
+    if (col == nullptr) return nullptr;
     U32 n = tab->sym_count + 1u;
     U8* out = static_cast<U8*>(arena_alloc(arena, n, 1));
-    if (out == nullptr) return Status::Full;
-    *col = out;
-    return Status::Ok;
+    if (out == nullptr) return nullptr;
+    col->tab = tab;
+    col->bytes = out;
+    col->count = n;
+    return col;
 }
 
-U8 sym_col_get(const SymTab* tab, const U8* col, SymId id) noexcept {
-    U32 dense = sym_index(tab, id);
-    if (col == nullptr || dense == id_none()) return 0;
-    return col[dense];
+U8 sym_col_get(const SymCol* col, SymId id) noexcept {
+    if (col == nullptr || col->tab == nullptr || col->bytes == nullptr) return 0;
+    U32 dense = sym_index(col->tab, id);
+    if (dense == id_none() || dense >= col->count) return 0;
+    return col->bytes[dense];
 }
 
-Void sym_col_set(const SymTab* tab, U8* col, SymId id, U8 value) noexcept {
-    U32 dense = sym_index(tab, id);
-    if (col == nullptr || dense == id_none()) return;
-    col[dense] = value;
+Void sym_col_set(SymCol* col, SymId id, U8 value) noexcept {
+    if (col == nullptr || col->tab == nullptr || col->bytes == nullptr) return;
+    U32 dense = sym_index(col->tab, id);
+    if (dense == id_none() || dense >= col->count) return;
+    col->bytes[dense] = value;
 }
 
 } // namespace pe

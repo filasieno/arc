@@ -190,28 +190,28 @@ static Status print_args(Printer* printer, const Program* program, IrStmtId stmt
 static Status print_stmt(Printer* printer, const Program* program, IrStmtId pc, IrSpriteId sprite) noexcept;
 
 static Status print_chain(Printer* printer, const Program* program, IrStmtId pc, IrSpriteId sprite) noexcept {
-    IdBitSet seen{};
-    IrStmtList work{};
-    if (ir_stmt_bits_init(&seen, program) != Status::Ok) return Status::Full;
-    if (ir_stmt_list_init(&work, program) != Status::Ok) return Status::Full;
-    if (!ir_stmt_none(pc) && ir_stmt_list_push(&work, pc) != Status::Ok) return Status::Full;
-    while (!ir_stmt_list_empty(&work)) {
-        pc = ir_stmt_list_pop(&work);
+    IdBitSet* seen = id_bitset_alloc(printer->arena);
+    IrStmtList* work = ir_stmt_list_alloc(printer->arena);
+    if (ir_stmt_bits_init(seen, program) != Status::Ok) return Status::Full;
+    if (ir_stmt_list_init(work, program) != Status::Ok) return Status::Full;
+    if (!ir_stmt_none(pc) && ir_stmt_list_push(work, pc) != Status::Ok) return Status::Full;
+    while (!ir_stmt_list_empty(work)) {
+        pc = ir_stmt_list_pop(work);
         U32 guard = 0;
-        while (!ir_stmt_none(pc) && ir_stmt_live(program, pc) && !ir_stmt_bits_marked(&seen, pc) && guard++ < 1000000u) {
-            ir_stmt_bits_mark(&seen, pc);
+        while (!ir_stmt_none(pc) && ir_stmt_live(program, pc) && !ir_stmt_bits_marked(seen, pc) && guard++ < 1000000u) {
+            ir_stmt_bits_mark(seen, pc);
             Status st = print_stmt(printer, program, pc, sprite);
             if (st != Status::Ok) return st;
             U8 op = ir_stmt_op(program, pc);
-            if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_bits_marked(&seen, ir_stmt_b_stmt(program, pc))) {
-                if (ir_stmt_list_push(&work, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+            if (op == static_cast<U8>(StmtOp::Jmp) && ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_bits_marked(seen, ir_stmt_b_stmt(program, pc))) {
+                if (ir_stmt_list_push(work, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
             }
             if (op == static_cast<U8>(StmtOp::Br)) {
-                if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc)) && !ir_stmt_bits_marked(&seen, ir_stmt_c_stmt(program, pc))) {
-                    if (ir_stmt_list_push(&work, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_live(program, ir_stmt_c_stmt(program, pc)) && !ir_stmt_bits_marked(seen, ir_stmt_c_stmt(program, pc))) {
+                    if (ir_stmt_list_push(work, ir_stmt_c_stmt(program, pc)) != Status::Ok) return Status::Full;
                 }
-                if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_bits_marked(&seen, ir_stmt_b_stmt(program, pc))) {
-                    if (ir_stmt_list_push(&work, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
+                if (ir_stmt_live(program, ir_stmt_b_stmt(program, pc)) && !ir_stmt_bits_marked(seen, ir_stmt_b_stmt(program, pc))) {
+                    if (ir_stmt_list_push(work, ir_stmt_b_stmt(program, pc)) != Status::Ok) return Status::Full;
                 }
             }
             if (op == static_cast<U8>(StmtOp::If) || op == static_cast<U8>(StmtOp::Tail) || op == static_cast<U8>(StmtOp::TailFrame) || op == static_cast<U8>(StmtOp::Return) || op == static_cast<U8>(StmtOp::Halt) || op == static_cast<U8>(StmtOp::Jmp) || op == static_cast<U8>(StmtOp::Br)) break;

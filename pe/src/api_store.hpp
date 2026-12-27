@@ -26,7 +26,7 @@ struct ArcState {
     Program residual;
     Cesk cesk;
     Printer printer;
-    U8* name_bt;
+    SymCol* name_bt;
     U8* slot_div;
     U8* stmt_div;
     U8* param_div;
