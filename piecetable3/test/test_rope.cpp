@@ -370,6 +370,59 @@ TEST(TextRopeEdit, UpdateReplacesRangeWithRecordSlice) {
     text_document_system_shutdown(&sys);
 }
 
+TEST(TextRopeEdit, InsertAtStartAndEnd) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    TextRopeId id = text_system_rope_create(&sys);
+    ASSERT_TRUE(text_system_rope_insert(&sys, id, 0, rope_rec(&sys, "bc", 2)));
+    ASSERT_TRUE(text_system_rope_insert(&sys, id, 0, rope_rec(&sys, "a", 1)));
+    ASSERT_TRUE(text_system_rope_insert(&sys, id, 3, rope_rec(&sys, "d", 1)));
+    char buf[8];
+    ASSERT_EQ(text_system_rope_read(&sys, id, 0, buf, 4), 4u);
+    EXPECT_EQ(memcmp(buf, "abcd", 4), 0);
+    check_rope(&sys, id);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(TextRopeEdit, DeletePrefixAndSuffixOfOneSlice) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    TextRopeId id = text_system_rope_from_rec(&sys, rope_rec(&sys, "abcdef", 6));
+    ASSERT_TRUE(text_system_rope_delete(&sys, id, 0, 2));
+    ASSERT_TRUE(text_system_rope_delete(&sys, id, 2, 2));
+    char buf[4];
+    ASSERT_EQ(text_system_rope_read(&sys, id, 0, buf, 2), 2u);
+    EXPECT_EQ(memcmp(buf, "cd", 2), 0);
+    check_rope(&sys, id);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(TextRopeEdit, UpdateSpanCutsLimitsThenInsertsOnce) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    TextRopeId id = rope_from_leaves(&sys, "ABCDEFGHIJ");
+    ASSERT_TRUE(text_system_rope_update(&sys, id, 2, 6, rope_rec(&sys, "xy", 2)));
+    char buf[8];
+    ASSERT_EQ(text_system_rope_units(&sys, id), 6u);
+    ASSERT_EQ(text_system_rope_read(&sys, id, 0, buf, 6), 6u);
+    EXPECT_EQ(memcmp(buf, "ABxyIJ", 6), 0);
+    check_rope(&sys, id);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(TextRopeEdit, UpdateWithEmptyRecordDeletesRange) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    TextRopeId id = text_system_rope_from_rec(&sys, rope_rec(&sys, "abcdef", 6));
+    TextRecId none = text_rec_none();
+    ASSERT_TRUE(text_system_rope_update(&sys, id, 2, 2, none));
+    char buf[8];
+    ASSERT_EQ(text_system_rope_read(&sys, id, 0, buf, 4), 4u);
+    EXPECT_EQ(memcmp(buf, "abef", 4), 0);
+    check_rope(&sys, id);
+    text_document_system_shutdown(&sys);
+}
+
 TEST(TextRopeEdit, DeleteSpanCrossesLeavesAndInternalNodes) {
     TextDocumentSystem sys;
     ASSERT_TRUE(text_document_system_boot(&sys));
