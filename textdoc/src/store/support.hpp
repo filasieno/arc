@@ -6,10 +6,10 @@ namespace textdoc {
 
 Store* S(ArcState* state);
 Arena* temp_arena(Store* store);
-void set_u32(U8* p, U32 v);
-U32 get_u32(const U8* p);
-void set_u64(U8* p, U64 v);
-U64 get_u64(const U8* p);
+inline void set_u32(U8* p, U32 v) { __builtin_memcpy(p, &v, 4); }
+inline U32 get_u32(const U8* p) { U32 v; __builtin_memcpy(&v, p, 4); return v; }
+inline void set_u64(U8* p, U64 v) { __builtin_memcpy(p, &v, 8); }
+inline U64 get_u64(const U8* p) { U64 v; __builtin_memcpy(&v, p, 8); return v; }
 U8* node_bytes(Store* store, NodeId id);
 void ensure_node_gc(Store* store, U32 cap);
 void shade_node(Store* store, NodeId id);

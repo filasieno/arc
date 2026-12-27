@@ -1,4 +1,4 @@
-#include "textdoc/types.hpp"
+#include "textdoc/utf8.hpp"
 
 namespace textdoc {
 
@@ -74,13 +74,20 @@ U64 utf8_decode_replace(const U8* in, U64 n, U8* out, U64 cap) {
     return o;
 }
 
-U64 utf16_units(const U8* s, U64 n) {
-    U64 units = 0;
-    U64 i = 0;
-    while (i < n && s[i] < 0x80) {
-        units++;
-        i++;
+static U64 ascii_prefix(const U8* s, U64 n, U64 i) {
+    while (i + 8 <= n) {
+        U64 word = 0;
+        __builtin_memcpy(&word, s + i, 8);
+        if (word & 0x8080808080808080ull) break;
+        i += 8;
     }
+    while (i < n && s[i] < 0x80) i++;
+    return i;
+}
+
+U64 utf16_units(const U8* s, U64 n) {
+    U64 i = ascii_prefix(s, n, 0);
+    U64 units = i;
     while (i < n) {
         U8 c = s[i];
         U32 len = 1;
@@ -108,13 +115,6 @@ U64 utf16_units(const U8* s, U64 n) {
 
 U8 utf8_is_wtf8_surrogate(const U8* s, U64 i, U64 n) {
     return i + 2 < n && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && (s[i + 2] & 0xC0) == 0x80;
-}
-
-U32 utf8_seq_len(U8 c) {
-    if (c >= 0xF0) return 4;
-    if (c >= 0xE0) return 3;
-    if (c >= 0xC0) return 2;
-    return 1;
 }
 
 U32 utf8_unit_width(const U8* s, U64 i, U64 n) {
@@ -146,12 +146,10 @@ U64 encoding_units(Encoding encoding, const U8* s, U64 n) {
 }
 
 U64 utf16_to_byte(const U8* s, U64 n, U64 units) {
-    U64 seen = 0;
     U64 i = 0;
-    while (i < n && seen < units && s[i] < 0x80) {
-        seen++;
-        i++;
-    }
+    U64 ascii_cap = units < n ? units : n;
+    i = ascii_prefix(s, ascii_cap, 0);
+    U64 seen = i;
     while (i < n && seen < units) {
         U8 c = s[i];
         U32 len = 1;

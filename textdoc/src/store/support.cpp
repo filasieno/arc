@@ -16,13 +16,6 @@ Store* S(ArcState* state) { return arc_state_store(state); }
 
 Arena* temp_arena(Store* store) { return arc_state_scratch(store->state); }
 
-void set_u32(U8* p, U32 v) { memcpy(p, &v, 4); }
-
-U32 get_u32(const U8* p) { U32 v; memcpy(&v, p, 4); return v; }
-
-void set_u64(U8* p, U64 v) { memcpy(p, &v, 8); }
-
-U64 get_u64(const U8* p) { U64 v; memcpy(&v, p, 8); return v; }
 
 U8* node_bytes(Store* store, NodeId id) { return store->nodes[id.v].bytes; }
 

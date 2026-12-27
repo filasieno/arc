@@ -12,16 +12,17 @@ namespace textdoc {
 static constexpr U32 kPieceBytesAt = 496;
 
 static U64 piece_slot_units(const U8* slot) {
-    if (slot[0] == 0x80) return get_u32(slot + 12);
-    return get_u32(slot + 13);
+    return get_u32(slot + 13 - (slot[0] >> 7));
 }
 
 static U64 piece_slot_bytes(Store* store, const U8* slot) {
-    if (slot[0] == 0x80) return slot[1];
     U32 start = get_u32(slot + 5);
     U32 end = get_u32(slot + 9);
+    U64 record_bytes = end >= start ? end - start : 0;
+    U64 inline_bytes = slot[1];
+    U64 inline_mask = 0ull - (U64)(slot[0] >> 7);
     (void)store;
-    return end >= start ? end - start : 0;
+    return (inline_bytes & inline_mask) | (record_bytes & ~inline_mask);
 }
 
 static U32 piece_node_count(const U8* n) {
@@ -218,12 +219,14 @@ static void piece_seek_units(Store* store, NodeId root, U64 offset, Path* path, 
             U64 seen = 0;
             U64 local_off = offset > base ? offset - base : 0;
             U32 i = 0;
-            U64 unit_len = 0;
-            for (; i < n[1]; i++) {
-                unit_len = piece_slot_units(n + 16 + i * 32);
-                if (i + 1 == n[1] || local_off < seen + unit_len) break;
-                seen += unit_len;
+            U64 unit_len = n[1] ? piece_slot_units(n + 16) : 0;
+            for (U32 k = 0; k + 1 < n[1]; k++) {
+                U64 len = piece_slot_units(n + 16 + k * 32);
+                U64 mask = 0ull - (U64)(local_off >= seen + len);
+                seen += len & mask;
+                i += (U32)(mask & 1u);
             }
+            if (n[1]) unit_len = piece_slot_units(n + 16 + i * 32);
             *leaf_index = i;
             *local = local_off > seen ? local_off - seen : 0;
             if (*local > unit_len) *local = unit_len;
@@ -235,10 +238,11 @@ static void piece_seek_units(Store* store, NodeId root, U64 offset, Path* path, 
         U64 seen = 0;
         U64 local_off = offset > base ? offset - base : 0;
         U32 child = 0;
-        for (; child < n[1]; child++) {
-            U64 sum = get_u64(n + 16 + child * 12 + 4);
-            if (child + 1 == n[1] || local_off < seen + sum) break;
-            seen += sum;
+        for (U32 k = 0; k + 1 < n[1]; k++) {
+            U64 sum = get_u64(n + 16 + k * 12 + 4);
+            U64 mask = 0ull - (U64)(local_off >= seen + sum);
+            seen += sum & mask;
+            child += (U32)(mask & 1u);
         }
         path->frames[path->depth].child = child;
         cur = NodeId{get_u32(n + 16 + child * 12)};
