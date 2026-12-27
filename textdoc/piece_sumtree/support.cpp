@@ -324,7 +324,37 @@ U32 buf_alloc(Store* store, TextDocId doc, const U8* data, U64 bytes, Version ve
     buf->version = version;
     buf->doc = doc;
     fill_line_starts(store, buf);
+    buf->indexed = 1;
     return id;
+}
+
+U32 buf_alloc_empty(Store* store, TextDocId doc, U64 bytes, Version version) {
+    if (store->buf_count == store->buf_cap) {
+        U32 cap = store->buf_cap ? store->buf_cap * 2 : 32;
+        TextBuf* next = (TextBuf*)arena_alloc(store->arena, sizeof(TextBuf) * cap, 16);
+        if (store->bufs) memcpy(next, store->bufs, sizeof(TextBuf) * store->buf_count);
+        store->bufs = next;
+        store->buf_cap = cap;
+    }
+    U32 id = store->buf_count++;
+    TextBuf* buf = &store->bufs[id];
+    memset(buf, 0, sizeof(TextBuf));
+    buf->data = (U8*)arena_alloc(store->arena, bytes ? bytes : 1, 1);
+    if (bytes) memset(buf->data, 0, bytes);
+    buf->bytes = bytes;
+    buf->refs = 1;
+    buf->version = version;
+    buf->doc = doc;
+    buf->indexed = 0;
+    return id;
+}
+
+void buf_index(Store* store, U32 id) {
+    if (id >= store->buf_count) return;
+    TextBuf* buf = &store->bufs[id];
+    if (buf->indexed) return;
+    fill_line_starts(store, buf);
+    buf->indexed = 1;
 }
 
 void buf_retain(Store* store, U32 id) {

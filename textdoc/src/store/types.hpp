@@ -139,6 +139,10 @@ struct Store {
     U32 root_count;
     U32 root_cap;
     Root* root_free;
+    U8** piece_data;
+    U64* piece_bytes;
+    U32 piece_count;
+    U32 piece_cap;
 };
 
 }

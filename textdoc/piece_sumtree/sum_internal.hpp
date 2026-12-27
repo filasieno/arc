@@ -33,6 +33,7 @@ struct TextBuf {
     U32 refs;
     Version version;
     TextDocId doc;
+    U8 indexed;
 };
 
 struct PageSlot {
@@ -146,6 +147,9 @@ DocVer* append_root(Store* store, Doc* doc);
 void clear_roots(Store* store, Doc* doc);
 bool doc_current_is_last(Doc* doc);
 U32 buf_alloc(Store* store, TextDocId doc, const U8* data, U64 bytes, Version version);
+U32 buf_alloc_empty(Store* store, TextDocId doc, U64 bytes, Version version);
+void buf_index(Store* store, U32 id);
+bool publish_from_buf(Store* store, Doc* doc, Version version, U32 buf);
 void buf_retain(Store* store, U32 id);
 void buf_release(Store* store, U32 id);
 const U8* buf_bytes(Store* store, U32 id, U64* bytes);

@@ -2,7 +2,10 @@
 #include "textdoc/store.hpp"
 #include "textdoc/invariants.hpp"
 
+#include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace textdoc {
 
@@ -94,6 +97,109 @@ bool store_open(ArcState* state, TextDocId id, Version version, Encoding encodin
     clear_roots(store, doc);
     store->report_count = 0;
     return publish_from_text(store, doc, version, src, n);
+}
+
+static void finish_tree_ver(Store* store, Doc* doc, DocVer* ver, Version version, NodeId root);
+
+static U32 seal_piece(Store* store, PieceId piece) {
+    if (piece.v >= store->buf_count) return 0xFFFFFFFFu;
+    TextBuf* buf = &store->bufs[piece.v];
+    if (!buf->data) return 0xFFFFFFFFu;
+    if (!utf8_needs_replace(buf->data, buf->bytes)) {
+        buf_index(store, piece.v);
+        return piece.v;
+    }
+    U8* decoded = (U8*)arena_alloc(temp_arena(store), buf->bytes * 3 + 4, 1);
+    U64 n = utf8_decode_replace(buf->data, buf->bytes, decoded, buf->bytes * 3 + 4);
+    return buf_alloc(store, buf->doc, decoded, n, buf->version);
+}
+
+PieceId store_piece_alloc(ArcState* state, TextDocId id, U64 bytes) {
+    if (bytes > kMaxDocBytes || bytes > 0xFFFFFFFFull) return PieceId{0xFFFFFFFFu};
+    Store* store = S(state);
+    return PieceId{buf_alloc_empty(store, id, bytes, Version{0})};
+}
+
+U8* store_piece_data(ArcState* state, PieceId piece, U64* bytes) {
+    Store* store = S(state);
+    if (piece.v >= store->buf_count) {
+        if (bytes) *bytes = 0;
+        return nullptr;
+    }
+    TextBuf* buf = &store->bufs[piece.v];
+    if (bytes) *bytes = buf->bytes;
+    return buf->data;
+}
+
+bool store_change_piece(ArcState* state, TextDocId id, Version version, Range range, PieceId piece) {
+    Store* store = S(state);
+    Doc* doc = find_doc(store, id);
+    if (!doc) return false;
+    U32 buf = seal_piece(store, piece);
+    if (buf == 0xFFFFFFFFu) return false;
+    TextBuf* held = &store->bufs[buf];
+    DocVer* ver = current(doc);
+    if (!ver) return false;
+    I64 start_u = clamp_offset_ver(store, ver, range.start);
+    I64 end_u = clamp_offset_ver(store, ver, range.end);
+    if (start_u > end_u) {
+        I64 tmp = start_u;
+        start_u = end_u;
+        end_u = tmp;
+    }
+    add_report(store, EditReport{range, (U64)(end_u - start_u), held->units, 0});
+    if ((U64)start_u == 0 && (U64)end_u == ver->units) return publish_from_buf(store, doc, version, buf);
+    if (ver->form != DocForm::Tree) return store_change_range(state, id, version, range, held->data, held->bytes);
+    store->write_version = version;
+    store->last_version = version;
+    store->write_gen++;
+    SumPiece added = make_buf_piece(store, buf, 0, (U32)held->bytes);
+    NodeId root = piece_replace_units(store, doc->id, ver->piece_root, (U64)start_u, (U64)end_u, &added, held->bytes ? 1 : 0);
+    if (store->persist) {
+        DocVer* out = append_root(store, doc);
+        memset(out, 0, sizeof(DocVer));
+        ver = out;
+    }
+    finish_tree_ver(store, doc, ver, version, root);
+    return true;
+}
+
+bool store_load_file(ArcState* state, TextDocId id, Version version, Encoding encoding, const char* path) {
+    if (!path || encoding != Encoding::Utf16) return false;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    struct stat st {};
+    if (fstat(fd, &st) != 0 || st.st_size < 0) {
+        close(fd);
+        return false;
+    }
+    U64 bytes = (U64)st.st_size;
+    if (bytes > kMaxDocBytes) {
+        close(fd);
+        return false;
+    }
+    if (!store_open(state, id, version, encoding, (const U8*)"", 0, 0)) {
+        close(fd);
+        return false;
+    }
+    PieceId piece = store_piece_alloc(state, id, bytes);
+    U64 cap = 0;
+    U8* data = store_piece_data(state, piece, &cap);
+    if (!data || cap != bytes) {
+        close(fd);
+        return false;
+    }
+    U64 got = 0;
+    while (got < bytes) {
+        ssize_t n = read(fd, data + got, bytes - got);
+        if (n <= 0) {
+            close(fd);
+            return false;
+        }
+        got += (U64)n;
+    }
+    close(fd);
+    return store_change_piece(state, id, version, Range{{0, 0}, {0, 0}}, piece);
 }
 
 bool store_change_full(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes) {
