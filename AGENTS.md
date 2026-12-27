@@ -23,7 +23,7 @@ Follow Data-Oriented Design. Access paths first. Process homogeneous tables. Do 
 
 ## Layout
 
-- Do not call `malloc` / `calloc` / `realloc` / `free`.
+- Do not call `malloc` / `calloc` / `realloc` / `free` in library code. Tests may use them.
 - Header style: one line per function declaration, and every struct before any routine.
 
 ## Data structure internals
