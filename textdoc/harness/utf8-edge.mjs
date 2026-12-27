@@ -79,6 +79,13 @@ const validCases = [
   { name: 'nul', text: 'a\u0000b' },
 ];
 
+const escapeCases = [
+  { name: 'json-escape-bmp', body: '{"op":"create","id":1,"version":0,"text":"a\\u20ACb"}' },
+  { name: 'json-escape-pair', body: '{"op":"create","id":1,"version":0,"text":"a\\uD83D\\uDE00b"}' },
+  { name: 'json-escape-lone-high', body: '{"op":"create","id":1,"version":0,"text":"a\\uD800b"}' },
+  { name: 'json-escape-lone-low', body: '{"op":"create","id":1,"version":0,"text":"a\\uDC00b"}' },
+];
+
 const invalidCases = [
   { name: 'lone-continuation', raw: Buffer.from([0x80]) },
   { name: 'invalid-ff', raw: Buffer.from([0xff]) },
@@ -162,6 +169,29 @@ async function runValid(oracle, ours, spec) {
   await queryBoth(oracle, ours, spec.name + ' after insert');
 }
 
+async function runEscape(oracle, ours, spec) {
+  const create = Buffer.from(spec.body, 'utf8');
+  const oracleCreate = await oracle.requestRaw(create);
+  const ourCreate = await ours.requestRaw(create);
+  if (JSON.stringify(oracleCreate) !== JSON.stringify(ourCreate)) {
+    throw new Error(spec.name + ' create mismatch ' + JSON.stringify({ oracleCreate, ourCreate }));
+  }
+  await queryBoth(oracle, ours, spec.name);
+  const text = (await oracle.request({ op: 'getText', id: 1 })).text ?? '';
+  const update = {
+    op: 'update',
+    id: 1,
+    version: 1,
+    changes: [{ text, range: { start: { line: 0, character: 1 }, end: { line: 0, character: 1 } } }],
+  };
+  const oracleUpdate = await oracle.request(update);
+  const ourUpdate = await ours.request(update);
+  if (JSON.stringify(oracleUpdate) !== JSON.stringify(ourUpdate)) {
+    throw new Error(spec.name + ' update mismatch ' + JSON.stringify({ oracleUpdate, ourUpdate }));
+  }
+  await queryBoth(oracle, ours, spec.name + ' after insert');
+}
+
 async function runInvalid(oracle, ours, spec) {
   const create = jsonWithRawText('{"op":"create","id":1,"version":0,"text":"', spec.raw, '"}');
   const oracleCreate = await oracle.requestRaw(create);
@@ -192,6 +222,15 @@ async function main() {
   for (const spec of validCases) {
     try {
       await runValid(oracle, ours, spec);
+      console.log('ok ' + spec.name);
+    } catch (err) {
+      failed++;
+      console.error('fail ' + spec.name + ': ' + err.message);
+    }
+  }
+  for (const spec of escapeCases) {
+    try {
+      await runEscape(oracle, ours, spec);
       console.log('ok ' + spec.name);
     } catch (err) {
       failed++;
