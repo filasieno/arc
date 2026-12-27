@@ -645,6 +645,51 @@ TEST(Coverage, CompactStepLeavesRightmostHoleUnmerged) {
     arc_state_destroy(state);
 }
 
+TEST(Coverage, FailedShrinkTruncateKeepsWildIdentity) {
+    reset_hooks();
+    ArcState* state = fresh();
+    TextRecId live = text_rec_alloc(state, 4096);
+    ASSERT_FALSE(text_rec_is_none(live));
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 8192));
+    TextRecId wild = text_rec_rightmost(state);
+    ASSERT_FALSE(text_rec_is_none(wild));
+    EXPECT_EQ(text_rec_off(state, wild), 4096u);
+    pe::ecs_test_fail_mremap = true;
+    pe::ecs_test_fail_remap_map = true;
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 4096));
+    reset_hooks();
+    EXPECT_EQ(textdoc_doc_store_size(state), 8192u);
+    EXPECT_EQ(state->bytes.cap, 8192u);
+    TextRecId again = text_rec_rightmost(state);
+    EXPECT_EQ(again.v, wild.v);
+    EXPECT_EQ(again.gen, wild.gen);
+    EXPECT_EQ(text_rec_size(state, wild), 4096u);
+    EXPECT_EQ(text_rec_size(state, live), 4096u);
+    arc_state_destroy(state);
+}
+
+TEST(Coverage, FailedAllocKeepsStoreSizeAndCap) {
+    reset_hooks();
+    ArcState* state = fresh();
+    while (state->table.slots < state->table.cap) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
+    }
+    TextRecId wild = text_rec_rightmost(state);
+    if (text_rec_refcount(state, wild) == 0) {
+        TextRecId rest = text_rec_alloc(state, text_rec_size(state, wild));
+        ASSERT_FALSE(text_rec_is_none(rest));
+    }
+    U64 size = textdoc_doc_store_size(state);
+    U64 cap = state->bytes.cap;
+    pe::ecs_test_fail_alloc = 1;
+    EXPECT_TRUE(text_rec_is_none(text_rec_alloc(state, 16)));
+    reset_hooks();
+    EXPECT_EQ(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(state->bytes.cap, cap);
+    arc_state_destroy(state);
+}
+
 TEST(Coverage, FailedShrinkTruncateKeepsSizeAndCap) {
     reset_hooks();
     ArcState* state = fresh();

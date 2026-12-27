@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 #include <string.h>
+#include <time.h>
 
 using namespace piecetable3;
 
@@ -93,6 +94,41 @@ TEST(DocStore, CreateCapRejectsUnroundableHugeSize) {
     ArcState* state = arc_state_create_cap(~0ull);
     EXPECT_EQ(state, nullptr);
     if (state != nullptr) arc_state_destroy(state);
+}
+
+TEST(DocStore, CreateHugeCapReturnsWithoutCommittingEveryPage) {
+    timespec start{};
+    timespec end{};
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    ArcState* state = arc_state_create_cap(1ull << 30);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    ASSERT_NE(state, nullptr);
+    double ms = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1000000.0;
+    EXPECT_LT(ms, 400.0);
+    EXPECT_EQ(textdoc_doc_store_size(state), 1ull << 30);
+    unsigned char last = 1;
+    EXPECT_EQ(textdoc_doc_store_read(state, (1ull << 30) - 1u, &last, 1), 1u);
+    EXPECT_EQ(last, 0);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateHugeGrowReturnsWithoutCommittingEveryPage) {
+    ArcState* state = fresh();
+    timespec start{};
+    timespec end{};
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    bool ok = textdoc_doc_store_truncate(state, 1ull << 30);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    ASSERT_TRUE(ok);
+    double ms = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1000000.0;
+    EXPECT_LT(ms, 400.0);
+    EXPECT_EQ(textdoc_doc_store_size(state), 1ull << 30);
+    unsigned char last = 1;
+    EXPECT_EQ(textdoc_doc_store_read(state, (1ull << 30) - 1u, &last, 1), 1u);
+    EXPECT_EQ(last, 0);
+    check_table(state);
+    arc_state_destroy(state);
 }
 
 TEST(DocStore, TruncateRejectsUnroundableHugeSize) {
