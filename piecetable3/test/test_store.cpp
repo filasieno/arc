@@ -1,13 +1,15 @@
 #include "piecetable3/state.hpp"
 #include "piecetable3/text_rec.hpp"
+#include "text_rec_store.hpp"
 
 #include <gtest/gtest.h>
 #include <string.h>
+#include <time.h>
 
 using namespace piecetable3;
 
 static ArcState* fresh() {
-    ArcState* state = arc_state_create_cap(4096);
+    ArcState* state = arc_state_create();
     EXPECT_NE(state, nullptr);
     return state;
 }
@@ -47,6 +49,40 @@ static bool walk_covers(ArcState* state) {
         id = text_rec_iter_next(state, id);
     }
     return off == textdoc_doc_store_size(state);
+}
+
+TEST(DocStore, ArenasUseMemfdMapping) {
+    ArcState* state = fresh();
+    EXPECT_GE(state->bytes.fd, 0);
+    EXPECT_GE(state->recs.fd, 0);
+    EXPECT_GE(state->docs.fd, 0);
+    EXPECT_GE(state->roots.fd, 0);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, CreateStartsAvlTableAt4KExtent) {
+    ArcState* state = fresh();
+    EXPECT_EQ(state->recs.cap, 4096u);
+    EXPECT_EQ(text_rec_table_cap(state), 4096u / sizeof(TextRec));
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AvlTableGrowsBy4KExtent) {
+    ArcState* state = fresh();
+    U32 cap = text_rec_table_cap(state);
+    while (state->table.slots < cap) {
+        TextRecId id = text_rec_alloc(state, 8);
+        ASSERT_FALSE(text_rec_is_none(id));
+    }
+    TextRecId extra = text_rec_alloc(state, 8);
+    ASSERT_FALSE(text_rec_is_none(extra));
+    EXPECT_EQ(state->recs.cap, 8192u);
+    EXPECT_EQ(text_rec_table_cap(state), 8192u / sizeof(TextRec));
+    EXPECT_GT(text_rec_table_cap(state), cap);
+    check_table(state);
+    arc_state_destroy(state);
 }
 
 TEST(DocStore, CreateStartsWithWildBlock) {
@@ -95,6 +131,72 @@ TEST(DocStore, CreateCapRejectsUnroundableHugeSize) {
     if (state != nullptr) arc_state_destroy(state);
 }
 
+TEST(DocStore, CreateHugeCapFailsWhenMemoryIsUnavailable) {
+    timespec start{};
+    timespec end{};
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    ArcState* state = arc_state_create_cap(1ull << 40);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    double ms = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1000000.0;
+    EXPECT_EQ(state, nullptr);
+    EXPECT_LT(ms, 400.0);
+    if (state != nullptr) arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateHugeGrowFailsAndKeepsStore) {
+    ArcState* state = fresh();
+    timespec start{};
+    timespec end{};
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    EXPECT_FALSE(textdoc_doc_store_truncate(state, 1ull << 40));
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    double ms = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1000000.0;
+    EXPECT_LT(ms, 400.0);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, DefaultCreateDeclares64MbExtent) {
+    ArcState* state = arc_state_create();
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    EXPECT_EQ(state->extent, 64ull * 1024ull * 1024ull);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateGrowAddsOneDefaultExtent) {
+    ArcState* state = fresh();
+    U64 extent = 64ull * 1024ull * 1024ull;
+    EXPECT_TRUE(textdoc_doc_store_truncate(state, extent + 4096u));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u + extent);
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 4096u + extent);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, CreateCapDeclaresExtentAndGrowsByThatModule) {
+    ArcState* state = arc_state_create_cap(8192);
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(textdoc_doc_store_size(state), 8192u);
+    EXPECT_EQ(state->extent, 8192u);
+    EXPECT_TRUE(textdoc_doc_store_truncate(state, 12288));
+    EXPECT_EQ(textdoc_doc_store_size(state), 16384u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateGrowAddsDeclaredExtent) {
+    ArcState* state = arc_state_create_cap(8192);
+    ASSERT_NE(state, nullptr);
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 4096));
+    EXPECT_TRUE(textdoc_doc_store_truncate(state, 8192));
+    EXPECT_EQ(textdoc_doc_store_size(state), 12288u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
 TEST(DocStore, TruncateRejectsUnroundableHugeSize) {
     ArcState* state = fresh();
     EXPECT_FALSE(textdoc_doc_store_truncate(state, ~0ull));
@@ -111,6 +213,24 @@ TEST(DocStore, WriteThenReadRoundTrip) {
     memset(out, 0, sizeof(out));
     EXPECT_EQ(textdoc_doc_store_read(state, 16, out, strlen(text)), strlen(text));
     EXPECT_STREQ(out, text);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(DocStore, TruncateGrowAfterShrinkZerosNewTail) {
+    ArcState* state = fresh();
+    char fill[16];
+    memset(fill, 'Z', sizeof(fill));
+    ASSERT_EQ(textdoc_doc_store_write(state, 4080, fill, 16), 16u);
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 4096));
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    char out[16];
+    memset(out, 1, sizeof(out));
+    EXPECT_EQ(textdoc_doc_store_read(state, 8192, out, 16), 16u);
+    char zero[16];
+    memset(zero, 0, sizeof(zero));
+    EXPECT_EQ(memcmp(out, zero, 16), 0);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -145,7 +265,8 @@ TEST(DocStore, TruncateShrinkFailsWhenLiveTailRemains) {
     U64 size = textdoc_doc_store_size(state);
     TextRecId a = text_rec_alloc(state, size);
     ASSERT_FALSE(text_rec_is_none(a));
-    ASSERT_TRUE(textdoc_doc_store_truncate(state, 9000));
+    ASSERT_GT(textdoc_doc_store_size(state), size);
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 12288));
     TextRecId b = text_rec_alloc(state, 64);
     ASSERT_FALSE(text_rec_is_none(b));
     EXPECT_EQ(text_rec_off(state, b), size);
@@ -470,12 +591,16 @@ TEST(TextRec, MixedAllocFreeCompactKeepsAvlInvariants) {
 TEST(TextRec, AllocGrowsStoreWhenWildIsTooSmall) {
     ArcState* state = fresh();
     U64 size = textdoc_doc_store_size(state);
+    TextRecId wild = text_rec_rightmost(state);
     TextRecId a = text_rec_alloc(state, size);
     ASSERT_FALSE(text_rec_is_none(a));
-    EXPECT_EQ(text_rec_table_used(state), 1u);
+    EXPECT_EQ(text_rec_table_used(state), 2u);
+    EXPECT_GT(textdoc_doc_store_size(state), size);
+    EXPECT_EQ(text_rec_rightmost(state).v, wild.v);
+    EXPECT_EQ(text_rec_rightmost(state).gen, wild.gen);
+    EXPECT_GT(text_rec_size(state, wild), 0u);
     TextRecId b = text_rec_alloc(state, 64);
     ASSERT_FALSE(text_rec_is_none(b));
-    EXPECT_GT(textdoc_doc_store_size(state), size);
     EXPECT_EQ(text_rec_off(state, b), size);
     check_table(state);
     arc_state_destroy(state);
@@ -496,11 +621,11 @@ TEST(TextRec, AllocRejectsSizeThatOverflowsStore) {
     ArcState* state = fresh();
     TextRecId a = text_rec_alloc(state, 4096);
     ASSERT_FALSE(text_rec_is_none(a));
-    TextRecId b = text_rec_alloc(state, ~0ull - 4096u + 1u);
+    TextRecId b = text_rec_alloc(state, ~0ull - textdoc_doc_store_size(state) + 1u);
     EXPECT_TRUE(text_rec_is_none(b));
     EXPECT_EQ(text_rec_off(state, a), 0u);
     EXPECT_EQ(text_rec_size(state, a), 4096u);
-    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    EXPECT_GT(text_rec_size(state, text_rec_rightmost(state)), 0u);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -523,6 +648,56 @@ TEST(TextRec, AllocRejectsHugeSizeWithoutHanging) {
     TextRecId a = text_rec_alloc(state, 1ull << 63);
     EXPECT_TRUE(text_rec_is_none(a));
     EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocGrowsByDeclaredExtent) {
+    ArcState* state = arc_state_create_cap(4096);
+    ASSERT_NE(state, nullptr);
+    TextRecId live = text_rec_alloc(state, 4096);
+    ASSERT_FALSE(text_rec_is_none(live));
+    EXPECT_EQ(textdoc_doc_store_size(state), 8192u);
+    EXPECT_EQ(text_rec_refcount(state, text_rec_rightmost(state)), 0u);
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 4096u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocGrowAddsAnotherExtentPastTheFirst) {
+    ArcState* state = arc_state_create();
+    ASSERT_NE(state, nullptr);
+    U64 extent = 64ull * 1024ull * 1024ull;
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, extent));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u + extent);
+    TextRecId fill = text_rec_alloc(state, textdoc_doc_store_size(state) - 8u);
+    ASSERT_FALSE(text_rec_is_none(fill));
+    TextRecId grown = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(grown));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u + extent + extent);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, GrowExtendsWildBlockIdentity) {
+    ArcState* state = fresh();
+    TextRecId wild = text_rec_rightmost(state);
+    U64 extent = state->extent;
+    ASSERT_TRUE(textdoc_doc_store_truncate(state, 8192));
+    EXPECT_EQ(text_rec_rightmost(state).v, wild.v);
+    EXPECT_EQ(text_rec_rightmost(state).gen, wild.gen);
+    EXPECT_EQ(text_rec_size(state, wild), 4096u + extent);
+    EXPECT_EQ(text_rec_refcount(state, wild), 0u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocHugeSizeFailsAndKeepsStore) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 1ull << 40);
+    EXPECT_TRUE(text_rec_is_none(a));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    EXPECT_EQ(text_rec_size(state, text_rec_rightmost(state)), 4096u);
     check_table(state);
     arc_state_destroy(state);
 }

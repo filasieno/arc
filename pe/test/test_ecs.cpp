@@ -1035,11 +1035,10 @@ TEST(EcsArena, ShrinksAndDestroysEmptyMapping) {
     expect_arena_stats(&arena);
 }
 
-TEST(EcsArena, AnonymousMappingResizeAndForcedFailures) {
-    pe::ecs_test_force_anon = true;
+TEST(EcsArena, MemfdMappingResizeAndForcedFailures) {
     pe::EcsArena arena{};
     ASSERT_EQ(pe::ecs_arena_create(&arena, 4096), pe::Status::Ok);
-    EXPECT_EQ(arena.fd, -1);
+    EXPECT_GE(arena.fd, 0);
     pe::U32 off = pe::ecs_arena_alloc(&arena, 8, 8);
     ASSERT_NE(off, pe::id_none());
     static_cast<pe::U8*>(pe::ecs_arena_at(&arena, off))[0] = 7;
@@ -1050,11 +1049,16 @@ TEST(EcsArena, AnonymousMappingResizeAndForcedFailures) {
     pe::ecs_test_fail_alloc = pe::id_none();
     expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
-    pe::ecs_test_force_anon = false;
-    pe::ecs_test_fail_map = true;
+    pe::ecs_test_fail_map = 1;
     pe::EcsArena failed{};
     EXPECT_EQ(pe::ecs_arena_create(&failed, 4096), pe::Status::Full);
-    pe::ecs_test_fail_map = false;
+    pe::ecs_test_fail_map = 0;
+}
+
+TEST(EcsArena, ProbeCreatesAndReleasesMemfd) {
+    EXPECT_TRUE(pe::ecs_arena_probe(4096));
+    EXPECT_TRUE(pe::ecs_arena_commit(nullptr, 0, 0));
+    EXPECT_FALSE(pe::ecs_arena_commit(nullptr, 0, 4096));
 }
 
 TEST(EcsContainers, FailAllocReturnsFullOrInvalid) {
@@ -1169,8 +1173,7 @@ TEST(EcsMulti, ArenaResizeKeepsChildren) {
 
 static void reset_ecs_test_hooks() {
     pe::ecs_test_fail_alloc = pe::id_none();
-    pe::ecs_test_force_anon = false;
-    pe::ecs_test_fail_map = false;
+    pe::ecs_test_fail_map = 0;
     pe::ecs_test_fail_mremap = false;
     pe::ecs_test_fail_remap_map = false;
 }
@@ -1197,24 +1200,6 @@ TEST(EcsArena, RemapFallbacksCountdownAndLargeAlloc) {
     reset_ecs_test_hooks();
     expect_arena_stats(&arena);
     pe::ecs_arena_destroy(&arena);
-
-    pe::ecs_test_force_anon = true;
-    pe::EcsArena anon{};
-    ASSERT_EQ(pe::ecs_arena_create(&anon, 8192), pe::Status::Ok);
-    pe::U32 aoff = pe::ecs_arena_alloc(&anon, 8, 8);
-    ASSERT_NE(aoff, pe::id_none());
-    static_cast<pe::U8*>(pe::ecs_arena_at(&anon, aoff))[0] = 13;
-    pe::ecs_test_fail_mremap = true;
-    ASSERT_EQ(pe::ecs_arena_resize(&anon, 16384), pe::Status::Ok);
-    EXPECT_EQ(static_cast<pe::U8*>(pe::ecs_arena_at(&anon, aoff))[0], 13);
-    ASSERT_EQ(pe::ecs_arena_resize(&anon, 4096), pe::Status::Ok);
-    EXPECT_EQ(static_cast<pe::U8*>(pe::ecs_arena_at(&anon, aoff))[0], 13);
-    pe::ecs_test_fail_mremap = true;
-    pe::ecs_test_fail_remap_map = true;
-    EXPECT_EQ(pe::ecs_arena_resize(&anon, 8192), pe::Status::Full);
-    reset_ecs_test_hooks();
-    expect_arena_stats(&anon);
-    pe::ecs_arena_destroy(&anon);
 
     pe::EcsArena wide{};
     ASSERT_EQ(pe::ecs_arena_create(&wide, 4096), pe::Status::Ok);
