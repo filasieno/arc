@@ -350,6 +350,43 @@ TEST(TextRopeEdit, InsertBytesSplitsInlineLeaf) {
     text_system_fini(&sys);
 }
 
+TEST(TextRopeEdit, DeleteSpanCrossesLeavesAndInternalNodes) {
+    TextSystem sys;
+    ASSERT_TRUE(text_system_init(&sys));
+    TextRopeId id = rope_from_leaves(&sys, "ABCDEFGHIJ");
+    ASSERT_GE(text_system_rope_height(&sys, id), 2u);
+    ASSERT_TRUE(text_system_rope_delete(&sys, id, 2, 6));
+    char buf[8];
+    ASSERT_EQ(text_system_rope_units(&sys, id), 4u);
+    ASSERT_EQ(text_system_rope_read(&sys, id, 0, buf, 4), 4u);
+    EXPECT_EQ(memcmp(buf, "ABIJ", 4), 0);
+    check_rope(&sys, id);
+    text_system_fini(&sys);
+}
+
+TEST(TextRopeEdit, DeleteSpanDropsFullyCoveredInternalChild) {
+    TextSystem sys;
+    ASSERT_TRUE(text_system_init(&sys));
+    TextRopeId id = rope_from_leaves(&sys, "ABCDEFGHIJKL");
+    ASSERT_TRUE(text_system_rope_delete(&sys, id, 1, 10));
+    char buf[4];
+    ASSERT_EQ(text_system_rope_read(&sys, id, 0, buf, 2), 2u);
+    EXPECT_EQ(memcmp(buf, "AL", 2), 0);
+    check_rope(&sys, id);
+    text_system_fini(&sys);
+}
+
+TEST(TextRopeEdit, DeleteWholeRopeLeavesEmptyRoot) {
+    TextSystem sys;
+    ASSERT_TRUE(text_system_init(&sys));
+    TextRopeId id = rope_from_leaves(&sys, "ABCDEFGH");
+    ASSERT_TRUE(text_system_rope_delete(&sys, id, 0, 8));
+    EXPECT_EQ(text_system_rope_units(&sys, id), 0u);
+    EXPECT_TRUE(text_node_hdl_is_none(text_system_rope_root(&sys, id)));
+    check_rope(&sys, id);
+    text_system_fini(&sys);
+}
+
 TEST(TextRopeEdit, DeleteBytesJoinsRemainders) {
     TextSystem sys;
     ASSERT_TRUE(text_system_init(&sys));

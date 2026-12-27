@@ -108,13 +108,15 @@ struct TextRopeVerTable {
     U32 free_head;
 };
 
-struct TextRopePathFrame {
+struct FramePath {
     TextNodeHdl node;
     U32 child;
 };
 
+constexpr U32 kFramePathMax = 128;
+
 struct TextRopePath {
-    TextRopePathFrame frames[32];
+    FramePath* frames;
     U32 depth;
 };
 
