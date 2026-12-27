@@ -1,4 +1,5 @@
 #include "piecetable3/text_rec.hpp"
+#include "piecetable3/text_rope.hpp"
 #include "text_rec_store.hpp"
 
 #include "pe/mem.hpp"
@@ -295,7 +296,7 @@ static TextRecId rec_id(const TextRecTable* table, U32 index) {
 }
 
 static void rec_shift_left(ArcState* state, U64 dst, U64 src, U64 n) {
-    U8* bytes = state->bytes.ptr;
+    U8* bytes = state->sys.bytes.ptr;
     for (U64 i = 0; i < n; i++) bytes[dst + i] = bytes[src + i];
 }
 
@@ -337,22 +338,22 @@ bool text_rec_table_can_cover_grow(ArcState* state, U64 new_size) {
         if (piecetable3_test_fail_cover_grow == 0) return false;
     }
 #endif
-    if (state == nullptr || new_size < state->size) return false;
-    if (new_size == state->size) return true;
-    U32 last = state->table.right;
+    if (state == nullptr || new_size < state->sys.size) return false;
+    if (new_size == state->sys.size) return true;
+    U32 last = state->sys.table.right;
     if (last == text_rec_none_index()) return false;
-    return recs(&state->table)[last].refcount == 0;
+    return recs(&state->sys.table)[last].refcount == 0;
 }
 
 bool text_rec_table_cover_grow(ArcState* state, U64 new_size) {
     if (!text_rec_table_can_cover_grow(state, new_size)) return false;
-    if (new_size == state->size) return true;
-    TextRecTable* table = &state->table;
+    if (new_size == state->sys.size) return true;
+    TextRecTable* table = &state->sys.table;
     U32 last = table->right;
     TextRec* rec = recs(table);
     rec[last].size = new_size - rec[last].off;
     rec_rebalance_up(table, last);
-    state->size = new_size;
+    state->sys.size = new_size;
     rec_stats_refresh(table);
     return true;
 }
@@ -366,9 +367,9 @@ static bool rec_live_past(const TextRecTable* table, U32 id, U64 new_size) {
 }
 
 bool text_rec_table_cover_shrink(ArcState* state, U64 new_size) {
-    if (state == nullptr || new_size == 0 || new_size > state->size) return false;
-    if (new_size == state->size) return true;
-    TextRecTable* table = &state->table;
+    if (state == nullptr || new_size == 0 || new_size > state->sys.size) return false;
+    if (new_size == state->sys.size) return true;
+    TextRecTable* table = &state->sys.table;
     if (table->shrink_pending != 0) return false;
     if (table->root == text_rec_none_index()) return false;
     if (rec_live_past(table, table->root, new_size)) return false;
@@ -377,20 +378,20 @@ bool text_rec_table_cover_shrink(ArcState* state, U64 new_size) {
     if (last == text_rec_none_index() || rec[last].off >= new_size) return false;
     table->trim_id = text_rec_none_index();
     table->trim_size = 0;
-    table->shrink_size = state->size;
+    table->shrink_size = state->sys.size;
     table->trim_id = last;
     table->trim_size = rec[last].size;
     rec[last].size = new_size - rec[last].off;
     rec_rebalance_up(table, last);
     table->shrink_pending = 1;
-    state->size = new_size;
+    state->sys.size = new_size;
     rec_stats_refresh(table);
     return true;
 }
 
 void text_rec_table_cover_shrink_commit(ArcState* state) {
-    if (state == nullptr || state->table.shrink_pending == 0) return;
-    TextRecTable* table = &state->table;
+    if (state == nullptr || state->sys.table.shrink_pending == 0) return;
+    TextRecTable* table = &state->sys.table;
     table->trim_id = text_rec_none_index();
     table->trim_size = 0;
     table->shrink_size = 0;
@@ -398,11 +399,11 @@ void text_rec_table_cover_shrink_commit(ArcState* state) {
 }
 
 void text_rec_table_cover_shrink_abort(ArcState* state) {
-    if (state == nullptr || state->table.shrink_pending == 0) return;
-    TextRecTable* table = &state->table;
+    if (state == nullptr || state->sys.table.shrink_pending == 0) return;
+    TextRecTable* table = &state->sys.table;
     recs(table)[table->trim_id].size = table->trim_size;
     rec_rebalance_up(table, table->trim_id);
-    state->size = table->shrink_size;
+    state->sys.size = table->shrink_size;
     table->trim_id = text_rec_none_index();
     table->trim_size = 0;
     table->shrink_size = 0;
@@ -471,13 +472,13 @@ bool text_rec_is_none(TextRecId id) {
 TextRecId text_rec_alloc(ArcState* state, U64 size) {
     debug_enter(state);
     TextRecId out = text_rec_none();
-    if (state != nullptr && size != 0 && size <= ~0ull - state->size) {
-        TextRecTable* table = &state->table;
+    if (state != nullptr && size != 0 && size <= ~0ull - state->sys.size) {
+        TextRecTable* table = &state->sys.table;
         U32 hole = rec_wild_fit(table, size);
         U64 grow_target = 0;
-        if (hole == text_rec_none_index() && !text_store_ready_grow(state, state->size + size, &grow_target)) hole = text_rec_none_index();
+        if (hole == text_rec_none_index() && !text_store_ready_grow(state, state->sys.size + size, &grow_target)) hole = text_rec_none_index();
         else if (table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) hole = text_rec_none_index();
-        else if (hole == text_rec_none_index() && rec_grow_cover(state, state->size + size)) hole = table->right;
+        else if (hole == text_rec_none_index() && rec_grow_cover(state, state->sys.size + size)) hole = table->right;
         if (hole != text_rec_none_index()) {
             U32 live = text_rec_none_index();
             rec_split_live(table, hole, size, &live);
@@ -492,11 +493,11 @@ TextRecId text_rec_alloc(ArcState* state, U64 size) {
 bool text_rec_free(ArcState* state, TextRecId id) {
     debug_enter(state);
     bool ok = false;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0) {
-        TextRec* rec = &recs(&state->table)[index];
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index() && recs(&state->sys.table)[index].refcount != 0) {
+        TextRec* rec = &recs(&state->sys.table)[index];
         rec->refcount -= 1u;
-        rec_stats_refresh(&state->table);
+        rec_stats_refresh(&state->sys.table);
         ok = true;
     }
     debug_exit(state);
@@ -506,9 +507,9 @@ bool text_rec_free(ArcState* state, TextRecId id) {
 bool text_rec_retain(ArcState* state, TextRecId id) {
     debug_enter(state);
     bool ok = false;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0 && recs(&state->table)[index].refcount != 0xffffffffu) {
-        recs(&state->table)[index].refcount += 1u;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index() && recs(&state->sys.table)[index].refcount != 0 && recs(&state->sys.table)[index].refcount != 0xffffffffu) {
+        recs(&state->sys.table)[index].refcount += 1u;
         ok = true;
     }
     debug_exit(state);
@@ -519,7 +520,7 @@ bool text_rec_compact_step(ArcState* state) {
     debug_enter(state);
     bool moved = false;
     if (state != nullptr) {
-        TextRecTable* table = &state->table;
+        TextRecTable* table = &state->sys.table;
         U32 merge = rec_adjacent_zero(table);
         if (merge != text_rec_none_index()) {
             rec_merge_zero(table, merge, rec_next_index(table, merge));
@@ -568,7 +569,7 @@ bool text_rec_compact(ArcState* state) {
 
 TextRecId text_rec_iter_first(ArcState* state) {
     debug_enter(state);
-    TextRecId id = state == nullptr ? text_rec_none() : rec_id(&state->table, state->table.left);
+    TextRecId id = state == nullptr ? text_rec_none() : rec_id(&state->sys.table, state->sys.table.left);
     debug_exit(state);
     return id;
 }
@@ -576,22 +577,22 @@ TextRecId text_rec_iter_first(ArcState* state) {
 TextRecId text_rec_iter_next(ArcState* state, TextRecId id) {
     debug_enter(state);
     TextRecId out = text_rec_none();
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index()) out = rec_id(&state->table, rec_next_index(&state->table, index));
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index()) out = rec_id(&state->sys.table, rec_next_index(&state->sys.table, index));
     debug_exit(state);
     return out;
 }
 
 TextRecId text_rec_leftmost(ArcState* state) {
     debug_enter(state);
-    TextRecId id = state == nullptr ? text_rec_none() : rec_id(&state->table, state->table.left);
+    TextRecId id = state == nullptr ? text_rec_none() : rec_id(&state->sys.table, state->sys.table.left);
     debug_exit(state);
     return id;
 }
 
 TextRecId text_rec_rightmost(ArcState* state) {
     debug_enter(state);
-    TextRecId id = state == nullptr ? text_rec_none() : rec_id(&state->table, state->table.right);
+    TextRecId id = state == nullptr ? text_rec_none() : rec_id(&state->sys.table, state->sys.table.right);
     debug_exit(state);
     return id;
 }
@@ -599,8 +600,8 @@ TextRecId text_rec_rightmost(ArcState* state) {
 U64 text_rec_off(ArcState* state, TextRecId id) {
     debug_enter(state);
     U64 off = 0;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index()) off = recs(&state->table)[index].off;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index()) off = recs(&state->sys.table)[index].off;
     debug_exit(state);
     return off;
 }
@@ -608,8 +609,8 @@ U64 text_rec_off(ArcState* state, TextRecId id) {
 U64 text_rec_size(ArcState* state, TextRecId id) {
     debug_enter(state);
     U64 size = 0;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index()) size = recs(&state->table)[index].size;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index()) size = recs(&state->sys.table)[index].size;
     debug_exit(state);
     return size;
 }
@@ -617,8 +618,8 @@ U64 text_rec_size(ArcState* state, TextRecId id) {
 U32 text_rec_refcount(ArcState* state, TextRecId id) {
     debug_enter(state);
     U32 n = 0;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index()) n = recs(&state->table)[index].refcount;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index()) n = recs(&state->sys.table)[index].refcount;
     debug_exit(state);
     return n;
 }
@@ -626,14 +627,14 @@ U32 text_rec_refcount(ArcState* state, TextRecId id) {
 U64 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U64 out_size) {
     debug_enter(state);
     U64 n = 0;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0) {
-        U64 size = recs(&state->table)[index].size;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index() && recs(&state->sys.table)[index].refcount != 0) {
+        U64 size = recs(&state->sys.table)[index].size;
         if (off < size) {
             U64 avail = size - off;
             n = out_size;
             if (n > avail) n = avail;
-            n = textdoc_doc_store_read(state, recs(&state->table)[index].off + off, out, n);
+            n = textdoc_doc_store_read(state, recs(&state->sys.table)[index].off + off, out, n);
         }
     }
     debug_exit(state);
@@ -643,14 +644,14 @@ U64 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U64 out_siz
 U64 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U64 in_size) {
     debug_enter(state);
     U64 n = 0;
-    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->table, id);
-    if (index != text_rec_none_index() && recs(&state->table)[index].refcount != 0) {
-        U64 size = recs(&state->table)[index].size;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->sys.table, id);
+    if (index != text_rec_none_index() && recs(&state->sys.table)[index].refcount != 0) {
+        U64 size = recs(&state->sys.table)[index].size;
         if (off < size) {
             U64 avail = size - off;
             n = in_size;
             if (n > avail) n = avail;
-            n = textdoc_doc_store_write(state, recs(&state->table)[index].off + off, in, n);
+            n = textdoc_doc_store_write(state, recs(&state->sys.table)[index].off + off, in, n);
         }
     }
     debug_exit(state);
@@ -659,21 +660,21 @@ U64 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U64 i
 
 U32 text_rec_table_cap(ArcState* state) {
     debug_enter(state);
-    U32 n = state == nullptr ? 0 : state->table.cap;
+    U32 n = state == nullptr ? 0 : state->sys.table.cap;
     debug_exit(state);
     return n;
 }
 
 U32 text_rec_table_used(ArcState* state) {
     debug_enter(state);
-    U32 n = state == nullptr ? 0 : state->table.used;
+    U32 n = state == nullptr ? 0 : state->sys.table.used;
     debug_exit(state);
     return n;
 }
 
 U32 text_rec_table_free(ArcState* state) {
     debug_enter(state);
-    U32 n = state == nullptr ? 0 : state->table.free;
+    U32 n = state == nullptr ? 0 : state->sys.table.free;
     debug_exit(state);
     return n;
 }
@@ -682,10 +683,10 @@ bool text_rec_stats(ArcState* state, TextRecStats* out) {
     debug_enter(state);
     bool ok = false;
     if (state != nullptr && out != nullptr) {
-        out->free_blocks = state->table.free_blocks;
-        out->live_blocks = state->table.live_blocks;
-        out->used_bytes = state->table.used_bytes;
-        out->unused_bytes = state->table.unused_bytes;
+        out->free_blocks = state->sys.table.free_blocks;
+        out->live_blocks = state->sys.table.live_blocks;
+        out->used_bytes = state->sys.table.used_bytes;
+        out->unused_bytes = state->sys.table.unused_bytes;
         ok = true;
     }
     debug_exit(state);
@@ -746,7 +747,7 @@ bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap) {
         err_set(err, err_cap, "state");
         return false;
     }
-    const TextRecTable* table = &state->table;
+    const TextRecTable* table = &state->sys.table;
     if (table->root == text_rec_none_index() || table->left == text_rec_none_index() || table->right == text_rec_none_index()) {
         err_set(err, err_cap, "ends");
         return false;
@@ -766,11 +767,11 @@ bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap) {
         err_set(err, err_cap, "wild");
         return false;
     }
-    if (expect_off != state->size) {
+    if (expect_off != state->sys.size) {
         err_set(err, err_cap, "cover");
         return false;
     }
-    if (state->extent < 4096u || (state->extent & 4095u) != 0) {
+    if (state->sys.extent < 4096u || (state->sys.extent & 4095u) != 0) {
         err_set(err, err_cap, "extent");
         return false;
     }
@@ -821,6 +822,52 @@ bool text_rec_check_invariants(ArcState* state, char* err, U32 err_cap) {
         return false;
     }
     return true;
+}
+
+TextRecId text_system_rec_alloc(TextSystem* sys, U64 size) {
+    TextRecId out = text_rec_none();
+    if (sys == nullptr || size == 0) return out;
+    TextRecTable* table = &sys->table;
+    U32 last = table->right;
+    if (last == text_rec_none_index()) return out;
+    TextRec* rec = recs(table);
+    if (rec[last].refcount != 0 || rec[last].size <= size) return out;
+    if (table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) return out;
+    U32 live = text_rec_none_index();
+    rec_split_live(table, last, size, &live);
+    rec_stats_refresh(table);
+    return rec_id(table, live);
+}
+
+U64 text_system_rec_size(TextSystem* sys, TextRecId id) {
+    if (sys == nullptr) return 0;
+    U32 index = rec_index(&sys->table, id);
+    if (index == text_rec_none_index()) return 0;
+    return recs(&sys->table)[index].size;
+}
+
+U64 text_system_rec_read(TextSystem* sys, TextRecId id, U64 off, void* out, U64 out_size) {
+    if (sys == nullptr || out == nullptr || out_size == 0) return 0;
+    U32 index = rec_index(&sys->table, id);
+    if (index == text_rec_none_index() || recs(&sys->table)[index].refcount == 0) return 0;
+    U64 size = recs(&sys->table)[index].size;
+    if (off >= size) return 0;
+    U64 n = out_size;
+    if (n > size - off) n = size - off;
+    pe::mem_copy(out, sys->bytes.ptr + recs(&sys->table)[index].off + off, n);
+    return n;
+}
+
+U64 text_system_rec_write(TextSystem* sys, TextRecId id, U64 off, const void* in, U64 in_size) {
+    if (sys == nullptr || in == nullptr || in_size == 0) return 0;
+    U32 index = rec_index(&sys->table, id);
+    if (index == text_rec_none_index() || recs(&sys->table)[index].refcount == 0) return 0;
+    U64 size = recs(&sys->table)[index].size;
+    if (off >= size) return 0;
+    U64 n = in_size;
+    if (n > size - off) n = size - off;
+    pe::mem_copy(sys->bytes.ptr + recs(&sys->table)[index].off + off, in, n);
+    return n;
 }
 
 void text_rec_debug_check(ArcState* state, const char* when) {

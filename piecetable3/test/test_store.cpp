@@ -53,17 +53,17 @@ static bool walk_covers(ArcState* state) {
 
 TEST(DocStore, ArenasUseMemfdMapping) {
     ArcState* state = fresh();
-    EXPECT_GE(state->bytes.fd, 0);
-    EXPECT_GE(state->recs.fd, 0);
-    EXPECT_GE(state->docs.fd, 0);
-    EXPECT_GE(state->roots.fd, 0);
+    EXPECT_GE(state->sys.bytes.fd, 0);
+    EXPECT_GE(state->sys.recs.fd, 0);
+    EXPECT_GE(state->sys.docs.fd, 0);
+    EXPECT_GE(state->sys.roots.fd, 0);
     check_table(state);
     arc_state_destroy(state);
 }
 
 TEST(DocStore, CreateStartsAvlTableAt4KExtent) {
     ArcState* state = fresh();
-    EXPECT_EQ(state->recs.cap, 4096u);
+    EXPECT_EQ(state->sys.recs.cap, 4096u);
     EXPECT_EQ(text_rec_table_cap(state), 4096u / sizeof(TextRec));
     check_table(state);
     arc_state_destroy(state);
@@ -72,13 +72,13 @@ TEST(DocStore, CreateStartsAvlTableAt4KExtent) {
 TEST(TextRec, AvlTableGrowsBy4KExtent) {
     ArcState* state = fresh();
     U32 cap = text_rec_table_cap(state);
-    while (state->table.slots < cap) {
+    while (state->sys.table.slots < cap) {
         TextRecId id = text_rec_alloc(state, 8);
         ASSERT_FALSE(text_rec_is_none(id));
     }
     TextRecId extra = text_rec_alloc(state, 8);
     ASSERT_FALSE(text_rec_is_none(extra));
-    EXPECT_EQ(state->recs.cap, 8192u);
+    EXPECT_EQ(state->sys.recs.cap, 8192u);
     EXPECT_EQ(text_rec_table_cap(state), 8192u / sizeof(TextRec));
     EXPECT_GT(text_rec_table_cap(state), cap);
     check_table(state);
@@ -161,7 +161,7 @@ TEST(DocStore, DefaultCreateDeclares64MbExtent) {
     ArcState* state = arc_state_create();
     ASSERT_NE(state, nullptr);
     EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
-    EXPECT_EQ(state->extent, 64ull * 1024ull * 1024ull);
+    EXPECT_EQ(state->sys.extent, 64ull * 1024ull * 1024ull);
     check_table(state);
     arc_state_destroy(state);
 }
@@ -180,7 +180,7 @@ TEST(DocStore, CreateCapDeclaresExtentAndGrowsByThatModule) {
     ArcState* state = arc_state_create_cap(8192);
     ASSERT_NE(state, nullptr);
     EXPECT_EQ(textdoc_doc_store_size(state), 8192u);
-    EXPECT_EQ(state->extent, 8192u);
+    EXPECT_EQ(state->sys.extent, 8192u);
     EXPECT_TRUE(textdoc_doc_store_truncate(state, 12288));
     EXPECT_EQ(textdoc_doc_store_size(state), 16384u);
     check_table(state);
@@ -682,7 +682,7 @@ TEST(TextRec, AllocGrowAddsAnotherExtentPastTheFirst) {
 TEST(TextRec, GrowExtendsWildBlockIdentity) {
     ArcState* state = fresh();
     TextRecId wild = text_rec_rightmost(state);
-    U64 extent = state->extent;
+    U64 extent = state->sys.extent;
     ASSERT_TRUE(textdoc_doc_store_truncate(state, 8192));
     EXPECT_EQ(text_rec_rightmost(state).v, wild.v);
     EXPECT_EQ(text_rec_rightmost(state).gen, wild.gen);

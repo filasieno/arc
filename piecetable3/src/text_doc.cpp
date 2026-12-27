@@ -122,18 +122,18 @@ TextDocId text_doc_alloc(ArcState* state) {
     text_doc_debug_check(state, "before");
     TextDocId id = text_doc_none();
     if (state != nullptr) {
-        U32 root = text_doc_root_alloc(&state->root_table, 1);
+        U32 root = text_doc_root_alloc(&state->sys.root_table, 1);
         if (root != text_doc_none_index()) {
-            U32 slot = doc_slot_alloc(&state->doc_table);
+            U32 slot = doc_slot_alloc(&state->sys.doc_table);
             if (slot == text_doc_none_index() || slot == text_doc_reserved_index()) {
-                text_doc_root_free(&state->root_table, root);
+                text_doc_root_free(&state->sys.root_table, root);
             } else {
-                TextDocRootRec* rec = &docs(&state->doc_table)[slot];
+                TextDocRootRec* rec = &docs(&state->sys.doc_table)[slot];
                 rec->root = root;
                 rec->versions = 1;
                 rec->live = 1;
                 rec->next_free = text_doc_none_index();
-                state->doc_table.used += 1u;
+                state->sys.doc_table.used += 1u;
                 id.v = slot;
                 id.gen = rec->gen;
             }
@@ -147,12 +147,12 @@ bool text_doc_free(ArcState* state, TextDocId id) {
     text_doc_debug_check(state, "before");
     bool ok = false;
     if (state != nullptr) {
-        U32 slot = doc_index(&state->doc_table, id);
+        U32 slot = doc_index(&state->sys.doc_table, id);
         if (slot != text_doc_none_index()) {
-            TextDocRootRec* rec = &docs(&state->doc_table)[slot];
-            if (text_doc_root_unlink_all(&state->root_table, rec->root, rec->versions)) {
-                doc_slot_free(&state->doc_table, slot);
-                state->doc_table.used -= 1u;
+            TextDocRootRec* rec = &docs(&state->sys.doc_table)[slot];
+            if (text_doc_root_unlink_all(&state->sys.root_table, rec->root, rec->versions)) {
+                doc_slot_free(&state->sys.doc_table, slot);
+                state->sys.doc_table.used -= 1u;
                 ok = true;
             }
         }
@@ -163,7 +163,7 @@ bool text_doc_free(ArcState* state, TextDocId id) {
 
 bool text_doc_live(ArcState* state, TextDocId id) {
     text_doc_debug_check(state, "before");
-    bool live = state != nullptr && doc_index(&state->doc_table, id) != text_doc_none_index();
+    bool live = state != nullptr && doc_index(&state->sys.doc_table, id) != text_doc_none_index();
     text_doc_debug_check(state, "after");
     return live;
 }
@@ -171,7 +171,7 @@ bool text_doc_live(ArcState* state, TextDocId id) {
 U32 text_doc_gen(ArcState* state, TextDocId id) {
     text_doc_debug_check(state, "before");
     U32 gen = 0;
-    if (state != nullptr && doc_index(&state->doc_table, id) != text_doc_none_index()) gen = id.gen;
+    if (state != nullptr && doc_index(&state->sys.doc_table, id) != text_doc_none_index()) gen = id.gen;
     text_doc_debug_check(state, "after");
     return gen;
 }
@@ -180,8 +180,8 @@ U32 text_doc_versions(ArcState* state, TextDocId id) {
     text_doc_debug_check(state, "before");
     U32 versions = 0;
     if (state != nullptr) {
-        U32 slot = doc_index(&state->doc_table, id);
-        if (slot != text_doc_none_index()) versions = docs(&state->doc_table)[slot].versions;
+        U32 slot = doc_index(&state->sys.doc_table, id);
+        if (slot != text_doc_none_index()) versions = docs(&state->sys.doc_table)[slot].versions;
     }
     text_doc_debug_check(state, "after");
     return versions;
@@ -191,8 +191,8 @@ U32 text_doc_version(ArcState* state, TextDocId id) {
     text_doc_debug_check(state, "before");
     U32 version = 0;
     if (state != nullptr) {
-        U32 slot = doc_index(&state->doc_table, id);
-        if (slot != text_doc_none_index()) version = text_doc_root_version(&state->root_table, docs(&state->doc_table)[slot].root);
+        U32 slot = doc_index(&state->sys.doc_table, id);
+        if (slot != text_doc_none_index()) version = text_doc_root_version(&state->sys.root_table, docs(&state->sys.doc_table)[slot].root);
     }
     text_doc_debug_check(state, "after");
     return version;
@@ -202,19 +202,19 @@ bool text_doc_add_version(ArcState* state, TextDocId id) {
     text_doc_debug_check(state, "before");
     bool ok = false;
     if (state != nullptr) {
-        U32 slot = doc_index(&state->doc_table, id);
+        U32 slot = doc_index(&state->sys.doc_table, id);
         if (slot != text_doc_none_index()) {
-            TextDocRootRec* rec = &docs(&state->doc_table)[slot];
+            TextDocRootRec* rec = &docs(&state->sys.doc_table)[slot];
             U32 current = rec->root;
-            U32 version = text_doc_root_version(&state->root_table, current);
+            U32 version = text_doc_root_version(&state->sys.root_table, current);
             if (version != 0 && version != 0xffffffffu) {
-                U32 added = text_doc_root_alloc(&state->root_table, version + 1u);
-                if (added != text_doc_none_index() && text_doc_root_link(&state->root_table, current, added)) {
+                U32 added = text_doc_root_alloc(&state->sys.root_table, version + 1u);
+                if (added != text_doc_none_index() && text_doc_root_link(&state->sys.root_table, current, added)) {
                     rec->root = added;
                     rec->versions += 1u;
                     ok = true;
                 } else if (added != text_doc_none_index()) {
-                    text_doc_root_free(&state->root_table, added);
+                    text_doc_root_free(&state->sys.root_table, added);
                 }
             }
         }
@@ -225,42 +225,42 @@ bool text_doc_add_version(ArcState* state, TextDocId id) {
 
 U32 text_doc_table_cap(ArcState* state) {
     text_doc_debug_check(state, "before");
-    U32 cap = state == nullptr ? 0 : state->doc_table.cap;
+    U32 cap = state == nullptr ? 0 : state->sys.doc_table.cap;
     text_doc_debug_check(state, "after");
     return cap;
 }
 
 U32 text_doc_table_used(ArcState* state) {
     text_doc_debug_check(state, "before");
-    U32 used = state == nullptr ? 0 : state->doc_table.used;
+    U32 used = state == nullptr ? 0 : state->sys.doc_table.used;
     text_doc_debug_check(state, "after");
     return used;
 }
 
 U32 text_doc_table_free(ArcState* state) {
     text_doc_debug_check(state, "before");
-    U32 free = state == nullptr ? 0 : state->doc_table.free;
+    U32 free = state == nullptr ? 0 : state->sys.doc_table.free;
     text_doc_debug_check(state, "after");
     return free;
 }
 
 U32 text_doc_root_table_cap(ArcState* state) {
     text_doc_debug_check(state, "before");
-    U32 cap = state == nullptr ? 0 : state->root_table.cap;
+    U32 cap = state == nullptr ? 0 : state->sys.root_table.cap;
     text_doc_debug_check(state, "after");
     return cap;
 }
 
 U32 text_doc_root_table_used(ArcState* state) {
     text_doc_debug_check(state, "before");
-    U32 used = state == nullptr ? 0 : state->root_table.used;
+    U32 used = state == nullptr ? 0 : state->sys.root_table.used;
     text_doc_debug_check(state, "after");
     return used;
 }
 
 U32 text_doc_root_table_free(ArcState* state) {
     text_doc_debug_check(state, "before");
-    U32 free = state == nullptr ? 0 : state->root_table.free;
+    U32 free = state == nullptr ? 0 : state->sys.root_table.free;
     text_doc_debug_check(state, "after");
     return free;
 }
@@ -287,7 +287,7 @@ bool text_doc_table_check_invariants(ArcState* state, char* err, U32 err_cap) {
         err_set(err, err_cap, "null");
         return false;
     }
-    const TextDocTable* docs_table = &state->doc_table;
+    const TextDocTable* docs_table = &state->sys.doc_table;
     if (!doc_arena_ok(docs_table, err, err_cap)) return false;
     const TextDocRootRec* rec = docs(docs_table);
     if (rec[0].gen != 0 || rec[0].live != 0 || rec[0].versions != 0 || rec[0].root != text_doc_none_index() || rec[0].next_free != text_doc_none_index()) {
@@ -341,39 +341,39 @@ bool text_doc_root_table_check_invariants(ArcState* state, char* err, U32 err_ca
         err_set(err, err_cap, "null");
         return false;
     }
-    return text_doc_root_table_invariants(&state->root_table, err, err_cap);
+    return text_doc_root_table_invariants(&state->sys.root_table, err, err_cap);
 }
 
 bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap) {
     if (err != nullptr && err_cap != 0) err[0] = 0;
-    if (state == nullptr || state->doc_table.arena == nullptr || state->root_table.arena == nullptr) {
+    if (state == nullptr || state->sys.doc_table.arena == nullptr || state->sys.root_table.arena == nullptr) {
         err_set(err, err_cap, "null");
         return false;
     }
-    if (state->doc_table.slots == 0 || state->root_table.slots == 0) {
+    if (state->sys.doc_table.slots == 0 || state->sys.root_table.slots == 0) {
         err_set(err, err_cap, "reserved");
         return false;
     }
     if (!text_doc_table_check_invariants(state, err, err_cap)) return false;
-    if (state->root_table.arena->ptr == nullptr || state->root_table.cap == 0 || state->root_table.slots > state->root_table.cap) {
-        return text_doc_root_table_invariants(&state->root_table, err, err_cap);
+    if (state->sys.root_table.arena->ptr == nullptr || state->sys.root_table.cap == 0 || state->sys.root_table.slots > state->sys.root_table.cap) {
+        return text_doc_root_table_invariants(&state->sys.root_table, err, err_cap);
     }
-    const TextDocRootRec* rec = docs(&state->doc_table);
+    const TextDocRootRec* rec = docs(&state->sys.doc_table);
     U32 live_roots = 0;
-    for (U32 i = 1; i < state->doc_table.slots; i++) {
+    for (U32 i = 1; i < state->sys.doc_table.slots; i++) {
         if (rec[i].live == 0) continue;
-        if (!text_doc_root_live(&state->root_table, rec[i].root)) {
+        if (!text_doc_root_live(&state->sys.root_table, rec[i].root)) {
             err_set(err, err_cap, "doc live");
             return false;
         }
-        if (text_doc_root_version(&state->root_table, rec[i].root) != rec[i].versions) {
+        if (text_doc_root_version(&state->sys.root_table, rec[i].root) != rec[i].versions) {
             err_set(err, err_cap, "doc version");
             return false;
         }
         U32 current = rec[i].root;
         U32 cur = current;
         for (U32 seen = 0; seen < rec[i].versions; seen++) {
-            if (!text_doc_root_live(&state->root_table, cur)) {
+            if (!text_doc_root_live(&state->sys.root_table, cur)) {
                 err_set(err, err_cap, "doc live");
                 return false;
             }
@@ -386,11 +386,11 @@ bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap) {
                         err_set(err, err_cap, "root owner");
                         return false;
                     }
-                    walk = text_doc_root_prev(&state->root_table, walk);
+                    walk = text_doc_root_prev(&state->sys.root_table, walk);
                 }
             }
             live_roots += 1u;
-            cur = text_doc_root_prev(&state->root_table, cur);
+            cur = text_doc_root_prev(&state->sys.root_table, cur);
             if (seen + 1u < rec[i].versions && cur == current) {
                 err_set(err, err_cap, "root circle");
                 return false;
@@ -401,11 +401,11 @@ bool text_doc_check_invariants(ArcState* state, char* err, U32 err_cap) {
             return false;
         }
     }
-    if (live_roots != state->root_table.used) {
+    if (live_roots != state->sys.root_table.used) {
         err_set(err, err_cap, "root stats");
         return false;
     }
-    return text_doc_root_table_invariants(&state->root_table, err, err_cap);
+    return text_doc_root_table_invariants(&state->sys.root_table, err, err_cap);
 }
 
 void text_doc_debug_check(ArcState* state, const char* when) {

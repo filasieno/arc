@@ -1,8 +1,11 @@
 #pragma once
 
 #include "ecs/arena.hpp"
+#include "piecetable3/segment_pool.hpp"
+#include "piecetable3/text_node_hdl_pool.hpp"
 #include "piecetable3/types.hpp"
 #include "text_doc_store.hpp"
+#include "text_rope_store.hpp"
 
 namespace piecetable3 {
 
@@ -39,17 +42,30 @@ struct TextRecTable {
     U64 unused_bytes;
 };
 
-struct ArcState {
+struct TextSystem {
     pe::EcsArena bytes;
     pe::EcsArena recs;
     pe::EcsArena docs;
     pe::EcsArena roots;
+    pe::EcsArena ropes;
+    pe::EcsArena rope_vers;
     TextRecTable table;
     TextDocTable doc_table;
     TextDocRootTable root_table;
+    TextRopeTable rope_table;
+    TextRopeVerTable rope_ver_table;
+    SegmentPool* segs;
+    TextNodeHdlPool* hdls;
     U64 size;
     U64 extent;
 };
+
+struct ArcState {
+    TextSystem sys;
+};
+
+bool text_system_init(TextSystem* sys);
+void text_system_fini(TextSystem* sys);
 
 constexpr U64 text_store_default_extent() { return 64ull * 1024ull * 1024ull; }
 

@@ -113,26 +113,26 @@ bool text_store_ready_grow(ArcState* state, U64 need, U64* target) {
     U64 rounded = 0;
     if (state == nullptr || target == nullptr) return false;
     if (!text_store_round(need, &rounded)) return false;
-    if (!text_store_grow_target(state->size, rounded, state->extent, target)) return false;
-    if (*target <= state->size) return false;
+    if (!text_store_grow_target(state->sys.size, rounded, state->sys.extent, target)) return false;
+    if (*target <= state->sys.size) return false;
     if (!text_rec_table_can_cover_grow(state, *target)) return false;
-    return text_store_probe_alloc(*target - state->size);
+    return text_store_probe_alloc(*target - state->sys.size);
 }
 
 static bool store_resize_bytes(ArcState* state, U64 rounded) {
-    U64 old_used = state->bytes.used;
-    if (rounded < state->bytes.used) state->bytes.used = rounded;
-    if (pe::ecs_arena_resize(&state->bytes, rounded) != pe::Status::Ok) {
-        state->bytes.used = old_used;
+    U64 old_used = state->sys.bytes.used;
+    if (rounded < state->sys.bytes.used) state->sys.bytes.used = rounded;
+    if (pe::ecs_arena_resize(&state->sys.bytes, rounded) != pe::Status::Ok) {
+        state->sys.bytes.used = old_used;
         return false;
     }
-    state->bytes.used = state->bytes.cap;
+    state->sys.bytes.used = state->sys.bytes.cap;
     return true;
 }
 
 U64 textdoc_doc_store_size(ArcState* state) {
     text_rec_debug_check(state, "before");
-    U64 size = state == nullptr ? 0 : state->size;
+    U64 size = state == nullptr ? 0 : state->sys.size;
     text_rec_debug_check(state, "after");
     return size;
 }
@@ -140,11 +140,11 @@ U64 textdoc_doc_store_size(ArcState* state) {
 U64 textdoc_doc_store_read(ArcState* state, U64 off, void* out, U64 out_size) {
     text_rec_debug_check(state, "before");
     U64 n = 0;
-    if (state != nullptr && out != nullptr && out_size != 0 && off < state->size) {
-        U64 avail = state->size - off;
+    if (state != nullptr && out != nullptr && out_size != 0 && off < state->sys.size) {
+        U64 avail = state->sys.size - off;
         n = out_size;
         if (n > avail) n = avail;
-        pe::mem_copy(out, state->bytes.ptr + off, n);
+        pe::mem_copy(out, state->sys.bytes.ptr + off, n);
     }
     text_rec_debug_check(state, "after");
     return n;
@@ -153,11 +153,11 @@ U64 textdoc_doc_store_read(ArcState* state, U64 off, void* out, U64 out_size) {
 U64 textdoc_doc_store_write(ArcState* state, U64 off, const void* in, U64 in_size) {
     text_rec_debug_check(state, "before");
     U64 n = 0;
-    if (state != nullptr && in != nullptr && in_size != 0 && off < state->size) {
-        U64 avail = state->size - off;
+    if (state != nullptr && in != nullptr && in_size != 0 && off < state->sys.size) {
+        U64 avail = state->sys.size - off;
         n = in_size;
         if (n > avail) n = avail;
-        pe::mem_copy(state->bytes.ptr + off, in, n);
+        pe::mem_copy(state->sys.bytes.ptr + off, in, n);
     }
     text_rec_debug_check(state, "after");
     return n;
@@ -169,11 +169,11 @@ bool textdoc_doc_store_truncate(ArcState* state, U64 size) {
     if (state != nullptr) {
         U64 rounded = 0;
         if (!text_store_round(size, &rounded)) ok = false;
-        else if (rounded == state->size) ok = true;
-        else if (rounded > state->size) {
+        else if (rounded == state->sys.size) ok = true;
+        else if (rounded > state->sys.size) {
             U64 target = 0;
-            U64 old = state->size;
-            if (text_store_ready_grow(state, rounded, &target) && store_resize_bytes(state, target) && text_rec_table_cover_grow(state, state->bytes.cap) && text_store_commit_pages(state->bytes.ptr, old, target - old)) ok = true;
+            U64 old = state->sys.size;
+            if (text_store_ready_grow(state, rounded, &target) && store_resize_bytes(state, target) && text_rec_table_cover_grow(state, state->sys.bytes.cap) && text_store_commit_pages(state->sys.bytes.ptr, old, target - old)) ok = true;
         } else if (text_rec_table_cover_shrink(state, rounded)) {
             if (store_resize_bytes(state, rounded)) {
                 text_rec_table_cover_shrink_commit(state);
