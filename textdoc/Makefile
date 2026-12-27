@@ -16,7 +16,7 @@ OBJS = $(patsubst src/%.cpp,build/%.o,$(SRCS))
 LIB_OBJS = $(patsubst src/%.cpp,build/%.o,$(LIB_SRCS))
 STORE_DEBUG_OBJS = $(patsubst src/store/%.cpp,build/store_debug/%.o,$(STORE_SRCS))
 
-.PHONY: all test bench scenarios clean oracle-deps
+.PHONY: all test bench scenarios stress clean oracle-deps
 
 all: build/textdoc-server build/test_textdoc
 
@@ -47,6 +47,9 @@ build/bench_textdoc: $(BENCH_LIB_OBJS) bench/bench_textdoc.cpp | build
 build/bench_scenario: $(BENCH_LIB_OBJS) bench/bench_scenario.cpp | build
 	$(CXX) $(BENCH_CXXFLAGS) $(BENCH_LIB_OBJS) bench/bench_scenario.cpp -o $@
 
+build/bench_stress: $(BENCH_LIB_OBJS) bench/bench_stress.cpp | build
+	$(CXX) $(BENCH_CXXFLAGS) $(BENCH_LIB_OBJS) bench/bench_stress.cpp -o $@
+
 oracle-deps:
 	cd oracle && npm install --omit=dev
 
@@ -61,6 +64,9 @@ test: all oracle-deps
 
 scenarios: oracle-deps build/bench_scenario
 	node --expose-gc harness/scenarios.mjs
+
+stress: oracle-deps build/bench_stress
+	node --expose-gc harness/stress.mjs
 
 bench: oracle-deps build/bench_textdoc
 	node harness/gen-bench-edits.mjs
