@@ -4,7 +4,7 @@ GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 
 PE_SRCS = ../pe/src/ecs/arena.cpp ../pe/src/mem.cpp
-LIB_SRCS = src/state.cpp src/store.cpp src/text_rec.cpp $(PE_SRCS)
+LIB_SRCS = src/state.cpp src/store.cpp src/text_rec.cpp src/segment_pool.cpp src/text_node_hdl_pool.cpp $(PE_SRCS)
 LIB_OBJS = $(patsubst src/%.cpp,build/%.o,$(filter src/%.cpp,$(LIB_SRCS))) build/ecs_arena.o build/pe_mem.o
 
 .PHONY: all test coverage clean
@@ -14,7 +14,7 @@ all: build/test_piecetable3
 build:
 	mkdir -p build
 
-HDRS = include/piecetable3/state.hpp include/piecetable3/text_rec.hpp include/piecetable3/types.hpp src/text_rec_store.hpp
+HDRS = include/piecetable3/state.hpp include/piecetable3/text_rec.hpp include/piecetable3/types.hpp include/piecetable3/segment_pool.hpp include/piecetable3/text_node_hdl_pool.hpp src/text_rec_store.hpp src/segment_pool_store.hpp src/text_node_hdl_pool_store.hpp
 
 build/%.o: src/%.cpp $(HDRS) | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -25,8 +25,8 @@ build/ecs_arena.o: ../pe/src/ecs/arena.cpp | build
 build/pe_mem.o: ../pe/src/mem.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-build/test_piecetable3: $(LIB_OBJS) test/test_store.cpp test/test_coverage.cpp test/test_main.cpp | build
-	$(CXX) $(CXXFLAGS) $(GTEST_CFLAGS) $(LIB_OBJS) test/test_store.cpp test/test_coverage.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
+build/test_piecetable3: $(LIB_OBJS) test/test_store.cpp test/test_coverage.cpp test/test_pools.cpp test/test_main.cpp | build
+	$(CXX) $(CXXFLAGS) $(GTEST_CFLAGS) $(LIB_OBJS) test/test_store.cpp test/test_coverage.cpp test/test_pools.cpp test/test_main.cpp -o $@ $(GTEST_LIBS) -lgtest
 
 test: all
 	./build/test_piecetable3
