@@ -24,18 +24,74 @@ static JsonValue* make(Parser* p, JsonKind kind) {
 
 static JsonValue* parse_value(Parser* p);
 
+static U32 hex_value(U8 h) {
+    if (h >= '0' && h <= '9') return h - '0';
+    if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+    if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+    return 0;
+}
+
+static U8 is_hex4(const U8* s, U64 n, U64 i) {
+    if (i + 4 > n) return 0;
+    for (U32 k = 0; k < 4; k++) {
+        U8 h = s[i + k];
+        U8 hex = (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+        if (!hex) return 0;
+    }
+    return 1;
+}
+
+static U32 read_hex4(const U8* s, U64 i) {
+    U32 cp = 0;
+    for (U32 k = 0; k < 4; k++) cp = (cp << 4) | hex_value(s[i + k]);
+    return cp;
+}
+
+static U8 raw_wtf8_surrogate(const U8* s, U64 n, U64 i) {
+    if (i + 2 >= n || s[i] != 0xED) return 0;
+    if ((s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80) return 0;
+    U32 cp = ((s[i] & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+    return cp >= 0xD800 && cp <= 0xDFFF;
+}
+
+static void emit_utf8(char* out, U32* o, U32 cp) {
+    if (cp < 0x80) out[(*o)++] = (char)cp;
+    else if (cp < 0x800) {
+        out[(*o)++] = (char)(0xC0 | (cp >> 6));
+        out[(*o)++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out[(*o)++] = (char)(0xE0 | (cp >> 12));
+        out[(*o)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*o)++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+        out[(*o)++] = (char)(0xF0 | (cp >> 18));
+        out[(*o)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[(*o)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*o)++] = (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+static void emit_replacement(char* out, U32* o) {
+    out[(*o)++] = (char)0xEF;
+    out[(*o)++] = (char)0xBF;
+    out[(*o)++] = (char)0xBD;
+}
+
 static U64 string_decoded_cap(Parser* p) {
     U64 i = p->i;
     U64 n = 0;
     while (i < p->n && p->s[i] != '"') {
         if (p->s[i] == '\\' && i + 1 < p->n) {
             if (p->s[i + 1] == 'u') {
-                n += 3;
+                n += 4;
                 i += 6;
             } else {
                 n += 1;
                 i += 2;
             }
+        } else if (raw_wtf8_surrogate(p->s, p->n, i)) {
+            n += 9;
+            i += 3;
         } else {
             n += 1;
             i += 1;
@@ -58,26 +114,26 @@ static JsonValue* parse_string(Parser* p) {
             else if (e == '"') c = '"';
             else if (e == '\\') c = '\\';
             else if (e == '/') c = '/';
-            else if (e == 'u' && p->i + 4 <= p->n) {
-                U32 cp = 0;
-                for (int k = 0; k < 4; k++) {
-                    U8 h = p->s[p->i++];
-                    cp <<= 4;
-                    if (h >= '0' && h <= '9') cp |= h - '0';
-                    else if (h >= 'a' && h <= 'f') cp |= h - 'a' + 10;
-                    else if (h >= 'A' && h <= 'F') cp |= h - 'A' + 10;
+            else if (e == 'u' && is_hex4(p->s, p->n, p->i)) {
+                U32 cp = read_hex4(p->s, p->i);
+                p->i += 4;
+                if (cp >= 0xD800 && cp <= 0xDBFF && p->i + 6 <= p->n && p->s[p->i] == '\\' && p->s[p->i + 1] == 'u' && is_hex4(p->s, p->n, p->i + 2)) {
+                    U32 lo = read_hex4(p->s, p->i + 2);
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        p->i += 6;
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    }
                 }
-                if (cp < 0x80) out[o++] = (char)cp;
-                else if (cp < 0x800) {
-                    out[o++] = (char)(0xC0 | (cp >> 6));
-                    out[o++] = (char)(0x80 | (cp & 0x3F));
-                } else {
-                    out[o++] = (char)(0xE0 | (cp >> 12));
-                    out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                    out[o++] = (char)(0x80 | (cp & 0x3F));
-                }
+                emit_utf8(out, &o, cp);
                 continue;
             } else c = e;
+        }
+        if (raw_wtf8_surrogate(p->s, p->n, p->i - 1)) {
+            emit_replacement(out, &o);
+            emit_replacement(out, &o);
+            emit_replacement(out, &o);
+            p->i += 2;
+            continue;
         }
         out[o++] = (char)c;
     }

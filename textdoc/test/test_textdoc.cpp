@@ -270,6 +270,24 @@ TEST(TextDoc, Utf16SupplementaryCounting) {
     arc_state_destroy(state);
 }
 
+TEST(TextDoc, Wtf8LoneSurrogateIsOneUtf16Unit) {
+    ArcState* state = fresh();
+    const U8 text[] = {'a', 0xED, 0xA0, 0x80, 'b'};
+    store_open(state, TextDocId{1}, Version{0}, Encoding::Utf16, text, 5, 5);
+    EXPECT_EQ(store_units(state, TextDocId{1}), 3u);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 1}), 1);
+    EXPECT_EQ(store_offset_at(state, TextDocId{1}, Position{0, 2}), 2);
+    Position p = store_position_at(state, TextDocId{1}, 2);
+    EXPECT_EQ(p.line, 0);
+    EXPECT_EQ(p.character, 2);
+    U8 out[8];
+    U64 n = store_get_text(state, TextDocId{1}, out, 8);
+    ASSERT_EQ(n, 5u);
+    EXPECT_EQ(memcmp(out, text, 5), 0);
+    check_invariants(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextDoc, Utf8EncodingUnimplemented) {
     EXPECT_DEATH({ utf8_units((const U8*)"a", 1); }, "");
 }

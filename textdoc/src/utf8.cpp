@@ -44,7 +44,7 @@ U64 utf8_decode_replace(const U8* in, U64 n, U8* out, U64 cap) {
                 }
                 cp = (cp << 6) | (cc & 0x3F);
             }
-            if (bad || (need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) || (need == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            if (bad || (need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) || (need == 3 && cp < 0x10000) || cp > 0x10FFFF) {
                 cp = 0xFFFD;
                 i++;
             } else {
