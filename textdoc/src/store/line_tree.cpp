@@ -108,27 +108,27 @@ U64 line_of_offset(Store* store, NodeId id, U64 offset, U64* line_start) {
     U8* n = node_bytes(store, id);
     if (n[0] == 3) {
         U64 off = 0;
-        U32 i = 0;
-        for (U32 k = 0; k + 1 < n[1]; k++) {
-            U8* e = n + 16 + k * 16;
+        for (U32 i = 0; i < n[1]; i++) {
+            U8* e = n + 16 + i * 16;
             U64 len = get_u64(e) + e[8];
-            U64 mask = 0ull - (U64)(offset >= off + len);
-            off += len & mask;
-            i += (U32)(mask & 1u);
+            if (i + 1 == n[1] || offset < off + len) {
+                *line_start = off;
+                return i;
+            }
+            off += len;
         }
-        *line_start = off;
-        return i;
+        *line_start = 0;
+        return 0;
     }
     U64 seen_units = 0;
     U32 seen_lines = 0;
     U32 child = 0;
-    for (U32 k = 0; k + 1 < n[1]; k++) {
-        U8* slot = n + 16 + k * 16;
+    for (; child < n[1]; child++) {
+        U8* slot = n + 16 + child * 16;
         U64 us = get_u64(slot + 8);
-        U64 mask = 0ull - (U64)(offset >= seen_units + us);
-        seen_units += us & mask;
-        seen_lines += get_u32(slot + 4) & (U32)mask;
-        child += (U32)(mask & 1u);
+        if (child + 1 == n[1] || offset < seen_units + us) break;
+        seen_units += us;
+        seen_lines += get_u32(slot + 4);
     }
     U8* e = n + 16 + child * 16;
     U64 local_start = 0;
@@ -841,13 +841,12 @@ bool line_iter_seek(Store* store, NodeId root, U64 line, LineCursor* cursor, Lin
         }
         if (n[0] != 4 || n[1] == 0) return false;
         U32 child = 0;
-        for (U32 k = 0; k + 1 < n[1]; k++) {
-            U8* e = n + 16 + k * 16;
+        for (; child < n[1]; child++) {
+            U8* e = n + 16 + child * 16;
             U32 ls = get_u32(e + 4);
-            U64 mask = 0ull - (U64)(line >= seen_lines + ls);
-            seen_lines += ls & (U32)mask;
-            seen_units += get_u64(e + 8) & mask;
-            child += (U32)(mask & 1u);
+            if (child + 1 == n[1] || line < seen_lines + ls) break;
+            seen_lines += ls;
+            seen_units += get_u64(e + 8);
         }
         cursor->slot[cursor->depth] = child;
         cursor->depth++;
