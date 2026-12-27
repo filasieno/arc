@@ -57,8 +57,13 @@ bool store_open(ArcState* state, TextDocId id, Version version, Encoding encodin
     }
     if (declared_size > kMaxDocBytes || bytes > kMaxDocBytes) return false;
     Store* store = S(state);
-    U8* decoded = (U8*)arena_alloc(store->arena, bytes * 3 + 4, 1);
-    U64 n = utf8_decode_replace(text, bytes, decoded, bytes * 3 + 4);
+    const U8* src = text;
+    U64 n = bytes;
+    if (utf8_needs_replace(text, bytes)) {
+        U8* decoded = (U8*)arena_alloc(temp_arena(store), bytes * 3 + 4, 1);
+        n = utf8_decode_replace(text, bytes, decoded, bytes * 3 + 4);
+        src = decoded;
+    }
     if (n > kMaxDocBytes) return false;
     Doc* doc = find_doc(store, id);
     if (!doc) {
@@ -88,7 +93,7 @@ bool store_open(ArcState* state, TextDocId id, Version version, Encoding encodin
     doc->open = 1;
     clear_roots(store, doc);
     store->report_count = 0;
-    return publish_from_text(store, doc, version, decoded, n);
+    return publish_from_text(store, doc, version, src, n);
 }
 
 bool store_change_full(ArcState* state, TextDocId id, Version version, const U8* text, U64 bytes) {

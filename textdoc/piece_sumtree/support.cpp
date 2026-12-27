@@ -96,21 +96,214 @@ void sum_path_writable(Store* store, SumPath* path) {
     }
 }
 
-void fill_line_starts(Store* store, TextBuf* buf) {
-    U32 cap = (U32)buf->bytes + 2;
-    buf->line_starts = (U32*)arena_alloc(store->arena, sizeof(U32) * cap, 4);
-    buf->line_starts[0] = 0;
-    buf->line_count = 1;
+static U32 count_buffer_lines(const U8* data, U64 bytes, U64* units) {
+    U32 lines = 1;
+    U64 seen = 0;
     U64 i = 0;
-    while (i < buf->bytes) {
-        if (buf->data[i] == '\r' || buf->data[i] == '\n') {
-            if (buf->data[i] == '\r' && i + 1 < buf->bytes && buf->data[i + 1] == '\n') i += 2;
-            else i += 1;
-            buf->line_starts[buf->line_count++] = (U32)i;
+    while (i < bytes) {
+        if (data[i] == '\r' || data[i] == '\n') {
+            if (data[i] == '\r' && i + 1 < bytes && data[i + 1] == '\n') {
+                seen += 2;
+                i += 2;
+            } else {
+                seen += 1;
+                i += 1;
+            }
+            lines++;
         } else {
-            i += utf8_is_wtf8_surrogate(buf->data, i, buf->bytes) ? 3 : utf8_seq_len(buf->data[i]);
+            U32 len = utf8_is_wtf8_surrogate(data, i, bytes) ? 3 : utf8_seq_len(data[i]);
+            if (i + len > bytes) len = 1;
+            seen += utf8_unit_width(data, i, bytes);
+            i += len;
         }
     }
+    if (units) *units = seen;
+    return lines;
+}
+
+void fill_line_starts(Store* store, TextBuf* buf) {
+    U64 units = 0;
+    U32 lines = count_buffer_lines(buf->data, buf->bytes, &units);
+    buf->line_starts = (U32*)arena_alloc(store->arena, sizeof(U32) * lines, 4);
+    buf->line_units = (U32*)arena_alloc(store->arena, sizeof(U32) * lines, 4);
+    buf->line_starts[0] = 0;
+    buf->line_units[0] = 0;
+    buf->line_count = 1;
+    buf->units = units;
+    U64 i = 0;
+    U64 seen = 0;
+    while (i < buf->bytes) {
+        if (buf->data[i] == '\r' || buf->data[i] == '\n') {
+            U32 len = (buf->data[i] == '\r' && i + 1 < buf->bytes && buf->data[i + 1] == '\n') ? 2 : 1;
+            i += len;
+            seen += len;
+            buf->line_starts[buf->line_count] = (U32)i;
+            buf->line_units[buf->line_count] = (U32)seen;
+            buf->line_count++;
+        } else {
+            U32 len = utf8_is_wtf8_surrogate(buf->data, i, buf->bytes) ? 3 : utf8_seq_len(buf->data[i]);
+            if (i + len > buf->bytes) len = 1;
+            seen += utf8_unit_width(buf->data, i, buf->bytes);
+            i += len;
+        }
+    }
+}
+
+U8 utf8_needs_replace(const U8* text, U64 bytes) {
+    U64 i = 0;
+    while (i < bytes) {
+        U8 c = text[i];
+        if (c < 0x80) {
+            i++;
+            continue;
+        }
+        U32 need = 0;
+        U32 cp = 0;
+        if ((c & 0xE0) == 0xC0) {
+            cp = c & 0x1F;
+            need = 1;
+        } else if ((c & 0xF0) == 0xE0) {
+            cp = c & 0x0F;
+            need = 2;
+        } else if ((c & 0xF8) == 0xF0) {
+            cp = c & 0x07;
+            need = 3;
+        } else {
+            return 1;
+        }
+        if (i + need >= bytes) return 1;
+        for (U32 k = 1; k <= need; k++) {
+            U8 cc = text[i + k];
+            if ((cc & 0xC0) != 0x80) return 1;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if ((need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) || (need == 3 && cp < 0x10000) || cp > 0x10FFFF) return 1;
+        i += need + 1;
+    }
+    return 0;
+}
+
+U64 buf_units_at_byte(Store* store, U32 buf, U32 byte) {
+    TextBuf* b = &store->bufs[buf];
+    if (byte >= b->bytes) return b->units;
+    U32 lo = 0;
+    U32 hi = b->line_count;
+    while (lo + 1 < hi) {
+        U32 mid = lo + (hi - lo) / 2;
+        if (b->line_starts[mid] <= byte) lo = mid;
+        else hi = mid;
+    }
+    U32 line_byte = b->line_starts[lo];
+    return (U64)b->line_units[lo] + utf16_units(b->data + line_byte, byte - line_byte);
+}
+
+static U8 piece_break_len_at(const U8* data, U32 next) {
+    if (next >= 2 && data[next - 1] == '\n' && data[next - 2] == '\r') return 2;
+    return 1;
+}
+
+static U8 piece_leading_split(Store* store, const SumPiece& piece) {
+    if (piece.embed_len || piece.start == 0 || piece.end <= piece.start) return 0;
+    TextBuf* buf = &store->bufs[piece.buf];
+    return (U8)(piece.start < buf->bytes && buf->data[piece.start] == '\n' && buf->data[piece.start - 1] == '\r');
+}
+
+static U8 piece_trailing_split(Store* store, const SumPiece& piece) {
+    if (piece.embed_len || piece.end <= piece.start) return 0;
+    TextBuf* buf = &store->bufs[piece.buf];
+    return (U8)(piece.end < buf->bytes && buf->data[piece.end - 1] == '\r' && buf->data[piece.end] == '\n');
+}
+
+static U32 first_line_start_after(TextBuf* buf, U32 byte) {
+    U32 lo = 0;
+    U32 hi = buf->line_count;
+    while (lo < hi) {
+        U32 mid = lo + (hi - lo) / 2;
+        if (buf->line_starts[mid] <= byte) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+U32 sum_piece_break_count(Store* store, const SumPiece& piece) {
+    U64 bytes = 0;
+    const U8* text = sum_piece_text(store, piece, &bytes);
+    if (piece.embed_len) return text_mark(text, bytes).breaks;
+    TextBuf* buf = &store->bufs[piece.buf];
+    U32 count = piece_leading_split(store, piece) ? 1 : 0;
+    U32 i = first_line_start_after(buf, piece.start);
+    while (i < buf->line_count && buf->line_starts[i] <= piece.end) {
+        U32 next = buf->line_starts[i];
+        U8 len = piece_break_len_at(buf->data, next);
+        if (next >= len && next - len >= piece.start) count++;
+        i++;
+    }
+    if (piece_trailing_split(store, piece)) count++;
+    return count;
+}
+
+U8 sum_piece_break_at(Store* store, const SumPiece& piece, U32 index, U64* local_units, U8* eol_len, U8* eol0, U8* eol1) {
+    U64 bytes = 0;
+    const U8* text = sum_piece_text(store, piece, &bytes);
+    if (piece.embed_len) {
+        U32 seen = 0;
+        U64 i = 0;
+        while (i < bytes) {
+            if (text[i] == '\r' || text[i] == '\n') {
+                U8 len = (text[i] == '\r' && i + 1 < bytes && text[i + 1] == '\n') ? 2 : 1;
+                if (seen == index) {
+                    *local_units = utf16_units(text, i);
+                    *eol_len = len;
+                    *eol0 = text[i];
+                    *eol1 = len == 2 ? text[i + 1] : 0;
+                    return 1;
+                }
+                seen++;
+                i += len;
+            } else {
+                i += utf8_is_wtf8_surrogate(text, i, bytes) ? 3 : utf8_seq_len(text[i]);
+            }
+        }
+        return 0;
+    }
+    TextBuf* buf = &store->bufs[piece.buf];
+    U32 seen = 0;
+    if (piece_leading_split(store, piece)) {
+        if (index == 0) {
+            *local_units = 0;
+            *eol_len = 1;
+            *eol0 = '\n';
+            *eol1 = 0;
+            return 1;
+        }
+        seen = 1;
+    }
+    U64 base_units = buf_units_at_byte(store, piece.buf, piece.start);
+    U32 i = first_line_start_after(buf, piece.start);
+    while (i < buf->line_count && buf->line_starts[i] <= piece.end) {
+        U32 next = buf->line_starts[i];
+        U8 len = piece_break_len_at(buf->data, next);
+        U32 start = next - len;
+        if (start >= piece.start) {
+            if (seen == index) {
+                *local_units = (U64)buf->line_units[i] - len - base_units;
+                *eol_len = len;
+                *eol0 = buf->data[start];
+                *eol1 = len == 2 ? buf->data[start + 1] : 0;
+                return 1;
+            }
+            seen++;
+        }
+        i++;
+    }
+    if (piece_trailing_split(store, piece) && seen == index) {
+        *local_units = piece.units ? piece.units - 1 : 0;
+        *eol_len = 1;
+        *eol0 = '\r';
+        *eol1 = 0;
+        return 1;
+    }
+    return 0;
 }
 
 U32 buf_alloc(Store* store, TextDocId doc, const U8* data, U64 bytes, Version version) {
@@ -127,7 +320,6 @@ U32 buf_alloc(Store* store, TextDocId doc, const U8* data, U64 bytes, Version ve
     buf->data = (U8*)arena_alloc(store->arena, bytes ? bytes : 1, 1);
     if (bytes) memcpy(buf->data, data, bytes);
     buf->bytes = bytes;
-    buf->units = utf16_units(data, bytes);
     buf->refs = 0;
     buf->version = version;
     buf->doc = doc;
@@ -157,8 +349,7 @@ SumPiece make_buf_piece(Store* store, U32 buf, U32 start, U32 end) {
     p.buf = buf;
     p.start = start;
     p.end = end;
-    TextBuf* b = &store->bufs[buf];
-    p.units = (U32)utf16_units(b->data + start, end - start);
+    p.units = (U32)(buf_units_at_byte(store, buf, end) - buf_units_at_byte(store, buf, start));
     return p;
 }
 

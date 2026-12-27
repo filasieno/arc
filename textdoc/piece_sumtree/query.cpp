@@ -141,12 +141,12 @@ bool publish_from_text(Store* store, Doc* doc, Version version, const U8* text, 
         ver->line_count = 1;
         return true;
     }
-    U64 units = 0;
-    U64 lines = 0;
-    scan_units_lines(text, bytes, &units, &lines);
-    ver->units = units;
-    ver->line_count = lines;
     if (bytes <= 4096) {
+        U64 units = 0;
+        U64 lines = 0;
+        scan_units_lines(text, bytes, &units, &lines);
+        ver->units = units;
+        ver->line_count = lines;
         ver->form = DocForm::Page;
         ver->page_cap = page_cap_for(bytes);
         ver->page = alloc_page(store, doc->id, version, text, bytes);

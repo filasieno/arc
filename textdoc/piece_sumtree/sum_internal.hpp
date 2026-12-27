@@ -26,6 +26,7 @@ struct SumPiece {
 struct TextBuf {
     U8* data;
     U32* line_starts;
+    U32* line_units;
     U64 bytes;
     U64 units;
     U32 line_count;
@@ -149,6 +150,10 @@ void buf_retain(Store* store, U32 id);
 void buf_release(Store* store, U32 id);
 const U8* buf_bytes(Store* store, U32 id, U64* bytes);
 void fill_line_starts(Store* store, TextBuf* buf);
+U8 utf8_needs_replace(const U8* text, U64 bytes);
+U64 buf_units_at_byte(Store* store, U32 buf, U32 byte);
+U32 sum_piece_break_count(Store* store, const SumPiece& piece);
+U8 sum_piece_break_at(Store* store, const SumPiece& piece, U32 index, U64* local_units, U8* eol_len, U8* eol0, U8* eol1);
 SumPiece make_buf_piece(Store* store, U32 buf, U32 start, U32 end);
 SumPiece make_embed_piece(const U8* text, U32 bytes);
 const U8* sum_piece_text(Store* store, const SumPiece& piece, U64* bytes);

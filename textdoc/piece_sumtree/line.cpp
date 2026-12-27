@@ -14,27 +14,8 @@ static U8 next_byte(Store* store, NodeId root, U64 offset, U8* out) {
     return 1;
 }
 
-static U8 find_break_in_text(const U8* s, U64 n, U32 j, U64* start_units, U8* eol_len, U8* eol0, U8* eol1) {
-    U32 seen = 0;
-    U64 i = 0;
-    while (i < n) {
-        if (s[i] == '\r' || s[i] == '\n') {
-            U8 len = 1;
-            if (s[i] == '\r' && i + 1 < n && s[i + 1] == '\n') len = 2;
-            if (seen == j) {
-                *start_units = utf16_units(s, i);
-                *eol_len = len;
-                *eol0 = s[i];
-                *eol1 = len == 2 ? s[i + 1] : 0;
-                return 1;
-            }
-            seen++;
-            i += len;
-        } else {
-            i += utf8_is_wtf8_surrogate(s, i, n) ? 3 : utf8_seq_len(s[i]);
-        }
-    }
-    return 0;
+static U8 find_break_in_piece(Store* store, const SumPiece& piece, U32 j, U64* start_units, U8* eol_len, U8* eol0, U8* eol1) {
+    return sum_piece_break_at(store, piece, j, start_units, eol_len, eol0, eol1);
 }
 
 static U8 find_break_node(Store* store, NodeId root, NodeId id, U32 k, U8 skip, U64 base, U64* start, U8* eol_len, U8* eol0, U8* eol1) {
@@ -52,9 +33,7 @@ static U8 find_break_node(Store* store, NodeId root, NodeId id, U32 k, U8 skip, 
                 U8 len = 0;
                 U8 a = 0;
                 U8 b = 0;
-                U64 bytes = 0;
-                const U8* text = sum_piece_text(store, p, &bytes);
-                if (!find_break_in_text(text, bytes, k + merge, &local_start, &len, &a, &b)) return 0;
+                if (!find_break_in_piece(store, p, k + merge, &local_start, &len, &a, &b)) return 0;
                 *start = base + local_start;
                 *eol_len = len;
                 *eol0 = a;
@@ -113,30 +92,23 @@ static U32 breaks_ending_le_node(Store* store, NodeId root, NodeId id, U64 offse
         for (U32 i = 0; i < n[1]; i++) {
             SumPiece p = leaf_piece(store, id, i);
             if (offset <= base) break;
-            U64 bytes = 0;
-            const U8* text = sum_piece_text(store, p, &bytes);
             U64 local = offset > base ? offset - base : 0;
             if (local > p.units) local = p.units;
-            U64 j = 0;
             U8 prev_cr = prefix.ends_cr;
-            while (j < bytes) {
-                if (text[j] == '\r' || text[j] == '\n') {
-                    U8 len = 1;
-                    U8 joined = 0;
-                    if (text[j] == '\n' && j == 0 && prev_cr) joined = 1;
-                    if (text[j] == '\r' && j + 1 < bytes && text[j + 1] == '\n') len = 2;
-                    U64 end_units = base + utf16_units(text, j) + len;
-                    if (len == 1 && text[j] == '\r' && j + 1 == bytes) {
-                        U8 nxt = 0;
-                        if (next_byte(store, root, base + p.units, &nxt) && nxt == '\n') end_units += 1;
-                    }
-                    if (!joined && end_units <= offset) breaks++;
-                    j += (text[j] == '\r' && j + 1 < bytes && text[j + 1] == '\n') ? 2 : 1;
-                    prev_cr = 0;
-                } else {
-                    j += utf8_is_wtf8_surrogate(text, j, bytes) ? 3 : utf8_seq_len(text[j]);
-                    prev_cr = 0;
+            U32 local_breaks = sum_piece_break_count(store, p);
+            for (U32 bi = 0; bi < local_breaks; bi++) {
+                U64 start_units = 0;
+                U8 len = 0;
+                U8 a = 0;
+                U8 b = 0;
+                if (!sum_piece_break_at(store, p, bi, &start_units, &len, &a, &b)) break;
+                U8 joined = (U8)(bi == 0 && a == '\n' && prev_cr);
+                U64 end_units = base + start_units + len;
+                if (len == 1 && a == '\r' && start_units + 1 == p.units) {
+                    U8 nxt = 0;
+                    if (next_byte(store, root, base + p.units, &nxt) && nxt == '\n') end_units += 1;
                 }
+                if (!joined && end_units <= offset) breaks++;
             }
             prefix = mark_combine(prefix, piece_mark(store, p));
             base += p.units;
