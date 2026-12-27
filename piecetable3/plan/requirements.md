@@ -168,9 +168,13 @@ That rewrite is local to the cut character. It is not an open-time conversion of
 
 The text store size is a multiple of 4096 bytes.
 
+The document store is created with one extent. The extent is the maximum store size. Growth stops at that extent. The default extent is 64 MB. `arc_state_create_cap` declares the extent. A create or truncate that would pass the extent fails and leaves the store unchanged.
+
 A truncate request that is not a multiple of 4096 shrinks or grows to the next 4096-byte page. The store size after truncate is that rounded size. Shrink happens only on those 4096-byte page boundaries.
 
 The rightmost record is the wild block. The wild block always exists. Its size is never zero. Allocation takes bytes from the wild block and leaves a non-zero wild remainder. If a request would consume the whole wild block, the store grows first so a non-zero wild remains.
+
+Growth extends the existing wild block. Growth does not create a new wild block. The wild record keeps its identity, and its size grows by the added bytes.
 
 AVL records stay in fixed slots. They are not relocatable. Records are fixed size, so table fragmentation is not a concern. The record table grows and is not required to shrink.
 

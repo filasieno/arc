@@ -35,20 +35,16 @@ static void state_unmap(ArcState* state) {
     munmap(state, 4096);
 }
 
-ArcState* arc_state_create() {
-    return arc_state_create_cap(pe::ecs_arena_min());
-}
-
-ArcState* arc_state_create_cap(U64 cap) {
+static ArcState* state_create(U64 size, U64 extent) {
     ArcState* state = state_map();
     if (state == nullptr) return nullptr;
-    U64 rounded = 0;
-    if (!store_round(cap, &rounded) || pe::ecs_arena_create(&state->bytes, rounded) != pe::Status::Ok) {
+    if (pe::ecs_arena_create(&state->bytes, size) != pe::Status::Ok) {
         state_unmap(state);
         return nullptr;
     }
     state->bytes.used = state->bytes.cap;
     state->size = state->bytes.cap;
+    state->extent = extent;
 #if defined(TEXTDOC_DEBUG_SLOW)
     if (piecetable3_test_fail_recs_create != 0) pe::ecs_test_fail_map = true;
 #endif
@@ -72,6 +68,16 @@ ArcState* arc_state_create_cap(U64 cap) {
     }
     text_rec_debug_check(state, "after");
     return state;
+}
+
+ArcState* arc_state_create() {
+    return state_create(pe::ecs_arena_min(), text_store_default_extent());
+}
+
+ArcState* arc_state_create_cap(U64 cap) {
+    U64 rounded = 0;
+    if (!store_round(cap, &rounded)) return nullptr;
+    return state_create(rounded, rounded);
 }
 
 void arc_state_destroy(ArcState* state) {

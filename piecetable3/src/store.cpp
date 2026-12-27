@@ -66,6 +66,7 @@ bool textdoc_doc_store_truncate(ArcState* state, U64 size) {
         U64 rounded = 0;
         if (!store_round(size, &rounded)) ok = false;
         else if (rounded == state->size) ok = true;
+        else if (rounded > state->extent) ok = false;
         else if (rounded > state->size) {
             U64 old = state->size;
             if (store_resize_bytes(state, size)) {

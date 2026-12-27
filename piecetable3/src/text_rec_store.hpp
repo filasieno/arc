@@ -28,7 +28,6 @@ struct TextRecTable {
     U32 left;
     U32 right;
     U32 free_head;
-    U32 drop_head;
     U32 trim_id;
     U32 shrink_pending;
     U32 free_blocks;
@@ -44,7 +43,10 @@ struct ArcState {
     pe::EcsArena recs;
     TextRecTable table;
     U64 size;
+    U64 extent;
 };
+
+constexpr U64 text_store_default_extent() { return 64ull * 1024ull * 1024ull; }
 
 constexpr U32 text_rec_none_index() { return 0xffffffffu; }
 
