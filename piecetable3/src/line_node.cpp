@@ -230,6 +230,11 @@ LineLink line_link_none() {
     return link;
 }
 
+U32 text_utf16_units(const U8* s, U32 n) {
+    if (s == nullptr) return 0;
+    return utf16_units_of(s, n);
+}
+
 U32 line_eol_units(U8 eol) {
     if (eol == LineEolNone) return 0;
     if (eol == LineEolLf || eol == LineEolCr) return 1;

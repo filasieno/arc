@@ -210,6 +210,18 @@ bool text_doc_add_version(ArcState* state, TextDocId id) {
             if (version != 0 && version != 0xffffffffu) {
                 U32 added = text_doc_root_alloc(&state->root_table, version + 1u);
                 if (added != text_doc_none_index() && text_doc_root_link(&state->root_table, current, added)) {
+                    TextDocRoot* src = text_doc_root_ptr(&state->root_table, current);
+                    TextDocRoot* dst = text_doc_root_ptr(&state->root_table, added);
+                    if (src != nullptr && dst != nullptr) {
+                        dst->tree = src->tree;
+                        dst->tree_gen = src->tree_gen;
+                        dst->units = src->units;
+                        dst->lines = src->lines;
+                        dst->bytes = src->bytes;
+                        dst->rec = src->rec;
+                        dst->rec_gen = src->rec_gen;
+                        dst->reserved[0] = src->reserved[0];
+                    }
                     rec->root = added;
                     rec->versions += 1u;
                     ok = true;
@@ -425,6 +437,11 @@ void text_doc_debug_check(ArcState* state, const char* when) {
     (void)state;
     (void)when;
 #endif
+}
+
+U32 text_doc_slot(ArcState* state, TextDocId id) {
+    if (state == nullptr) return text_doc_none_index();
+    return doc_index(&state->doc_table, id);
 }
 
 }

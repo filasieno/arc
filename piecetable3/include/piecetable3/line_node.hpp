@@ -40,6 +40,7 @@ struct LineLink {
 LineLink line_link_none();
 LineLink line_link_empty(U8 eol);
 U32 line_eol_units(U8 eol);
+U32 text_utf16_units(const U8* s, U32 n);
 bool line_link_is_none(LineLink link);
 TextNodeHdl text_slice_create(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, TextRecId rec, U32 offset, U32 size, U8 eol, U32 version);
 TextNodeHdl text_inline_create(SegmentPool* segs, TextNodeHdlPool* hdls, const U8* bytes, U8 len, U8 eol, U32 version);

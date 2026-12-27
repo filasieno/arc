@@ -1,4 +1,6 @@
+#include "piecetable3/segment_pool.hpp"
 #include "piecetable3/state.hpp"
+#include "piecetable3/text_node_hdl_pool.hpp"
 #include "text_doc_store.hpp"
 #include "text_rec_store.hpp"
 
@@ -121,6 +123,28 @@ static ArcState* state_create(U64 size, U64 extent) {
         state_unmap(state);
         return nullptr;
     }
+    if (pe::ecs_arena_create(&state->scratch, 4096) != pe::Status::Ok) {
+        pe::ecs_arena_destroy(&state->roots);
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
+    state->scratch.used = 0;
+    state->segs = segment_pool_create();
+    state->hdls = text_node_hdl_pool_create();
+    if (state->segs == nullptr || state->hdls == nullptr) {
+        text_node_hdl_pool_destroy(state->hdls);
+        segment_pool_destroy(state->segs);
+        pe::ecs_arena_destroy(&state->scratch);
+        pe::ecs_arena_destroy(&state->roots);
+        pe::ecs_arena_destroy(&state->docs);
+        pe::ecs_arena_destroy(&state->recs);
+        pe::ecs_arena_destroy(&state->bytes);
+        state_unmap(state);
+        return nullptr;
+    }
     text_rec_debug_check(state, "after");
     text_doc_debug_check(state, "after");
     return state;
@@ -140,6 +164,9 @@ void arc_state_destroy(ArcState* state) {
     if (state == nullptr) return;
     text_rec_debug_check(state, "before");
     text_doc_debug_check(state, "before");
+    text_node_hdl_pool_destroy(state->hdls);
+    segment_pool_destroy(state->segs);
+    pe::ecs_arena_destroy(&state->scratch);
     pe::ecs_arena_destroy(&state->roots);
     pe::ecs_arena_destroy(&state->docs);
     pe::ecs_arena_destroy(&state->recs);

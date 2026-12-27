@@ -39,16 +39,32 @@ struct TextRecTable {
     U64 unused_bytes;
 };
 
+struct SegmentPool;
+struct TextNodeHdlPool;
+
 struct ArcState {
     pe::EcsArena bytes;
     pe::EcsArena recs;
     pe::EcsArena docs;
     pe::EcsArena roots;
+    pe::EcsArena scratch;
     TextRecTable table;
     TextDocTable doc_table;
     TextDocRootTable root_table;
+    SegmentPool* segs;
+    TextNodeHdlPool* hdls;
     U64 size;
     U64 extent;
+    U32 gc_phase;
+    U32 grey_head;
+    U32 root_doc;
+    U32 root_walk;
+    U32 root_left;
+    U32 sweep_seg;
+    U32 sweep_off;
+    U32 compact_seg;
+    U32 compact_off;
+    U32 write_version;
 };
 
 constexpr U64 text_store_default_extent() { return 64ull * 1024ull * 1024ull; }

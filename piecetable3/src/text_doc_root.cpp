@@ -53,6 +53,14 @@ static void root_slot_free(TextDocRootTable* table, U32 id) {
     root->version = 0;
     root->prev = text_doc_none_index();
     root->next = text_doc_none_index();
+    root->tree = 0;
+    root->tree_gen = 0;
+    root->units = 0;
+    root->lines = 0;
+    root->bytes = 0;
+    root->rec = 0;
+    root->rec_gen = 0;
+    root->committed = 0;
     root->gen += 1u;
     root->next_free = text_doc_none_index();
     if (root->gen == 0) return;
@@ -94,6 +102,14 @@ U32 text_doc_root_alloc(TextDocRootTable* table, U32 version) {
     root->prev = id;
     root->next = id;
     root->next_free = text_doc_none_index();
+    root->tree = 0;
+    root->tree_gen = 0;
+    root->units = 0;
+    root->lines = 1;
+    root->bytes = 0;
+    root->rec = 0;
+    root->rec_gen = 0;
+    root->committed = 0;
     table->used += 1u;
     return id;
 }
@@ -281,6 +297,11 @@ bool text_doc_root_unlink_all(TextDocRootTable* table, U32 current, U32 versions
         cur = prev;
     }
     return true;
+}
+
+TextDocRoot* text_doc_root_ptr(TextDocRootTable* table, U32 index) {
+    if (table == nullptr || table->arena == nullptr || index >= table->slots) return nullptr;
+    return &roots(table)[index];
 }
 
 }

@@ -206,6 +206,10 @@ U32 text_node_hdl_pool_live_count(TextNodeHdlPool* pool) {
     return pool == nullptr ? 0 : pool->live_count;
 }
 
+U32 text_node_hdl_pool_slots(TextNodeHdlPool* pool) {
+    return pool == nullptr ? 0 : pool->slot_count;
+}
+
 TextNodeHdl text_node_create(SegmentPool* segs, TextNodeHdlPool* pool, TextNodeType type, U32 bytes, U32 version) {
     TextNodeHdl none{};
     if (segs == nullptr || pool == nullptr || type == TextNodeNone) return none;
