@@ -334,14 +334,17 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
     if (err != nullptr && err_cap != 0) err[0] = 0;
     if (sys == nullptr) return fail(err, err_cap, "null");
     if (id.v == 0) return true;
-    U32 stack[kLineTreeMaxDepth];
+    LineRopeCheckFrame stack[kLineTreeMaxDepth];
     U32 sp = 0;
-    stack[sp++] = id.v;
+    stack[sp++] = LineRopeCheckFrame{id.v, 0};
+    U32 leaf_depth = 0xffffffffu;
     ArcState state{};
     state.text = *sys;
     state.text.table.arena = &state.text.recs;
     while (sp > 0) {
-        U32 cur = stack[--sp];
+        LineRopeCheckFrame frame = stack[--sp];
+        if (frame.depth >= kLineTreeMaxDepth) return fail(err, err_cap, "depth");
+        U32 cur = frame.node;
         U8* body = segment_record_body(sys, cur);
         if (body == nullptr) return fail(err, err_cap, "rope");
         SegmentRecord kind = segment_record_kind(body);
@@ -353,6 +356,8 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
             U32 count = segment_node_count(body);
             U8 cap = kind == SegmentRecordLineRopeLeaf1 ? 1 : kind == SegmentRecordLineRopeLeaf2 ? 2 : 3;
             if (count > cap) return fail(err, err_cap, "leaf count");
+            if (leaf_depth == 0xffffffffu) leaf_depth = frame.depth;
+            else if (frame.depth != leaf_depth) return fail(err, err_cap, "unbalanced");
             const SliceLink* links = segment_line_rope_leaf_links_c(body);
             for (U32 i = 0; i < count; i++) {
                 if (links[i].size == 0) return fail(err, err_cap, "slice size");
@@ -381,7 +386,7 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
             size += line_rope_size(sys, child);
             units += line_rope_units(sys, child);
             if (sp >= kLineTreeMaxDepth) return fail(err, err_cap, "depth");
-            stack[sp++] = child.v;
+            stack[sp++] = LineRopeCheckFrame{child.v, frame.depth + 1u};
         }
         for (U32 i = count; i < cap; i++) {
             if (kids[i] != 0) return fail(err, err_cap, "unused child");

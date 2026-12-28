@@ -62,7 +62,11 @@ static LineLink make_line(ArcState* state, TextRecId rec, const U8* text, U32 st
         off += take;
     }
     if (off < len) return line_link_none();
-    LineRopeId rope = line_rope_build(&state->text, slices, n);
+    LineRopeId rope{};
+    for (U32 i = 0; i < n; i++) {
+        rope = line_rope_insert(&state->text, rope, line_rope_size(&state->text, rope), slices[i]);
+        if (rope.v == 0) return line_link_none();
+    }
     U32 units = text_utf16_units(text + start, len) + line_eol_units(eol);
     return line_link_make(eol, rope, len, units);
 }
@@ -88,7 +92,7 @@ static U32 count_lines(const U8* text, U64 bytes) {
 
 U32 text_system_max_lines(ArcState* state) {
     if (state == nullptr) return 0;
-    return 4096;
+    return 16;
 }
 
 static LineVecId root_vec(TextDocRoot* root) {
@@ -418,14 +422,14 @@ bool text_system_change_range(ArcState* state, TextDocId id, TextRange range, co
         if (text_rec_is_none(rec)) return false;
         if (text_rec_write(state, rec, 0, buf, mid) != mid) return false;
     }
-    LineLink repl[4096];
+    LineLink repl[16];
     U32 repl_n = 0;
     U64 i = 0;
     if (mid == 0) {
         repl[0] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
         repl_n = 1;
     } else {
-        while (i < mid && repl_n < 4096u) {
+        while (i < mid && repl_n < 16u) {
             U64 start = i;
             while (i < mid && buf[i] != (U8)'\n' && buf[i] != (U8)'\r') i += 1u;
             U32 len = (U32)(i - start);
@@ -436,7 +440,7 @@ bool text_system_change_range(ArcState* state, TextDocId id, TextRange range, co
         if (i >= mid && repl_n > 0 && buf[mid - 1u] != (U8)'\n' && buf[mid - 1u] != (U8)'\r') {
             // last line already stored with end_eol
         } else if (i >= mid && mid > 0 && (buf[mid - 1u] == (U8)'\n' || buf[mid - 1u] == (U8)'\r')) {
-            if (repl_n >= 4096u) return false;
+            if (repl_n >= 16u) return false;
             repl[repl_n++] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
         }
     }

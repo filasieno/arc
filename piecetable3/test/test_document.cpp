@@ -293,7 +293,7 @@ TEST(Document, MaxLinesIsZeroWhenStateIsNull) {
 
 TEST(Document, OpenAcceptsMoreThanFourLines) {
     ArcState* state = fresh();
-    EXPECT_EQ(text_system_max_lines(state), 4096u);
+    EXPECT_EQ(text_system_max_lines(state), 16u);
     TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd\ne", 9, 0);
     ASSERT_FALSE(text_doc_is_none(id));
     EXPECT_EQ(text_system_line_count(state, id), 5u);
@@ -301,67 +301,101 @@ TEST(Document, OpenAcceptsMoreThanFourLines) {
     arc_state_destroy(state);
 }
 
-TEST(Document, OpenBuildsInnerLineVecPastSixteenLines) {
+TEST(Document, OpenRejectsMoreThanSixteenLines) {
     ArcState* state = fresh();
     char text[64];
     U32 n = 0;
-    for (U32 i = 0; i < 17u; i++) {
+    for (U32 i = 0; i < 16u; i++) {
         text[n++] = (char)('a' + (i % 26u));
         text[n++] = '\n';
     }
-    TextDocId id = text_system_open(state, (const U8*)text, n, 0);
-    ASSERT_FALSE(text_doc_is_none(id));
-    EXPECT_EQ(text_system_line_count(state, id), 18u);
-    TextNodeHdl tree = text_system_tree(state, id);
-    U8* raw = segment_record_body(&state->text, tree.v);
-    ASSERT_NE(raw, nullptr);
-    SegmentRecord kind = segment_record_kind(raw);
-    EXPECT_TRUE(kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16);
-    char err[80];
-    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    EXPECT_TRUE(text_doc_is_none(text_system_open(state, (const U8*)text, n, 0)));
     arc_state_destroy(state);
 }
 
-TEST(Document, QueriesWalkInnerLineVec) {
+TEST(Document, QueriesWalkEightLineLeaf) {
     ArcState* state = fresh();
-    char text[80];
+    char text[32];
     U32 n = 0;
-    for (U32 i = 0; i < 17u; i++) {
+    for (U32 i = 0; i < 7u; i++) {
         text[n++] = 'x';
         text[n++] = '\n';
     }
     TextDocId id = text_system_open(state, (const U8*)text, n, 0);
     ASSERT_FALSE(text_doc_is_none(id));
-    EXPECT_EQ(text_system_line_count(state, id), 18u);
-    EXPECT_EQ(text_system_offset_at(state, id, TextPos{16, 0}), 32);
-    TextPos p = text_system_position_at(state, id, 32);
-    EXPECT_EQ(p.line, 16);
+    EXPECT_EQ(text_system_line_count(state, id), 8u);
+    EXPECT_EQ(text_system_offset_at(state, id, TextPos{7, 0}), 14);
+    TextPos p = text_system_position_at(state, id, 14);
+    EXPECT_EQ(p.line, 7);
     EXPECT_EQ(p.character, 0);
-    TextRange r = text_system_line_range(state, id, 16);
+    TextRange r = text_system_line_range(state, id, 6);
     EXPECT_EQ(r.end_char, 1);
     U8 eol[2];
-    EXPECT_EQ(text_system_eol(state, id, 16, eol, 2), 1u);
+    EXPECT_EQ(text_system_eol(state, id, 6, eol, 2), 1u);
     EXPECT_EQ(eol[0], (U8)'\n');
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    SegmentRecord kind = segment_record_kind(raw);
+    EXPECT_TRUE(kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16);
     arc_state_destroy(state);
 }
 
-TEST(Document, ChangeRangeEditsAcrossInnerLines) {
+TEST(Document, ChangeRangeEditsAcrossEightLines) {
     ArcState* state = fresh();
-    char text[80];
+    char text[32];
     U32 n = 0;
-    for (U32 i = 0; i < 17u; i++) {
+    for (U32 i = 0; i < 7u; i++) {
         text[n++] = 'a';
         text[n++] = '\n';
     }
     TextDocId id = text_system_open(state, (const U8*)text, n, 0);
     ASSERT_FALSE(text_doc_is_none(id));
-    ASSERT_TRUE(text_system_change_range(state, id, TextRange{8, 0, 9, 1}, (const U8*)"Z\n", 2, 1));
-    EXPECT_EQ(text_system_line_count(state, id), 18u);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{3, 0, 4, 1}, (const U8*)"Z\n", 2, 1));
+    EXPECT_EQ(text_system_line_count(state, id), 8u);
     U8 buf[8];
-    EXPECT_EQ(text_system_get_range(state, id, TextRange{8, 0, 8, 1}, buf, 8), 1u);
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{3, 0, 3, 1}, buf, 8), 1u);
     EXPECT_EQ(buf[0], (U8)'Z');
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, EmptyInsertGrowsToHalfLineVecLeaf) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"", 0, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 1u);
+    EXPECT_TRUE(text_node_hdl_is_none(text_system_tree(state, id)));
+    for (U32 i = 0; i < 7u; i++) {
+        char piece[4];
+        piece[0] = (char)('a' + i);
+        piece[1] = '\n';
+        piece[2] = 0;
+        U32 line = text_system_line_count(state, id) - 1u;
+        ASSERT_TRUE(text_system_change_range(state, id, TextRange{line, 0, line, 0}, (const U8*)piece, 2, i + 1u));
+        EXPECT_EQ(text_system_line_count(state, id), i + 2u);
+        TextNodeHdl tree = text_system_tree(state, id);
+        ASSERT_FALSE(text_node_hdl_is_none(tree));
+        U8* raw = segment_record_body(&state->text, tree.v);
+        ASSERT_NE(raw, nullptr);
+        SegmentRecord kind = segment_record_kind(raw);
+        EXPECT_TRUE(kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16);
+        char err[80];
+        EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+        const LineLink* links = segment_line_vec_leaf_links_c(raw);
+        U32 lines = segment_node_count(raw);
+        for (U32 li = 0; li < lines; li++) {
+            EXPECT_TRUE(line_link_check(&state->text, links[li], err, 80)) << err;
+            LineRopeId rope = line_link_rope(links[li]);
+            EXPECT_TRUE(line_rope_check(&state->text, rope, err, 80)) << err;
+        }
+    }
+    EXPECT_EQ(text_system_line_count(state, id), 8u);
+    expect_text(state, id, "a\nb\nc\nd\ne\nf\ng\n");
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    EXPECT_EQ(segment_record_kind(raw), SegmentRecordLineVecLeaf8);
     arc_state_destroy(state);
 }
 

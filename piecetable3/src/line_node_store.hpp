@@ -12,6 +12,17 @@ struct LineHeightFrame {
     U32 depth;
 };
 
+struct LineRopePath {
+    U32 node[kLineTreeMaxDepth];
+    U32 child[kLineTreeMaxDepth];
+    U32 depth;
+};
+
+struct LineRopeCheckFrame {
+    U32 node;
+    U32 depth;
+};
+
 struct LineVecCheckFrame {
     U32 node;
     U32 depth;

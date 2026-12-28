@@ -20,6 +20,8 @@ bool line_vec_split(TextDocumentSystem* sys, LineVecId root, U32 line, LineVecId
 LineVecId line_vec_concat(TextDocumentSystem* sys, LineVecId left, LineVecId right);
 LineVecId line_vec_replace_span(TextDocumentSystem* sys, LineVecId root, U32 start_line, U32 end_line, const LineLink* links, U32 count);
 LineRopeId line_rope_build(TextDocumentSystem* sys, const SliceLink* slices, U32 count);
+LineRopeId line_rope_insert(TextDocumentSystem* sys, LineRopeId rope, U32 off, SliceLink slice);
+LineRopeId line_rope_delete(TextDocumentSystem* sys, LineRopeId rope, U32 off, U32 len);
 U32 line_rope_collect(TextDocumentSystem* sys, LineRopeId id, SliceLink* out, U32 cap);
 U32 line_rope_read(TextDocumentSystem* sys, LineRopeId id, U32 off, U8* out, U32 cap);
 U32 line_rope_units(TextDocumentSystem* sys, LineRopeId id);

@@ -202,9 +202,9 @@ Live records keep a typed `U8` kind. Free blocks and the wild block share `Segme
 
 ## LineVec and LineRope
 
-The document line index is a LineVec sumtree. Leaves hold `LineLink`s. Inner nodes store size, UTF-16 units, and line counts. Capacities are 2/4/8/16. Non-root occupancy is at least half of the node capacity. Split, borrow, merge, and span replace walk with an explicit path.
+The document line index is a basic LineVec leaf. Leaves hold `LineLink`s. Capacities are 2/4/8/16. A document holds at most 16 lines. Split, concat, and span replace stay on that leaf.
 
-Each non-empty line is a LineRope of `SliceLink`s. Insert and delete on a line rebuild that rope from its slices. Empty lines keep rope id 0.
+Each non-empty line is a 2-3 LineRope of `SliceLink`s. A leaf holds 1, 2, or 3 slices. An inner node holds 2 or 3 children. All leaves sit at the same depth. Parent size and UTF-16 units equal the child sums. Insert splits an overflowed leaf or inner node and walks the path with an explicit stack. Delete trims slices and rebuilds a balanced 2-3 rope. Empty lines keep rope id 0.
 
 ## Incremental document update
 

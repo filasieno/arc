@@ -42,6 +42,127 @@ static LineRopeId make_inner(TextDocumentSystem* sys, const LineRopeId* kids, U3
     return line_rope_inner_create(sys, (U8)count, kids, count, size, units);
 }
 
+static bool slice_ok(TextDocumentSystem* sys, SliceLink slice) {
+    LineRopeId probe = line_rope_from_slice(sys, slice.rec, slice.off, slice.size);
+    return probe.v != 0;
+}
+
+static bool rope_seek(TextDocumentSystem* sys, LineRopeId root, U32 off, LineRopePath* path, LineRopeId* leaf, U32* local) {
+    if (path == nullptr || leaf == nullptr || local == nullptr || root.v == 0) return false;
+    U32 size = line_rope_size(sys, root);
+    if (off > size) return false;
+    path->depth = 0;
+    LineRopeId cur = root;
+    U32 remain = off;
+    while (rope_is_inner(sys, cur)) {
+        LineRopeId kids[3];
+        U32 count = 0;
+        if (!line_rope_inner_read(sys, cur, kids, 3, &count, nullptr, nullptr) || count == 0) return false;
+        U32 pick = count - 1u;
+        for (U32 i = 0; i < count; i++) {
+            U32 sz = line_rope_size(sys, kids[i]);
+            if (remain < sz || i + 1u == count) {
+                pick = i;
+                break;
+            }
+            remain -= sz;
+        }
+        if (path->depth >= kLineTreeMaxDepth) return false;
+        path->node[path->depth] = cur.v;
+        path->child[path->depth] = pick;
+        path->depth += 1u;
+        cur = kids[pick];
+    }
+    if (!rope_is_leaf(sys, cur)) return false;
+    if (path->depth >= kLineTreeMaxDepth) return false;
+    path->node[path->depth] = cur.v;
+    path->child[path->depth] = 0;
+    path->depth += 1u;
+    *leaf = cur;
+    *local = remain;
+    return true;
+}
+
+static LineRopeId rewrite_path(TextDocumentSystem* sys, const LineRopePath* path, LineRopeId child, LineRopeId extra) {
+    LineRopeId cur = child;
+    LineRopeId more = extra;
+    if (path->depth == 0) return none_rope();
+    U32 d = path->depth - 1u;
+    while (d > 0) {
+        d -= 1u;
+        LineRopeId parent{};
+        parent.v = path->node[d];
+        LineRopeId kids[3];
+        U32 count = 0;
+        if (!line_rope_inner_read(sys, parent, kids, 3, &count, nullptr, nullptr)) return none_rope();
+        U32 at = path->child[d];
+        if (at >= count) return none_rope();
+        LineRopeId next[4];
+        U32 n = 0;
+        for (U32 i = 0; i < count; i++) {
+            next[n++] = i == at ? cur : kids[i];
+            if (i == at && more.v != 0) next[n++] = more;
+        }
+        more = none_rope();
+        if (n <= 3u) {
+            cur = make_inner(sys, next, n);
+            if (cur.v == 0) return none_rope();
+        } else {
+            cur = make_inner(sys, next, 2);
+            more = make_inner(sys, next + 2, 2);
+            if (cur.v == 0 || more.v == 0) return none_rope();
+        }
+    }
+    if (more.v == 0) return cur;
+    LineRopeId roots[2] = {cur, more};
+    return make_inner(sys, roots, 2);
+}
+
+static LineRopeId leaf_with_insert(TextDocumentSystem* sys, LineRopeId leaf, U32 local, SliceLink slice, LineRopeId* extra) {
+    *extra = none_rope();
+    SliceLink have[3];
+    U32 count = 0;
+    if (!line_rope_leaf_read(sys, leaf, have, 3, &count)) return none_rope();
+    SliceLink next[6];
+    U32 n = 0;
+    U32 seen = 0;
+    bool placed = false;
+    for (U32 i = 0; i < count; i++) {
+        if (!placed && local == seen) {
+            next[n++] = slice;
+            placed = true;
+        }
+        if (!placed && local > seen && local < seen + have[i].size) {
+            U32 prefix = local - seen;
+            U32 suffix = have[i].size - prefix;
+            if (prefix != 0) {
+                next[n] = have[i];
+                next[n].size = prefix;
+                n += 1u;
+            }
+            next[n++] = slice;
+            if (suffix != 0) {
+                next[n] = have[i];
+                next[n].off = have[i].off + prefix;
+                next[n].size = suffix;
+                n += 1u;
+            }
+            placed = true;
+        } else {
+            next[n++] = have[i];
+        }
+        seen += have[i].size;
+    }
+    if (!placed) next[n++] = slice;
+    if (n <= 3u) return make_leaf(sys, next, n);
+    U32 left_n = n == 4u ? 2u : 2u;
+    if (n == 5u) left_n = 2u;
+    LineRopeId left = make_leaf(sys, next, left_n);
+    *extra = make_leaf(sys, next + left_n, n - left_n);
+    if (left.v == 0 || extra->v == 0) return none_rope();
+    return left;
+}
+
 LineRopeId line_rope_build(TextDocumentSystem* sys, const SliceLink* slices, U32 count) {
     if (sys == nullptr || slices == nullptr || count == 0) return none_rope();
     if (count <= 3u) return make_leaf(sys, slices, count);
@@ -84,6 +205,63 @@ LineRopeId line_rope_build(TextDocumentSystem* sys, const SliceLink* slices, U32
         for (U32 k = 0; k < n; k++) level[k] = parents[k];
     }
     return n == 1u ? level[0] : none_rope();
+}
+
+LineRopeId line_rope_insert(TextDocumentSystem* sys, LineRopeId rope, U32 off, SliceLink slice) {
+    if (sys == nullptr || !slice_ok(sys, slice)) return none_rope();
+    if (rope.v == 0) {
+        if (off != 0) return none_rope();
+        return make_leaf(sys, &slice, 1);
+    }
+    LineRopePath path{};
+    LineRopeId leaf{};
+    U32 local = 0;
+    if (!rope_seek(sys, rope, off, &path, &leaf, &local)) return none_rope();
+    LineRopeId extra{};
+    LineRopeId next = leaf_with_insert(sys, leaf, local, slice, &extra);
+    if (next.v == 0) return none_rope();
+    if (path.depth == 1u) {
+        if (extra.v == 0) return next;
+        LineRopeId roots[2] = {next, extra};
+        return make_inner(sys, roots, 2);
+    }
+    return rewrite_path(sys, &path, next, extra);
+}
+
+LineRopeId line_rope_delete(TextDocumentSystem* sys, LineRopeId rope, U32 off, U32 len) {
+    if (sys == nullptr) return none_rope();
+    if (rope.v == 0) return none_rope();
+    U32 size = line_rope_size(sys, rope);
+    if (off > size || len > size - off) return none_rope();
+    if (len == 0) return rope;
+    SliceLink have[512];
+    U32 n = line_rope_collect(sys, rope, have, 512);
+    if (n > 512u) return none_rope();
+    SliceLink next[512];
+    U32 m = 0;
+    U32 seen = 0;
+    U32 end = off + len;
+    for (U32 i = 0; i < n; i++) {
+        U32 slice_end = seen + have[i].size;
+        if (slice_end <= off || seen >= end) {
+            next[m++] = have[i];
+        } else {
+            if (seen < off) {
+                next[m] = have[i];
+                next[m].size = off - seen;
+                m += 1u;
+            }
+            if (slice_end > end) {
+                next[m] = have[i];
+                next[m].off = have[i].off + (end - seen);
+                next[m].size = slice_end - end;
+                m += 1u;
+            }
+        }
+        seen = slice_end;
+    }
+    if (m == 0) return none_rope();
+    return line_rope_build(sys, next, m);
 }
 
 U32 line_rope_collect(TextDocumentSystem* sys, LineRopeId id, SliceLink* out, U32 cap) {
