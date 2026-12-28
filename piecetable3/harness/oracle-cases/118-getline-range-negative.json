@@ -1,0 +1,14 @@
+{
+  "name": "getLineRange negative line",
+  "steps": [
+    { "op": "create", "id": 1, "version": 0, "text": "ab\ncd" },
+    { "op": "getLineRange", "id": 1, "line": -1 },
+    { "op": "getLineRange", "id": 1, "line": 0 },
+    { "op": "getLineRange", "id": 1, "line": 1 },
+    { "op": "getLineRange", "id": 1, "line": 9 },
+    { "op": "getEOLCharacters", "id": 1, "line": -1 },
+    { "op": "getEOLCharacters", "id": 1, "line": 0 },
+    { "op": "getEOLCharacters", "id": 1, "line": 1 },
+    { "op": "getEOLCharacters", "id": 1, "line": 9 }
+  ]
+}

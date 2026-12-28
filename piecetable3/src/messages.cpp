@@ -2,6 +2,10 @@
 #include "text_document_system_store.hpp"
 
 namespace piecetable3 {
+bool text_system_set_lsp_version(ArcState* state, TextDocId id, U32 version);
+}
+
+namespace piecetable3 {
 
 I32 text_system_sync_kind(ArcState* state) {
     text_system_debug_check(state, "before");
@@ -20,7 +24,7 @@ TextDocId text_system_did_open(ArcState* state, DidOpenTextDocumentParams params
 static bool did_change_doc(ArcState* state, DidChangeTextDocumentParams params) {
     TextDocId id = params.text_document.id;
     if (state == nullptr || !text_system_has(state, id)) return false;
-    if (params.change_count == 0) return true;
+    if (params.change_count == 0) return text_system_set_lsp_version(state, id, params.text_document.version);
     if (params.changes == nullptr) return false;
     for (U32 i = 0; i < params.change_count; i++) {
         TextDocumentContentChangeEvent change = params.changes[i];

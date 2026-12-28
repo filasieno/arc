@@ -1,0 +1,51 @@
+{
+  "name": "insert high then low surrogate halves",
+  "steps": [
+    { "op": "create", "id": 1, "version": 0, "text": "ab" },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": { "line": 0, "character": 1 },
+            "end": { "line": 0, "character": 1 }
+          },
+          "text": "\ud83d"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 2,
+      "changes": [
+        {
+          "range": {
+            "start": { "line": 0, "character": 2 },
+            "end": { "line": 0, "character": 2 }
+          },
+          "text": "\ude00"
+        }
+      ]
+    },
+    { "op": "getText", "id": 1 },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": { "line": 0, "character": 1 },
+        "end": { "line": 0, "character": 2 }
+      }
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": { "line": 0, "character": 2 },
+        "end": { "line": 0, "character": 3 }
+      }
+    }
+  ]
+}
