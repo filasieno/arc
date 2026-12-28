@@ -1,0 +1,152 @@
+{
+  "name": "combining acute after latin e",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "éclair"
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 0
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 7
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 12
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": -3
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 0
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 1
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 99
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": -1,
+      "character": 0
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 4,
+      "character": 0
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": -4
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 0
+        },
+        "end": {
+          "line": 0,
+          "character": 1
+        }
+      }
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 1
+        },
+        "end": {
+          "line": 0,
+          "character": 2
+        }
+      }
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 0
+        },
+        "end": {
+          "line": 0,
+          "character": 2
+        }
+      }
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 1
+            },
+            "end": {
+              "line": 0,
+              "character": 1
+            }
+          },
+          "text": "́"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 2
+    }
+  ]
+}

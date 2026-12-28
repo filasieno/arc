@@ -1,0 +1,59 @@
+{
+  "name": "full replace using crlf and utf-8",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "plain"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "text": "α\r\nβ\r\n😀"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 3
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 2,
+      "character": 2
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 0
+        },
+        "end": {
+          "line": 2,
+          "character": 2
+        }
+      }
+    }
+  ]
+}

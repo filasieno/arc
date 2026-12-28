@@ -1,0 +1,62 @@
+{
+  "name": "positionAt past end of a utf-16 document",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "😀😀"
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 0
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 4
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 5
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 100
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 4
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 5
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 4
+        },
+        "end": {
+          "line": 0,
+          "character": 9
+        }
+      }
+    }
+  ]
+}

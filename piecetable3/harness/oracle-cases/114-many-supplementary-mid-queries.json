@@ -1,0 +1,40 @@
+{
+  "name": "several supplementary characters with mid-pair queries",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "\ud83d\ude00\ud83d\ude01\ud83d\ude02"
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 3
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 5
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 1
+        },
+        "end": {
+          "line": 0,
+          "character": 5
+        }
+      }
+    }
+  ]
+}

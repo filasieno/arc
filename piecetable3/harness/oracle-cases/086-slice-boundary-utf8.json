@@ -1,0 +1,63 @@
+{
+  "name": "utf-8 character sitting on a 16-byte slice edge",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "0123456789abcde€xyz"
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 15
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 16
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 14
+        },
+        "end": {
+          "line": 0,
+          "character": 17
+        }
+      }
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 15
+            },
+            "end": {
+              "line": 0,
+              "character": 16
+            }
+          },
+          "text": "Z"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    }
+  ]
+}

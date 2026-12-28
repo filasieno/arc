@@ -1,0 +1,59 @@
+{
+  "name": "offsetAt past end on mixed eol utf-8",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "é\n€\r😀"
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 9
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 1,
+      "character": 9
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 2,
+      "character": 9
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 9,
+      "character": 0
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 3
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 4
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    }
+  ]
+}

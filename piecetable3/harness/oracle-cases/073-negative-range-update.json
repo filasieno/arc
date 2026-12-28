@@ -1,0 +1,46 @@
+{
+  "name": "negative line and character on an update range",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "abcd"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": -2,
+              "character": -3
+            },
+            "end": {
+              "line": 0,
+              "character": 1
+            }
+          },
+          "text": "Z"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": -1,
+      "character": -1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": -10
+    }
+  ]
+}

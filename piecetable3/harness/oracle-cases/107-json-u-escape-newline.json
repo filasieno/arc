@@ -1,0 +1,29 @@
+{
+  "name": "json unicode escape for LF and CR",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "a\u000ab\u000dc"
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 0
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 1
+    }
+  ]
+}
