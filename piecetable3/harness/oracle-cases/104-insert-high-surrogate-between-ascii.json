@@ -1,0 +1,46 @@
+{
+  "name": "insert a lone high surrogate between ascii",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "xy"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 1
+            },
+            "end": {
+              "line": 0,
+              "character": 1
+            }
+          },
+          "text": "\ud800"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 1
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 1
+    }
+  ]
+}

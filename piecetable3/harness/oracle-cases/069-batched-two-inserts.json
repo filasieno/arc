@@ -1,0 +1,59 @@
+{
+  "name": "two inserts in one update applied in order",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "ace"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 1
+            },
+            "end": {
+              "line": 0,
+              "character": 1
+            }
+          },
+          "text": "b"
+        },
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 3
+            },
+            "end": {
+              "line": 0,
+              "character": 3
+            }
+          },
+          "text": "d"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 0,
+      "character": 4
+    }
+  ]
+}

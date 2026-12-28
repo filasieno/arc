@@ -84,6 +84,7 @@ build/piecetable3-server-harness: $(LIB_SRCS) src/server.cpp $(HDRS) | build/har
 harness: build/piecetable3-server-harness oracle-deps
 	node harness/oracle.mjs
 	node harness/fuzz-600.mjs
+	node harness/live-compare.mjs
 
 COV_FLAGS = -std=c++20 -O0 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc -I../pe/include -I../pe/src -DTEXTDOC_DEBUG_SLOW -DPE_DEBUG=1 -DPIECETABLE3_COVERAGE -fprofile-instr-generate -fcoverage-mapping -U_FORTIFY_SOURCE
 

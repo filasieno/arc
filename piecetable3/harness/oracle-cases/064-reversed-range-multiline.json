@@ -1,0 +1,44 @@
+{
+  "name": "reversed range spanning two lines",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "abc\ndef"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 1,
+              "character": 2
+            },
+            "end": {
+              "line": 0,
+              "character": 1
+            }
+          },
+          "text": "Q"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    }
+  ]
+}

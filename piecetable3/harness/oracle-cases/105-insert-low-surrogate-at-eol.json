@@ -1,0 +1,40 @@
+{
+  "name": "insert a lone low surrogate before CRLF",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "ab\r\ncd"
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 2
+            },
+            "end": {
+              "line": 0,
+              "character": 2
+            }
+          },
+          "text": "\udc00"
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "getEOLCharacters",
+      "id": 1,
+      "line": 0
+    }
+  ]
+}

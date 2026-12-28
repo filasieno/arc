@@ -1,0 +1,79 @@
+{
+  "name": "combining mark immediately after newline",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "x\ńy"
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 3
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 1,
+      "character": 0
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 1,
+      "character": 1
+    },
+    {
+      "op": "getText",
+      "id": 1,
+      "range": {
+        "start": {
+          "line": 1,
+          "character": 0
+        },
+        "end": {
+          "line": 1,
+          "character": 1
+        }
+      }
+    },
+    {
+      "op": "update",
+      "id": 1,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": {
+              "line": 1,
+              "character": 0
+            },
+            "end": {
+              "line": 1,
+              "character": 1
+            }
+          },
+          "text": ""
+        }
+      ]
+    },
+    {
+      "op": "getText",
+      "id": 1
+    }
+  ]
+}

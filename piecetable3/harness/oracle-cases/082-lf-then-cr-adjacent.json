@@ -1,0 +1,46 @@
+{
+  "name": "lf immediately followed by cr",
+  "steps": [
+    {
+      "op": "create",
+      "id": 1,
+      "version": 0,
+      "text": "a\n\rb"
+    },
+    {
+      "op": "getText",
+      "id": 1
+    },
+    {
+      "op": "lineCount",
+      "id": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 1
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 2
+    },
+    {
+      "op": "positionAt",
+      "id": 1,
+      "offset": 3
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 1,
+      "character": 0
+    },
+    {
+      "op": "offsetAt",
+      "id": 1,
+      "line": 2,
+      "character": 0
+    }
+  ]
+}
