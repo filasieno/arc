@@ -107,12 +107,14 @@ void line_vec_inner_init(U8* body, U32 self, U8 cap);
 void line_vec_inner_fini(U8* body);
 
 LineRopeId line_rope_leaf_create(TextDocumentSystem* sys, U8 cap, const SliceLink* links, U32 count);
+bool line_rope_leaf_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, const SliceLink* links, U32 count);
 bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* links, U32 cap, U32* count);
 bool line_rope_leaf_delete(TextDocumentSystem* sys, LineRopeId id);
 void line_rope_leaf_init(U8* body, U32 self, U8 cap);
 void line_rope_leaf_fini(U8* body);
 
 LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 code_point_size);
+bool line_rope_inner_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 code_point_size);
 bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* kids, U32 cap, U32* count, U32* size, U32* code_point_size);
 bool line_rope_inner_delete(TextDocumentSystem* sys, LineRopeId id);
 void line_rope_inner_init(U8* body, U32 self, U8 cap);

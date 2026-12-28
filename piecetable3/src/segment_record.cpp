@@ -596,6 +596,35 @@ LineRopeId line_rope_leaf_create(TextDocumentSystem* sys, U8 cap, const SliceLin
     return none;
 }
 
+bool line_rope_leaf_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, const SliceLink* links, U32 count) {
+    U8 kind = leaf_kind_for_cap(cap, true);
+    if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
+    if (count != 0 && links == nullptr) return false;
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return false;
+    SegmentRecord have = segment_record_kind(body);
+    if (have < SegmentRecordSealedLine || have > SegmentRecordLineRopeLeaf3) return false;
+    SliceLink copy[3];
+    for (U32 i = 0; i < count; i++) copy[i] = links[i];
+    if (have != (SegmentRecord)kind && !relocate_live(sys, id.v, kind, &body)) return false;
+    segment_node_set_count(body, count);
+    segment_node_set_version(body, write_stamp(sys));
+    text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
+    SliceLink* slot = segment_line_rope_leaf_links(body);
+    U8 got_cap = cap_of_kind((SegmentRecord)kind);
+    for (U32 i = 0; i < count; i++) {
+        slot[i] = copy[i];
+        if (slot[i].size != 0) {
+            U32 measured = 0;
+            if (slice_measure(sys, slot[i].rec, slot[i].off, slot[i].size, &measured)) slot[i].code_point_size = measured;
+        } else {
+            slot[i].code_point_size = 0;
+        }
+    }
+    for (U32 i = count; i < got_cap; i++) slot[i] = SliceLink{};
+    return true;
+}
+
 bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* links, U32 cap, U32* count) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr || count == nullptr) return false;
@@ -626,6 +655,29 @@ LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRop
     for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
     none.v = self;
     return none;
+}
+
+bool line_rope_inner_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 code_point_size) {
+    U8 kind = inner_kind_for_cap(cap, true);
+    if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
+    if (count != 0 && kids == nullptr) return false;
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return false;
+    SegmentRecord have = segment_record_kind(body);
+    if (have != SegmentRecordLineRopeInner2 && have != SegmentRecordLineRopeInner3) return false;
+    LineRopeId copy[3];
+    for (U32 i = 0; i < count; i++) copy[i] = kids[i];
+    if (have != (SegmentRecord)kind && !relocate_live(sys, id.v, kind, &body)) return false;
+    segment_node_set_count(body, count);
+    segment_node_set_version(body, write_stamp(sys));
+    text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
+    segment_line_rope_inner_set_sums(body, size, code_point_size);
+    segment_line_rope_inner_set_height(body, rope_kids_height(sys, copy, count));
+    U32* slot = segment_line_rope_inner_kids(body);
+    U8 got_cap = cap_of_kind((SegmentRecord)kind);
+    for (U32 i = 0; i < count; i++) slot[i] = copy[i].v;
+    for (U32 i = count; i < got_cap; i++) slot[i] = 0;
+    return true;
 }
 
 bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* kids, U32 cap, U32* count, U32* size, U32* code_point_size) {

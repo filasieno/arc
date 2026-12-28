@@ -818,6 +818,103 @@ TEST(LineRope, DeleteEntireRopeReturnsNone) {
     drop(&f);
 }
 
+TEST(LineRope, InsertKeepsUnchangedSliceMeasures) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId rope{};
+    for (U32 i = 0; i < 4u; i++) {
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = i * 2u;
+        slice.size = 2;
+        rope = line_rope_insert(sys_of(&f), rope, line_rope_size(sys_of(&f), rope), slice);
+    }
+    TextRecId ins = rec_with(f.state, "XY");
+    SliceLink mid{};
+    mid.rec = ins;
+    mid.off = 0;
+    mid.size = 2;
+    LineRopeId next = line_rope_insert(sys_of(&f), rope, 2, mid);
+    ASSERT_NE(next.v, 0u);
+    SliceLink got[8];
+    U32 n = line_rope_collect(sys_of(&f), next, got, 8);
+    ASSERT_EQ(n, 5u);
+    EXPECT_EQ(got[0].rec.v, rec.v);
+    EXPECT_EQ(got[0].off, 0u);
+    EXPECT_EQ(got[0].size, 2u);
+    EXPECT_EQ(got[0].code_point_size, 2u);
+    EXPECT_EQ(got[1].rec.v, ins.v);
+    EXPECT_EQ(got[4].rec.v, rec.v);
+    EXPECT_EQ(got[4].off, 6u);
+    EXPECT_EQ(got[4].size, 2u);
+    EXPECT_EQ(got[4].code_point_size, 2u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, SealedLineSplitOnInsert) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    SliceLink slice{};
+    slice.rec = rec;
+    slice.off = 0;
+    slice.size = 8;
+    LineRopeId rope = line_rope_insert(sys_of(&f), LineRopeId{}, 0, slice);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordSealedLine);
+    TextRecId ins = rec_with(f.state, "XY");
+    SliceLink mid{};
+    mid.rec = ins;
+    mid.off = 0;
+    mid.size = 2;
+    LineRopeId next = line_rope_insert(sys_of(&f), rope, 3, mid);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), next.v)), SegmentRecordLineRopeLeaf3);
+    SliceLink got[4];
+    ASSERT_EQ(line_rope_collect(sys_of(&f), next, got, 4), 3u);
+    EXPECT_EQ(got[0].rec.v, rec.v);
+    EXPECT_EQ(got[0].off, 0u);
+    EXPECT_EQ(got[0].size, 3u);
+    EXPECT_EQ(got[0].code_point_size, 3u);
+    EXPECT_EQ(got[2].rec.v, rec.v);
+    EXPECT_EQ(got[2].off, 3u);
+    EXPECT_EQ(got[2].size, 5u);
+    EXPECT_EQ(got[2].code_point_size, 5u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, DeleteKeepsUnchangedSliceMeasures) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId rope{};
+    for (U32 i = 0; i < 4u; i++) {
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = i * 2u;
+        slice.size = 2;
+        rope = line_rope_insert(sys_of(&f), rope, line_rope_size(sys_of(&f), rope), slice);
+    }
+    LineRopeId next = line_rope_delete(sys_of(&f), rope, 2, 4);
+    ASSERT_NE(next.v, 0u);
+    SliceLink got[4];
+    U32 n = line_rope_collect(sys_of(&f), next, got, 4);
+    ASSERT_EQ(n, 2u);
+    EXPECT_EQ(got[0].rec.v, rec.v);
+    EXPECT_EQ(got[0].off, 0u);
+    EXPECT_EQ(got[0].size, 2u);
+    EXPECT_EQ(got[0].code_point_size, 2u);
+    EXPECT_EQ(got[1].rec.v, rec.v);
+    EXPECT_EQ(got[1].off, 6u);
+    EXPECT_EQ(got[1].size, 2u);
+    EXPECT_EQ(got[1].code_point_size, 2u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
 TEST(LineRope, DeleteAcrossSliceBoundaryKeepsPrefixAndSuffix) {
     Fixture f = fresh();
     TextRecId rec = rec_with(f.state, "abcdefgh");

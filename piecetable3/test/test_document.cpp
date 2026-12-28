@@ -196,6 +196,72 @@ TEST(Document, DeleteLastLineContentKeepsBreak) {
     arc_state_destroy(state);
 }
 
+TEST(Document, SameLineInsertKeepsUnchangedSlice) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"abcdefghijklmnopqrstuvwxyz012345", 32, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextNodeHdl tree = text_system_tree(state, id);
+    LineVecId vec{};
+    vec.v = tree.v;
+    LineLink before{};
+    ASSERT_TRUE(line_vec_line_at(&state->text, vec, 0, &before, nullptr));
+    SliceLink old_slices[8];
+    U32 old_n = line_rope_collect(&state->text, line_link_rope(before), old_slices, 8);
+    ASSERT_GE(old_n, 2u);
+    SliceLink kept = old_slices[old_n - 1u];
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 2}, (const U8*)"XY", 2, 1));
+    expect_text(state, id, "abXYcdefghijklmnopqrstuvwxyz012345");
+    tree = text_system_tree(state, id);
+    vec.v = tree.v;
+    LineLink after{};
+    ASSERT_TRUE(line_vec_line_at(&state->text, vec, 0, &after, nullptr));
+    SliceLink new_slices[8];
+    U32 new_n = line_rope_collect(&state->text, line_link_rope(after), new_slices, 8);
+    ASSERT_GE(new_n, 2u);
+    SliceLink last = new_slices[new_n - 1u];
+    EXPECT_EQ(last.rec.v, kept.rec.v);
+    EXPECT_EQ(last.rec.gen, kept.rec.gen);
+    EXPECT_EQ(last.off, kept.off);
+    EXPECT_EQ(last.size, kept.size);
+    EXPECT_EQ(last.code_point_size, kept.code_point_size);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, SameLineEditKeepsUnchangedSlice) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"abcdefghijklmnopqrstuvwxyz012345", 32, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextNodeHdl tree = text_system_tree(state, id);
+    LineVecId vec{};
+    vec.v = tree.v;
+    LineLink before{};
+    ASSERT_TRUE(line_vec_line_at(&state->text, vec, 0, &before, nullptr));
+    SliceLink old_slices[8];
+    U32 old_n = line_rope_collect(&state->text, line_link_rope(before), old_slices, 8);
+    ASSERT_GE(old_n, 2u);
+    SliceLink kept = old_slices[old_n - 1u];
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 4}, (const U8*)"XY", 2, 1));
+    expect_text(state, id, "abXYefghijklmnopqrstuvwxyz012345");
+    tree = text_system_tree(state, id);
+    vec.v = tree.v;
+    LineLink after{};
+    ASSERT_TRUE(line_vec_line_at(&state->text, vec, 0, &after, nullptr));
+    SliceLink new_slices[8];
+    U32 new_n = line_rope_collect(&state->text, line_link_rope(after), new_slices, 8);
+    ASSERT_GE(new_n, 2u);
+    SliceLink last = new_slices[new_n - 1u];
+    EXPECT_EQ(last.rec.v, kept.rec.v);
+    EXPECT_EQ(last.rec.gen, kept.rec.gen);
+    EXPECT_EQ(last.off, kept.off);
+    EXPECT_EQ(last.size, kept.size);
+    EXPECT_EQ(last.code_point_size, kept.code_point_size);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
 TEST(Document, RangeChangeInsertsAndDeletes) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcd\nef", 7, 0);
