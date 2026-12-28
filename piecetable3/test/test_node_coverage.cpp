@@ -701,6 +701,63 @@ TEST(NodeCoverage, InnerReadRejectsCountPastCallerCap) {
     drop(&f);
 }
 
+TEST(NodeCoverage, RewriteRejectsBadCapsAndNullInputs) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId leaf = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineVecId kids[2] = {leaf, leaf};
+    LineVecId inner = line_vec_inner_create(sys_of(&f), 2, kids, 2, 0, 0, 4);
+    EXPECT_FALSE(line_vec_leaf_rewrite(nullptr, leaf, 2, links, 2));
+    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), leaf, 3, links, 1));
+    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), leaf, 2, nullptr, 1));
+    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), leaf, 2, links, 3));
+    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), inner, 2, links, 2));
+    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), LineVecId{99}, 2, links, 2));
+    EXPECT_FALSE(line_vec_inner_rewrite(nullptr, inner, 2, kids, 2, 0, 0, 4));
+    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), inner, 3, kids, 2, 0, 0, 4));
+    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), inner, 2, nullptr, 1, 0, 0, 4));
+    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), inner, 2, kids, 3, 0, 0, 4));
+    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), leaf, 2, kids, 2, 0, 0, 4));
+    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), LineVecId{99}, 2, kids, 2, 0, 0, 4));
+    drop(&f);
+}
+
+TEST(NodeCoverage, LeafRewriteCopiesAliasedSlotsBeforeRelocate) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineLink* slot = segment_line_vec_leaf_links(segment_record_body(sys_of(&f), id.v));
+    LineLink grown[3] = {slot[0], slot[1], line_link_empty(LineEolCr)};
+    ASSERT_TRUE(line_vec_leaf_rewrite(sys_of(&f), id, 4, grown, 3));
+    LineLink got[4];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_leaf_read(sys_of(&f), id, got, 4, &count));
+    EXPECT_EQ(count, 3u);
+    EXPECT_EQ(line_link_eol(got[0]), LineEolLf);
+    EXPECT_EQ(line_link_eol(got[2]), LineEolCr);
+    drop(&f);
+}
+
+TEST(NodeCoverage, InnerRewriteCopiesAliasedSlotsBeforeRelocate) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId a = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineVecId b = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineVecId c = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineVecId kids[2] = {a, b};
+    LineVecId id = line_vec_inner_create(sys_of(&f), 2, kids, 2, 0, 0, 4);
+    U32* slot = segment_line_vec_inner_kids(segment_record_body(sys_of(&f), id.v));
+    LineVecId grown[3] = {LineVecId{slot[0]}, LineVecId{slot[1]}, c};
+    ASSERT_TRUE(line_vec_inner_rewrite(sys_of(&f), id, 4, grown, 3, 0, 0, 6));
+    LineVecId got[4];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_inner_read(sys_of(&f), id, got, 4, &count, nullptr, nullptr, nullptr));
+    EXPECT_EQ(count, 3u);
+    EXPECT_EQ(got[0].v, a.v);
+    EXPECT_EQ(got[2].v, c.v);
+    drop(&f);
+}
+
 TEST(NodeCoverage, CreateRejectsCountPastCap) {
     Fixture f = fresh();
     LineLink links[3] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone), line_link_empty(LineEolNone)};

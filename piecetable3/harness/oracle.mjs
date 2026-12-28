@@ -56,7 +56,7 @@ class Session {
 
 function launch(kind) {
   if (kind === 'oracle') return spawn(process.execPath, [join(textdoc, 'oracle', 'server.mjs')], { stdio: ['pipe', 'pipe', 'pipe'] });
-  return spawn(join(root, '..', 'build', 'piecetable3-server'), [], { stdio: ['pipe', 'pipe', 'pipe'] });
+  return spawn(join(root, '..', 'build', 'piecetable3-server-harness'), [], { stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 function lineCountOf(text) {
@@ -102,7 +102,7 @@ function caseFits(spec) {
       }
     }
   }
-  return lines <= 4 && cols <= 1000;
+  return lines <= 16384 && cols <= 10000;
 }
 
 async function runAgainst(kind, spec) {

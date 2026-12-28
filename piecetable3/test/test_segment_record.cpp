@@ -247,6 +247,144 @@ TEST(SegmentRecord, LineVecInner16CreateReadDelete) {
     text_document_system_shutdown(&sys);
 }
 
+TEST(SegmentRecord, LineVecLeafRewriteRelocatesWhenCapGrows) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    SegmentId seg = text_node_hdl_segment(sys.hdls, hdl);
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
+    LineLink next[3] = {line_link_empty(LineEolLf), line_link_empty(LineEolCr), line_link_empty(LineEolNone)};
+    ASSERT_TRUE(line_vec_leaf_rewrite(&sys, id, 4, next, 3));
+    EXPECT_EQ(segment_record_hdl(&sys, id.v).v, hdl.v);
+    EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecLeaf4);
+    SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    LineLink got[4];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_leaf_read(&sys, id, got, 4, &count));
+    EXPECT_EQ(count, 3u);
+    EXPECT_EQ(line_link_eol(got[1]), LineEolCr);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, LineVecLeafRewriteKeepsRecordWhenCapUnchanged) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[3] = {line_link_empty(LineEolLf), line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(&sys, 4, links, 3);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
+    LineLink next[3] = {line_link_empty(LineEolCr), line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    ASSERT_TRUE(line_vec_leaf_rewrite(&sys, id, 4, next, 3));
+    EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), off);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecLeaf4);
+    LineLink got[4];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_leaf_read(&sys, id, got, 4, &count));
+    EXPECT_EQ(line_link_eol(got[0]), LineEolCr);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, LineVecLeafRewriteRelocatesWhenCapShrinks) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[5];
+    for (U32 i = 0; i < 5u; i++) links[i] = line_link_empty(i + 1u == 5u ? LineEolNone : LineEolLf);
+    LineVecId id = line_vec_leaf_create(&sys, 8, links, 5);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    SegmentId seg = text_node_hdl_segment(sys.hdls, hdl);
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
+    ASSERT_TRUE(line_vec_leaf_rewrite(&sys, id, 2, links, 2));
+    EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecLeaf2);
+    SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    LineLink got[2];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_leaf_read(&sys, id, got, 2, &count));
+    EXPECT_EQ(count, 2u);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, LineVecInnerRewriteRelocatesWhenCapGrows) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId kids[3];
+    for (U32 i = 0; i < 3u; i++) kids[i] = line_vec_leaf_create(&sys, 2, links, 2);
+    LineVecId id = line_vec_inner_create(&sys, 2, kids, 2, 0, 0, 4);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    SegmentId seg = text_node_hdl_segment(sys.hdls, hdl);
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
+    ASSERT_TRUE(line_vec_inner_rewrite(&sys, id, 4, kids, 3, 0, 0, 6));
+    EXPECT_EQ(segment_record_hdl(&sys, id.v).v, hdl.v);
+    EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecInner4);
+    SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    LineVecId got[4];
+    U32 count = 0;
+    U32 lines = 0;
+    ASSERT_TRUE(line_vec_inner_read(&sys, id, got, 4, &count, nullptr, nullptr, &lines));
+    EXPECT_EQ(count, 3u);
+    EXPECT_EQ(lines, 6u);
+    EXPECT_EQ(got[2].v, kids[2].v);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, LineVecInnerRewriteRelocatesWhenCapShrinks) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId kids[3];
+    for (U32 i = 0; i < 3u; i++) kids[i] = line_vec_leaf_create(&sys, 2, links, 2);
+    LineVecId id = line_vec_inner_create(&sys, 4, kids, 3, 0, 0, 6);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    SegmentId seg = text_node_hdl_segment(sys.hdls, hdl);
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
+    ASSERT_TRUE(line_vec_inner_rewrite(&sys, id, 2, kids, 2, 0, 0, 4));
+    EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecInner2);
+    SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    LineVecId got[2];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_inner_read(&sys, id, got, 2, &count, nullptr, nullptr, nullptr));
+    EXPECT_EQ(count, 2u);
+    EXPECT_EQ(got[1].v, kids[1].v);
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, LineVecInnerRewriteKeepsRecordWhenCapUnchanged) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId a = line_vec_leaf_create(&sys, 2, links, 2);
+    LineVecId b = line_vec_leaf_create(&sys, 2, links, 2);
+    LineVecId c = line_vec_leaf_create(&sys, 2, links, 2);
+    LineVecId kids[3] = {a, b, c};
+    LineVecId id = line_vec_inner_create(&sys, 4, kids, 3, 0, 0, 6);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
+    LineVecId next[3] = {c, b, a};
+    ASSERT_TRUE(line_vec_inner_rewrite(&sys, id, 4, next, 3, 0, 0, 6));
+    EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), off);
+    LineVecId got[4];
+    U32 count = 0;
+    ASSERT_TRUE(line_vec_inner_read(&sys, id, got, 4, &count, nullptr, nullptr, nullptr));
+    EXPECT_EQ(got[0].v, c.v);
+    text_document_system_shutdown(&sys);
+}
+
 TEST(SegmentRecord, LineRopeLeaf1CreateReadDelete) {
     TextDocumentSystem sys;
     ASSERT_TRUE(text_document_system_boot(&sys));

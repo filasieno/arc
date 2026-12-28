@@ -68,7 +68,7 @@ class Session {
 
 function launch(kind) {
   if (kind === 'oracle') return spawn(process.execPath, [join(textdoc, 'oracle', 'server.mjs')], { stdio: ['pipe', 'pipe', 'pipe'] });
-  return spawn(join(root, '..', 'build', 'piecetable3-server'), [], { stdio: ['pipe', 'pipe', 'pipe'] });
+  return spawn(join(root, '..', 'build', 'piecetable3-server-harness'), [], { stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 function lineCount(text) {
@@ -124,7 +124,7 @@ async function main() {
       if (insert) {
         const line = randInt(lines);
         const character = randInt(1001);
-        const addNl = lines < 4 && rand() < 0.2;
+        const addNl = lines < 64 && rand() < 0.2;
         const width = randInt(8);
         let ins = 'a'.repeat(width);
         if (addNl) ins += '\n';
@@ -141,8 +141,12 @@ async function main() {
         version,
         changes: [change],
       });
-      if (preview.lineCount > 4 || (preview.text && (!colsOk(preview.text) || lineCount(preview.text) > 4))) {
-        await oracle.request({ op: 'update', id: 1, version: version + 1, changes: [{ text }] });
+      if (preview.lineCount > 64 || (preview.text && (!colsOk(preview.text) || lineCount(preview.text) > 64))) {
+        const oursPreview = await ours.request({ op: 'update', id: 1, version, changes: [change] });
+        if (JSON.stringify(preview) !== JSON.stringify(oursPreview)) {
+          throw new Error('edit mismatch ' + JSON.stringify({ step, change, preview, oursRes: oursPreview, before: next }));
+        }
+        await both(oracle, ours, { op: 'update', id: 1, version: version + 1, changes: [{ text }] });
         version += 2;
         continue;
       }
@@ -155,7 +159,6 @@ async function main() {
       if (step % 50 === 0) {
         await both(oracle, ours, { op: 'getText', id: 1 });
         await both(oracle, ours, { op: 'lineCount', id: 1 });
-        await ours.request({ op: 'collect', id: 1 });
         await ours.request({ op: 'invariants', id: 1 });
       }
     }

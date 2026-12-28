@@ -268,11 +268,27 @@ TEST(LineRopeInner, EmptyInnerStoresZeroSumsAndVersion) {
     drop(&f);
 }
 
-TEST(LineVec, BuildRejectsPastSixteenLines) {
+TEST(LineVec, BuildRejectsPastMaxLines) {
+    Fixture f = fresh();
+    LineLink link = line_link_empty(LineEolLf);
+    EXPECT_EQ(line_vec_build(sys_of(&f), &link, 16385).v, 0u);
+    drop(&f);
+}
+
+TEST(LineVec, BuildSeventeenLinesMakesInnerRoot) {
     Fixture f = fresh();
     LineLink links[17];
-    for (U32 i = 0; i < 17u; i++) links[i] = line_link_empty(LineEolLf);
-    EXPECT_EQ(line_vec_build(sys_of(&f), links, 17).v, 0u);
+    for (U32 i = 0; i < 17u; i++) links[i] = line_link_empty(i == 16u ? LineEolNone : LineEolLf);
+    LineVecId id = line_vec_build(sys_of(&f), links, 17);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), id), 17u);
+    EXPECT_EQ(line_vec_units(sys_of(&f), id), 16u);
+    LineLink got{};
+    U32 start = 0;
+    ASSERT_TRUE(line_vec_line_at(sys_of(&f), id, 16, &got, &start));
+    EXPECT_EQ(start, 16u);
+    EXPECT_EQ(line_link_eol(got), LineEolNone);
+    check_ok(&f, id);
     drop(&f);
 }
 

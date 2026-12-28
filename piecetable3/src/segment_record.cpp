@@ -396,6 +396,60 @@ LineVecId line_vec_leaf_create(TextDocumentSystem* sys, U8 cap, const LineLink* 
     return none;
 }
 
+static U32 write_stamp(TextDocumentSystem* sys) {
+    return sys->write_version == 0 ? 1u : sys->write_version;
+}
+
+static bool relocate_live(TextDocumentSystem* sys, U32 self, U8 kind, U8** body) {
+    if (sys == nullptr || body == nullptr || kind == SegmentRecordNone) return false;
+    TextNodeHdl hdl = segment_record_hdl(sys, self);
+    if (text_node_hdl_is_none(hdl)) return false;
+    SegmentId old_seg = text_node_hdl_segment(sys->hdls, hdl);
+    U32 old_off = text_node_hdl_offset(sys->hdls, hdl);
+    U32 rec_bytes = segment_record_body_bytes((SegmentRecord)kind) + kRecordOverhead;
+    SegmentId seg{};
+    U32 off = 0;
+    if (!segment_alloc_record(sys, rec_bytes, &seg, &off)) return false;
+    U8* dst = segment_at(sys, seg, off);
+    if (dst == nullptr) {
+        segment_release_record(sys, seg, off);
+        return false;
+    }
+    pe::mem_set(dst, 0, segment_record_body_bytes((SegmentRecord)kind));
+    write_live(dst, kind, self);
+    U32 version = write_stamp(sys);
+    segment_node_set_version(dst, version);
+    if (!text_node_hdl_move(sys->hdls, hdl, seg, off)) {
+        segment_release_record(sys, seg, off);
+        return false;
+    }
+    text_node_hdl_set_stamp(sys->hdls, hdl, version);
+    segment_release_record(sys, old_seg, old_off);
+    *body = dst;
+    return true;
+}
+
+bool line_vec_leaf_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const LineLink* links, U32 count) {
+    U8 kind = leaf_kind_for_cap(cap, false);
+    if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
+    if (count != 0 && links == nullptr) return false;
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return false;
+    SegmentRecord have = segment_record_kind(body);
+    if (have < SegmentRecordLineVecLeaf2 || have > SegmentRecordLineVecLeaf16) return false;
+    LineLink copy[16];
+    for (U32 i = 0; i < count; i++) copy[i] = links[i];
+    if (have != (SegmentRecord)kind && !relocate_live(sys, id.v, kind, &body)) return false;
+    segment_node_set_count(body, count);
+    segment_node_set_version(body, write_stamp(sys));
+    text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
+    LineLink* slot = segment_line_vec_leaf_links(body);
+    U8 got_cap = cap_of_kind((SegmentRecord)kind);
+    for (U32 i = 0; i < count; i++) slot[i] = copy[i];
+    for (U32 i = count; i < got_cap; i++) slot[i] = line_link_none();
+    return true;
+}
+
 bool line_vec_leaf_read(TextDocumentSystem* sys, LineVecId id, LineLink* links, U32 cap, U32* count) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr || count == nullptr) return false;
@@ -425,6 +479,28 @@ LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId
     for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
     none.v = self;
     return none;
+}
+
+bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines) {
+    U8 kind = inner_kind_for_cap(cap, false);
+    if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
+    if (count != 0 && kids == nullptr) return false;
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return false;
+    SegmentRecord have = segment_record_kind(body);
+    if (have < SegmentRecordLineVecInner2 || have > SegmentRecordLineVecInner16) return false;
+    LineVecId copy[16];
+    for (U32 i = 0; i < count; i++) copy[i] = kids[i];
+    if (have != (SegmentRecord)kind && !relocate_live(sys, id.v, kind, &body)) return false;
+    segment_node_set_count(body, count);
+    segment_node_set_version(body, write_stamp(sys));
+    text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
+    segment_line_vec_inner_set_sums(body, size, units, lines);
+    U32* slot = segment_line_vec_inner_kids(body);
+    U8 got_cap = cap_of_kind((SegmentRecord)kind);
+    for (U32 i = 0; i < count; i++) slot[i] = copy[i].v;
+    for (U32 i = count; i < got_cap; i++) slot[i] = 0;
+    return true;
 }
 
 bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U32 cap, U32* count, U32* size, U32* units, U32* lines) {

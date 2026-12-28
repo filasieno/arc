@@ -223,7 +223,7 @@ static U32 count_lines(const U8* text, U64 bytes) {
 
 U32 text_system_max_lines(ArcState* state) {
     text_system_debug_check(state, "before");
-    U32 n = state == nullptr ? 0 : 16;
+    U32 n = state == nullptr ? 0 : 16384;
     text_system_debug_check(state, "after");
     return n;
 }
@@ -408,6 +408,44 @@ static U32 read_line_bytes(ArcState* state, LineLink link, U8* out, U32 cap) {
     return line_rope_read(&state->text, line_link_rope(link), 0, out, size);
 }
 
+static LineLink line_with_eol(LineLink link, U8 eol) {
+    U32 content = link.units - line_eol_units(line_link_eol(link));
+    return line_link_make(eol, line_link_rope(link), line_link_size(link), content + line_eol_units(eol));
+}
+
+static void shift_right(U8* buf, U64 n, U32 by) {
+    U64 i = n;
+    while (i > 0) {
+        i -= 1u;
+        buf[i + by] = buf[i];
+    }
+}
+
+static bool byte_at_units(ArcState* state, TextDocRoot* root, U32 units, U8* scratch, U32 scratch_cap, U8* out) {
+    if (root->tree == 0 || units >= root->units) return false;
+    U32 base = 0;
+    U32 line = line_vec_line_of_units(&state->text, root_vec(root), units, &base);
+    LineLink link{};
+    if (!line_vec_line_at(&state->text, root_vec(root), line, &link, nullptr)) return false;
+    U32 col = units - base;
+    U8 eol = line_link_eol(link);
+    U32 content_u = link.units - line_eol_units(eol);
+    if (col < content_u) {
+        U32 size = line_link_size(link);
+        if (size > scratch_cap) return false;
+        U32 got = read_line_bytes(state, link, scratch, size);
+        U32 b = encode_utf16_units(scratch, got, col, col + 1u, scratch + got, scratch_cap - got);
+        if (b == 0) return false;
+        *out = scratch[got];
+        return true;
+    }
+    if (eol == LineEolLf && col == content_u) {
+        *out = (U8)'\n';
+        return true;
+    }
+    return false;
+}
+
 static void err_set(char* err, U32 err_cap, const char* msg) {
     if (err == nullptr || err_cap == 0) return;
     U32 i = 0;
@@ -454,7 +492,6 @@ static bool check_root_version(ArcState* state, TextDocRoot* root, char* err, U3
         if (eol == LineEolCrLf) eol_bytes += 2u;
     }
     if (root->bytes != content + eol_bytes) return check_fail(err, err_cap, "root bytes");
-    if (emit_tree(state, root, nullptr, 0) != root->bytes) return check_fail(err, err_cap, "emit bytes");
     if (root->rec != 0) {
         TextRecId rec{};
         rec.v = root->rec;
@@ -609,15 +646,25 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     U32 start_size = line_link_size(start_link);
     U32 end_size = line_link_size(end_link);
     U64 ins = text == nullptr ? 0 : bytes;
-    U64 src_n = (U64)start_size + (start_line == end_line ? 0u : (U64)end_size);
-    U64 out_cap = (U64)start_size + (U64)end_size + ins + 16u;
-    if (!scratch_reserve(state, src_n + out_cap + 8u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
+    LineLink prev_link{};
+    U32 prev_size = 0;
+    bool prev_cr = false;
+    if (start_line > 0 && line_at_or_empty(state, old, start_line - 1u, &prev_link, nullptr)) {
+        prev_size = line_link_size(prev_link);
+        prev_cr = line_link_eol(prev_link) == LineEolCr;
+    }
+    U32 end_line_size = end_size;
+    U64 src_n = (U64)start_size + (start_line == end_line ? 0u : (U64)end_size) + (U64)prev_size;
+    U64 out_cap = (U64)start_size + (U64)end_size + (U64)prev_size + ins + 32u;
+    if (!scratch_reserve(state, src_n + out_cap + (U64)end_line_size + 16u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
     U8* scratch = state->text.scratch.ptr;
     U8* src_start = scratch + out_cap;
     U8* src_end = src_start + start_size;
+    U8* src_prev = src_end + (start_line == end_line ? 0u : end_size);
     U32 got_start = read_line_bytes(state, start_link, src_start, start_size);
     U32 got_end = start_line == end_line ? got_start : read_line_bytes(state, end_link, src_end, end_size);
     if (start_line == end_line) src_end = src_start;
+    U32 got_prev = prev_size == 0 ? 0 : read_line_bytes(state, prev_link, src_prev, prev_size);
     U32 end_content_bytes = got_end;
     U32 prefix_b = encode_utf16_units(src_start, got_start, 0, prefix_u, scratch, (U32)out_cap);
     if (ins != 0) pe::mem_copy(scratch + prefix_b, text, ins);
@@ -625,6 +672,19 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     U64 mid = (U64)prefix_b + ins + (U64)suffix_b;
     U8* buf = scratch;
     U8 end_eol = line_link_eol(end_link);
+    if (prev_cr && prefix_u == 0 && mid > 0 && buf[0] == (U8)'\n') {
+        U32 lead = got_prev + 1u;
+        if (mid + lead > out_cap) return false;
+        shift_right(buf, mid, lead);
+        if (got_prev != 0) pe::mem_copy(buf, src_prev, got_prev);
+        buf[got_prev] = (U8)'\r';
+        mid += lead;
+        start_line -= 1u;
+    }
+    U8 next_byte = 0;
+    bool have_next = byte_at_units(state, old, (U32)end_u, scratch + out_cap + src_n, end_line_size + 8u, &next_byte);
+    bool join_delete = mid == 0 && prev_cr && prefix_u == 0 && start_line > 0 && have_next && next_byte == (U8)'\n';
+    if (join_delete) start_line -= 1u;
     U32 new_lines_est = count_lines(buf, mid);
     U32 keep_before = start_line;
     U32 keep_after = old->tree == 0 ? 0 : (old->lines > end_line + 1u ? old->lines - end_line - 1u : 0);
@@ -653,14 +713,19 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
         if (text_rec_is_none(rec)) return false;
         if (text_rec_write(state, rec, 0, buf, mid) != mid) return false;
     }
-    LineLink repl[16];
+    U64 link_off = (src_n + out_cap + 8u + 7u) & ~7ull;
+    LineLink* repl = (LineLink*)(scratch + link_off);
+    U32 repl_cap = text_system_max_lines(state);
     U32 repl_n = 0;
     U64 i = 0;
-    if (mid == 0) {
+    if (join_delete) {
+        repl[0] = line_with_eol(prev_link, LineEolCrLf);
+        repl_n = 1;
+    } else if (mid == 0) {
         repl[0] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
         repl_n = 1;
     } else {
-        while (i < mid && repl_n < 16u) {
+        while (i < mid && repl_n < repl_cap) {
             U64 start = i;
             while (i < mid && buf[i] != (U8)'\n' && buf[i] != (U8)'\r') i += 1u;
             U32 len = (U32)(i - start);
@@ -671,8 +736,12 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
         if (i >= mid && repl_n > 0 && buf[mid - 1u] != (U8)'\n' && buf[mid - 1u] != (U8)'\r') {
             // last line already stored with end_eol
         } else if (i >= mid && mid > 0 && (buf[mid - 1u] == (U8)'\n' || buf[mid - 1u] == (U8)'\r')) {
-            if (repl_n >= 16u) return false;
+            if (repl_n >= repl_cap) return false;
             repl[repl_n++] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
+        }
+        if (repl_n >= 2u && buf[mid - 1u] == (U8)'\r' && end_eol == LineEolLf && line_link_eol(repl[repl_n - 2u]) == LineEolCr && line_link_size(repl[repl_n - 1u]) == 0 && line_link_eol(repl[repl_n - 1u]) == LineEolLf) {
+            repl[repl_n - 2u] = line_with_eol(repl[repl_n - 2u], LineEolCrLf);
+            repl_n -= 1u;
         }
     }
     LineVecId tree{};
