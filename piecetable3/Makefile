@@ -26,7 +26,7 @@ build/pe_mem.o: ../pe/src/mem.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 TEST_HDRS = test/test_document_utf8.hpp
-TEST_SRCS = test/test_store.cpp test/test_coverage.cpp test/test_doc.cpp test/test_doc_coverage.cpp test/test_pools.cpp test/test_segment_record.cpp test/test_segment_fuzz.cpp test/test_line_node.cpp test/test_line_node_coverage.cpp test/test_node_coverage.cpp test/test_document.cpp test/test_document_utf8.cpp test/test_gc.cpp test/test_rope.cpp test/test_main.cpp
+TEST_SRCS = test/test_store.cpp test/test_coverage.cpp test/test_doc.cpp test/test_doc_coverage.cpp test/test_pools.cpp test/test_segment_record.cpp test/test_segment_fuzz.cpp test/test_line_node.cpp test/test_line_vec.cpp test/test_line_node_coverage.cpp test/test_node_coverage.cpp test/test_document.cpp test/test_document_utf8.cpp test/test_gc.cpp test/test_rope.cpp test/test_main.cpp
 SLOW_TEST_SRCS = test/test_document_utf8_slow.cpp test/test_main.cpp
 
 build/test_piecetable3: $(LIB_OBJS) $(TEST_SRCS) $(TEST_HDRS) | build

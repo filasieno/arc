@@ -223,7 +223,7 @@ static U32 count_lines(const U8* text, U64 bytes) {
 
 U32 text_system_max_lines(ArcState* state) {
     text_system_debug_check(state, "before");
-    U32 n = state == nullptr ? 0 : 16;
+    U32 n = state == nullptr ? 0 : 16384;
     text_system_debug_check(state, "after");
     return n;
 }
@@ -611,7 +611,7 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     U64 ins = text == nullptr ? 0 : bytes;
     U64 src_n = (U64)start_size + (start_line == end_line ? 0u : (U64)end_size);
     U64 out_cap = (U64)start_size + (U64)end_size + ins + 16u;
-    if (!scratch_reserve(state, src_n + out_cap + 8u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
+    if (!scratch_reserve(state, src_n + out_cap + 16u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
     U8* scratch = state->text.scratch.ptr;
     U8* src_start = scratch + out_cap;
     U8* src_end = src_start + start_size;
@@ -653,14 +653,16 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
         if (text_rec_is_none(rec)) return false;
         if (text_rec_write(state, rec, 0, buf, mid) != mid) return false;
     }
-    LineLink repl[16];
+    U64 link_off = (src_n + out_cap + 8u + 7u) & ~7ull;
+    LineLink* repl = (LineLink*)(scratch + link_off);
+    U32 repl_cap = text_system_max_lines(state);
     U32 repl_n = 0;
     U64 i = 0;
     if (mid == 0) {
         repl[0] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
         repl_n = 1;
     } else {
-        while (i < mid && repl_n < 16u) {
+        while (i < mid && repl_n < repl_cap) {
             U64 start = i;
             while (i < mid && buf[i] != (U8)'\n' && buf[i] != (U8)'\r') i += 1u;
             U32 len = (U32)(i - start);
@@ -671,7 +673,7 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
         if (i >= mid && repl_n > 0 && buf[mid - 1u] != (U8)'\n' && buf[mid - 1u] != (U8)'\r') {
             // last line already stored with end_eol
         } else if (i >= mid && mid > 0 && (buf[mid - 1u] == (U8)'\n' || buf[mid - 1u] == (U8)'\r')) {
-            if (repl_n >= 16u) return false;
+            if (repl_n >= repl_cap) return false;
             repl[repl_n++] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
         }
     }
