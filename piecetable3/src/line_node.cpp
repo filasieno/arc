@@ -7,6 +7,8 @@
 #include "text_rec.hpp"
 #include "text_rec_store.hpp"
 
+#include <simdutf.h>
+
 namespace piecetable3 {
 
 static void err_set(char* err, U32 err_cap, const char* msg) {
@@ -24,7 +26,7 @@ static bool fail(char* err, U32 err_cap, const char* msg) {
     return false;
 }
 
-static U32 utf16_units_of(const U8* s, U32 n) {
+static U32 utf16_units_scalar(const U8* s, U32 n) {
     U32 i = 0;
     U32 units = 0;
     while (i < n) {
@@ -78,6 +80,15 @@ static U32 utf16_units_of(const U8* s, U32 n) {
         i += need + 1u;
     }
     return units;
+}
+
+static U32 utf16_units_of(const U8* s, U32 n) {
+    if (s == nullptr || n == 0) return 0;
+    if (simdutf::validate_utf8((const char*)s, n)) {
+        size_t units = simdutf::utf16_length_from_utf8((const char*)s, n);
+        if (units <= 0xffffffffu) return (U32)units;
+    }
+    return utf16_units_scalar(s, n);
 }
 
 static bool span_has_break(const U8* s, U32 n) {
@@ -349,6 +360,7 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
     if (err != nullptr && err_cap != 0) err[0] = 0;
     if (sys == nullptr) return fail(err, err_cap, "null");
     if (id.v == 0) return true;
+    if (id.gen != 0 && !segment_link_gen_ok(sys, id.v, id.gen)) return fail(err, err_cap, "rope gen");
     LineRopeCheckFrame stack[kLineTreeMaxDepth];
     U32 sp = 0;
     stack[sp++] = LineRopeCheckFrame{id.v, 0};
@@ -393,19 +405,22 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
         if (count > cap) return fail(err, err_cap, "inner count");
         if (count == 1u) return fail(err, err_cap, "inner count");
         const U32* kids = segment_line_rope_inner_kids_c(body);
+        const U32* gens = segment_line_rope_inner_gens_c(body);
         U32 size = 0;
         U32 units = 0;
         for (U32 i = 0; i < count; i++) {
             LineRopeId child{};
             child.v = kids[i];
+            child.gen = gens == nullptr ? 0 : gens[i];
             if (child.v == 0) return fail(err, err_cap, "inner child");
+            if (!segment_link_gen_ok(sys, child.v, child.gen)) return fail(err, err_cap, "child gen");
             size += line_rope_size(sys, child);
             units += line_rope_code_point_size(sys, child);
             if (sp >= kLineTreeMaxDepth) return fail(err, err_cap, "depth");
             stack[sp++] = LineRopeCheckFrame{child.v, frame.depth + 1u};
         }
         for (U32 i = count; i < cap; i++) {
-            if (kids[i] != 0) return fail(err, err_cap, "unused child");
+            if (kids[i] != 0 || (gens != nullptr && gens[i] != 0)) return fail(err, err_cap, "unused child");
         }
         if (count == 0 && (segment_line_rope_inner_size(body) != 0 || segment_line_rope_inner_code_point_size(body) != 0 || segment_line_rope_inner_height(body) != 0)) return fail(err, err_cap, "empty sums");
         if (size != segment_line_rope_inner_size(body) || units != segment_line_rope_inner_code_point_size(body)) return fail(err, err_cap, "inner sums");
@@ -434,8 +449,10 @@ bool line_link_check(TextDocumentSystem* sys, LineLink link, char* err, U32 err_
     if (rope.v == 0) {
         if (link.size != 0) return fail(err, err_cap, "empty size");
         if (link.code_point_size != line_eol_units(eol)) return fail(err, err_cap, "empty units");
+        if (link.pad != 0) return fail(err, err_cap, "empty gen");
         return true;
     }
+    if (!segment_link_gen_ok(sys, rope.v, rope.gen)) return fail(err, err_cap, "link gen");
     if (!line_rope_check(sys, rope, err, err_cap)) return false;
     U32 size = line_rope_size(sys, rope);
     U32 units = line_rope_code_point_size(sys, rope) + line_eol_units(eol);
@@ -457,6 +474,7 @@ static bool occupancy_ok(U8 cap, U32 count, bool is_root, char* err, U32 err_cap
 bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* err, U32 err_cap) {
     if (err != nullptr && err_cap != 0) err[0] = 0;
     if (sys == nullptr) return fail(err, err_cap, "null");
+    if (id.v != 0 && id.gen != 0 && !segment_link_gen_ok(sys, id.v, id.gen)) return fail(err, err_cap, "vec gen");
     LineVecCheckFrame stack[kLineTreeMaxDepth * 2u];
     U32 sp = 0;
     U32 leaf_depth = 0xffffffffu;
@@ -470,7 +488,9 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         bool leaf = kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16;
         bool inner = kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16;
         if (!leaf && !inner) return fail(err, err_cap, "type");
-        U8 cap = line_vec_cap(sys, LineVecId{frame.node});
+        LineVecId frame_id{};
+        frame_id.v = frame.node;
+        U8 cap = line_vec_cap(sys, frame_id);
         U32 count = segment_node_count(body);
         if (frame.entered == 0) {
             if (segment_record_self(body) != frame.node) return fail(err, err_cap, "self");
@@ -490,7 +510,7 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
             for (U32 i = count; i < cap; i++) {
                 if (!line_link_is_none(links[i])) return fail(err, err_cap, "unused link");
             }
-            if (units != line_vec_code_point_size(sys, LineVecId{frame.node})) return fail(err, err_cap, "vec units");
+            if (units != line_vec_code_point_size(sys, frame_id)) return fail(err, err_cap, "vec units");
             if (leaf_depth == 0xffffffffu) leaf_depth = frame.depth;
             else if (frame.depth != leaf_depth) return fail(err, err_cap, "unbalanced");
             continue;
@@ -500,10 +520,11 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         U32 size = 0;
         U32 units = 0;
         U32 lines = 0;
-        if (!line_vec_inner_read(sys, LineVecId{frame.node}, kids, 16, &n, &size, &units, &lines)) return fail(err, err_cap, "inner");
+        if (!line_vec_inner_read(sys, frame_id, kids, 16, &n, &size, &units, &lines)) return fail(err, err_cap, "inner");
         const U32* raw_kids = segment_line_vec_inner_kids_c(body);
+        const U32* raw_gens = segment_line_vec_inner_gens_c(body);
         for (U32 i = n; i < cap; i++) {
-            if (raw_kids[i] != 0) return fail(err, err_cap, "unused child");
+            if (raw_kids[i] != 0 || (raw_gens != nullptr && raw_gens[i] != 0)) return fail(err, err_cap, "unused child");
         }
         if (n == 0 && (size != 0 || units != 0 || lines != 0 || segment_line_vec_inner_height(body) != 0)) return fail(err, err_cap, "empty sums");
         U32 sum_s = 0;
@@ -511,6 +532,7 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         U32 sum_l = 0;
         for (U32 i = 0; i < n; i++) {
             if (kids[i].v == 0) return fail(err, err_cap, "inner child");
+            if (!segment_link_gen_ok(sys, kids[i].v, kids[i].gen)) return fail(err, err_cap, "child gen");
             sum_s += line_vec_size(sys, kids[i]);
             sum_u += line_vec_code_point_size(sys, kids[i]);
             sum_l += line_vec_lines(sys, kids[i]);
@@ -538,6 +560,8 @@ bool line_tree_check(TextDocumentSystem* sys, TextNodeHdl root, char* err, U32 e
     if (text_node_hdl_is_none(root)) return true;
     LineVecId id{};
     id.v = root.v;
+    id.gen = root.gen;
+    if (!segment_link_gen_ok(sys, id.v, id.gen)) return fail(err, err_cap, "root gen");
     return line_vec_check(sys, id, true, err, err_cap);
 }
 

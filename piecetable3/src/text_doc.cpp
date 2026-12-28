@@ -1,6 +1,7 @@
 #include "text_doc.hpp"
 #include "text_doc_store.hpp"
 #include "text_rec_store.hpp"
+#include "segment_record.hpp"
 
 #include <stdio.h>
 
@@ -215,6 +216,7 @@ bool text_doc_add_version(ArcState* state, TextDocId id) {
                     if (src != nullptr && dst != nullptr) {
                         dst->tree = src->tree;
                         dst->tree_gen = src->tree_gen;
+                        text_gc_root_store(&state->text, dst->tree);
                         dst->code_point_size = src->code_point_size;
                         dst->lines = src->lines;
                         dst->size = src->size;

@@ -731,19 +731,37 @@ TEST(TextRec, AllocHugeSizeFailsAndKeepsStore) {
     arc_state_destroy(state);
 }
 
-TEST(TextRec, AllocAlwaysTakesFromWildBlock) {
+TEST(TextRec, AllocReusesExactFreeHole) {
     ArcState* state = fresh();
     TextRecId a = text_rec_alloc(state, 50);
     TextRecId b = text_rec_alloc(state, 50);
     ASSERT_TRUE(text_rec_free(state, a));
     TextRecId c = text_rec_alloc(state, 50);
     ASSERT_FALSE(text_rec_is_none(c));
-    EXPECT_EQ(text_rec_off(state, a), 0u);
-    EXPECT_EQ(text_rec_refcount(state, a), 0u);
+    EXPECT_EQ(text_rec_off(state, c), 0u);
+    EXPECT_EQ(text_rec_refcount(state, c), 1u);
     EXPECT_EQ(text_rec_off(state, b), 50u);
-    EXPECT_EQ(text_rec_off(state, c), 100u);
-    EXPECT_EQ(text_rec_off(state, text_rec_rightmost(state)), 150u);
-    check_bytes(state, 100u, 3996u, 2u, 2u);
+    EXPECT_EQ(text_rec_off(state, text_rec_rightmost(state)), 100u);
+    check_bytes(state, 100u, 3996u, 1u, 2u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, AllocSmallerSizeLandsInFreedMiddleHole) {
+    ArcState* state = fresh();
+    TextRecId a = text_rec_alloc(state, 40);
+    TextRecId b = text_rec_alloc(state, 40);
+    TextRecId c = text_rec_alloc(state, 40);
+    ASSERT_TRUE(text_rec_free(state, b));
+    TextRecId d = text_rec_alloc(state, 16);
+    ASSERT_FALSE(text_rec_is_none(d));
+    EXPECT_EQ(text_rec_off(state, d), 40u);
+    EXPECT_EQ(text_rec_size(state, d), 16u);
+    EXPECT_EQ(text_rec_off(state, a), 0u);
+    EXPECT_EQ(text_rec_off(state, c), 80u);
+    EXPECT_EQ(text_rec_refcount(state, b), 0u);
+    EXPECT_EQ(text_rec_off(state, b), 56u);
+    EXPECT_EQ(text_rec_size(state, b), 24u);
     check_table(state);
     arc_state_destroy(state);
 }

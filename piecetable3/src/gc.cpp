@@ -19,14 +19,93 @@ enum GcPhase : U32 {
     GcMark = 1,
     GcSweep = 2,
     GcCompact = 3,
+    GcPaint = 4,
 };
 
-static void paint_all_white(ArcState* state) {
-    U32 slots = text_node_hdl_pool_slots(state->text.hdls);
-    for (U32 i = 1; i < slots; i++) {
-        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, i);
-        if (!text_node_hdl_is_none(hdl)) text_node_hdl_set_color(state->text.hdls, hdl, TextNodeWhite);
+static void keep_live_tree(TextDocumentSystem* sys, U32 self);
+
+static void shade_grey(TextDocumentSystem* sys, TextNodeHdl hdl) {
+    if (sys == nullptr || text_node_hdl_is_none(hdl)) return;
+    if (text_node_hdl_color(sys->hdls, hdl) != TextNodeWhite) return;
+    text_node_hdl_set_gc_next(sys->hdls, hdl, sys->grey_head);
+    sys->grey_head = hdl.v;
+    text_node_hdl_set_color(sys->hdls, hdl, TextNodeGrey);
+}
+
+static void keep_black(TextDocumentSystem* sys, TextNodeHdl hdl) {
+    if (sys == nullptr || text_node_hdl_is_none(hdl)) return;
+    if (text_node_hdl_color(sys->hdls, hdl) == TextNodeBlack) return;
+    text_node_hdl_set_color(sys->hdls, hdl, TextNodeBlack);
+}
+
+void text_gc_on_free(TextDocumentSystem* sys, U32 self) {
+    if (sys == nullptr || self == 0 || sys->grey_head == 0) return;
+    TextNodeHdl hdl = text_node_hdl_from_slot(sys->hdls, self);
+    if (text_node_hdl_is_none(hdl)) return;
+    U32 next = text_node_hdl_gc_next(sys->hdls, hdl);
+    if (sys->grey_head == self) {
+        sys->grey_head = next;
+        text_node_hdl_set_gc_next(sys->hdls, hdl, 0);
+        return;
     }
+    U32 walk = sys->grey_head;
+    for (U32 n = 0; n < text_node_hdl_pool_slots(sys->hdls) && walk != 0; n++) {
+        TextNodeHdl cur = text_node_hdl_from_slot(sys->hdls, walk);
+        if (text_node_hdl_is_none(cur)) return;
+        U32 cur_next = text_node_hdl_gc_next(sys->hdls, cur);
+        if (cur_next == self) {
+            text_node_hdl_set_gc_next(sys->hdls, cur, next);
+            text_node_hdl_set_gc_next(sys->hdls, hdl, 0);
+            return;
+        }
+        walk = cur_next;
+    }
+}
+
+void text_gc_on_alloc(TextDocumentSystem* sys, U32 self) {
+    if (sys == nullptr || self == 0) return;
+    TextNodeHdl hdl = text_node_hdl_from_slot(sys->hdls, self);
+    if (text_node_hdl_is_none(hdl)) return;
+    if (sys->gc_phase == GcMark) shade_grey(sys, hdl);
+    else if (sys->gc_phase == GcSweep || sys->gc_phase == GcCompact) keep_black(sys, hdl);
+}
+
+void text_gc_write_barrier(TextDocumentSystem* sys, U32 parent, U32 child) {
+    if (sys == nullptr || parent == 0 || child == 0) return;
+    TextNodeHdl from = text_node_hdl_from_slot(sys->hdls, parent);
+    TextNodeHdl to = text_node_hdl_from_slot(sys->hdls, child);
+    if (text_node_hdl_is_none(from) || text_node_hdl_is_none(to)) return;
+    if (sys->gc_phase == GcMark) {
+        if (text_node_hdl_color(sys->hdls, from) != TextNodeBlack) return;
+        shade_grey(sys, to);
+        return;
+    }
+    if (sys->gc_phase == GcSweep || sys->gc_phase == GcCompact) keep_live_tree(sys, child);
+}
+
+void text_gc_root_store(TextDocumentSystem* sys, U32 child) {
+    if (sys == nullptr || child == 0) return;
+    TextNodeHdl hdl = text_node_hdl_from_slot(sys->hdls, child);
+    if (text_node_hdl_is_none(hdl)) return;
+    if (sys->gc_phase == GcMark || sys->gc_phase == GcPaint) shade_grey(sys, hdl);
+    else if (sys->gc_phase == GcSweep || sys->gc_phase == GcCompact) keep_live_tree(sys, child);
+}
+
+static U32 paint_step(ArcState* state, U32 budget) {
+    U32 spent = 0;
+    U32 slots = text_node_hdl_pool_slots(state->text.hdls);
+    if (state->text.paint_slot == 0) state->text.paint_slot = 1;
+    while (budget > 0 && state->text.paint_slot < slots) {
+        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, state->text.paint_slot);
+        if (!text_node_hdl_is_none(hdl) && text_node_hdl_color(state->text.hdls, hdl) != TextNodeGrey) {
+            text_node_hdl_set_color(state->text.hdls, hdl, TextNodeWhite);
+        }
+        state->text.paint_slot += 1u;
+        budget -= 1u;
+        spent += 1u;
+    }
+    if (state->text.paint_slot >= slots) state->text.gc_phase = GcMark;
+    return spent;
 }
 
 static void grey_push(ArcState* state, TextNodeHdl hdl) {
@@ -77,6 +156,52 @@ static void scan_node(ArcState* state, TextNodeHdl hdl) {
     }
 }
 
+static void keep_live_tree(TextDocumentSystem* sys, U32 self) {
+    if (sys == nullptr || self == 0) return;
+    TextNodeHdl root = text_node_hdl_from_slot(sys->hdls, self);
+    if (text_node_hdl_is_none(root)) return;
+    if (text_node_hdl_color(sys->hdls, root) == TextNodeBlack) return;
+    shade_grey(sys, root);
+    while (sys->grey_head != 0) {
+        TextNodeHdl hdl = text_node_hdl_from_slot(sys->hdls, sys->grey_head);
+        U32 next = text_node_hdl_is_none(hdl) ? 0 : text_node_hdl_gc_next(sys->hdls, hdl);
+        sys->grey_head = next;
+        if (text_node_hdl_is_none(hdl)) continue;
+        text_node_hdl_set_gc_next(sys->hdls, hdl, 0);
+        U8* body = segment_record_body(sys, hdl.v);
+        if (body != nullptr) {
+            SegmentRecord kind = segment_record_kind(body);
+            if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) {
+                U32 count = segment_node_count(body);
+                const LineLink* links = segment_line_vec_leaf_links_c(body);
+                for (U32 i = 0; i < count; i++) {
+                    U32 rope = line_link_rope(links[i]).v;
+                    if (rope == 0) continue;
+                    TextNodeHdl child = text_node_hdl_from_slot(sys->hdls, rope);
+                    if (!text_node_hdl_is_none(child) && text_node_hdl_color(sys->hdls, child) != TextNodeBlack) shade_grey(sys, child);
+                }
+            } else if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) {
+                U32 count = segment_node_count(body);
+                const U32* kids = segment_line_vec_inner_kids_c(body);
+                for (U32 i = 0; i < count; i++) {
+                    if (kids[i] == 0) continue;
+                    TextNodeHdl child = text_node_hdl_from_slot(sys->hdls, kids[i]);
+                    if (!text_node_hdl_is_none(child) && text_node_hdl_color(sys->hdls, child) != TextNodeBlack) shade_grey(sys, child);
+                }
+            } else if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) {
+                U32 count = segment_node_count(body);
+                const U32* kids = segment_line_rope_inner_kids_c(body);
+                for (U32 i = 0; i < count; i++) {
+                    if (kids[i] == 0) continue;
+                    TextNodeHdl child = text_node_hdl_from_slot(sys->hdls, kids[i]);
+                    if (!text_node_hdl_is_none(child) && text_node_hdl_color(sys->hdls, child) != TextNodeBlack) shade_grey(sys, child);
+                }
+            }
+        }
+        text_node_hdl_set_color(sys->hdls, hdl, TextNodeBlack);
+    }
+}
+
 static bool next_root(ArcState* state, TextNodeHdl* out) {
     TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
     while (state->text.root_doc < state->text.doc_table.slots) {
@@ -109,9 +234,9 @@ static bool next_root(ArcState* state, TextNodeHdl* out) {
 void text_system_gc_begin(ArcState* state) {
     text_system_debug_check(state, "before");
     if (state == nullptr) return;
-    paint_all_white(state);
-    state->text.gc_phase = GcMark;
+    state->text.gc_phase = GcPaint;
     state->text.grey_head = 0;
+    state->text.paint_slot = 1;
     state->text.root_doc = 1;
     state->text.root_walk = 0;
     state->text.root_left = 0;
@@ -313,7 +438,8 @@ U32 text_system_gc_step(ArcState* state, U32 budget) {
     U32 spent = 0;
     if (state != nullptr && budget != 0) {
         if (state->text.gc_phase == GcIdle) text_system_gc_begin(state);
-        if (state->text.gc_phase == GcMark) spent = mark_step(state, budget);
+        if (state->text.gc_phase == GcPaint) spent = paint_step(state, budget);
+        else if (state->text.gc_phase == GcMark) spent = mark_step(state, budget);
         else if (state->text.gc_phase == GcSweep) spent = sweep_step(state, budget);
         else if (state->text.gc_phase == GcCompact) spent = compact_step(state, budget);
     }

@@ -1,5 +1,6 @@
 #include "text_rec.hpp"
 #include "text_rec_store.hpp"
+#include "line_node.hpp"
 
 #include "pe/mem.hpp"
 
@@ -439,6 +440,24 @@ static U32 rec_wild_fit(TextRecTable* table, U64 size) {
     return text_rec_none_index();
 }
 
+static U32 rec_hole_fit(TextRecTable* table, U64 size) {
+    U32 cur = table->left;
+    TextRec* rec = recs(table);
+    while (cur != text_rec_none_index() && cur != table->right) {
+        if (rec[cur].refcount == 0 && rec[cur].size >= size) return cur;
+        cur = rec_next_index(table, cur);
+    }
+    return text_rec_none_index();
+}
+
+static bool rec_take_hole(TextRecTable* table, U32 hole, U32* live) {
+    TextRec* rec = recs(table);
+    rec[hole].refcount = 1;
+    rec[hole].code_point_size = 0;
+    *live = hole;
+    return true;
+}
+
 static bool rec_split_live(TextRecTable* table, U32 hole, U64 size, U32* live) {
     U32 id = rec_slot_alloc(table);
     TextRec* rec = recs(table);
@@ -493,14 +512,17 @@ TextRecId text_rec_alloc(ArcState* state, U64 size) {
     TextRecId out = text_rec_none();
     if (state != nullptr && size != 0 && size <= ~0ull - state->text.size) {
         TextRecTable* table = &state->text.table;
-        U32 hole = rec_wild_fit(table, size);
+        U32 hole = rec_hole_fit(table, size);
+        bool from_hole = hole != text_rec_none_index();
+        if (!from_hole) hole = rec_wild_fit(table, size);
         U64 grow_target = 0;
-        if (hole == text_rec_none_index() && !text_store_ready_grow(state, state->text.size + size, &grow_target)) hole = text_rec_none_index();
-        else if (table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) hole = text_rec_none_index();
-        else if (hole == text_rec_none_index() && rec_grow_cover(state, state->text.size + size)) hole = table->right;
+        if (!from_hole && hole == text_rec_none_index() && !text_store_ready_grow(state, state->text.size + size, &grow_target)) hole = text_rec_none_index();
+        else if ((!from_hole || recs(table)[hole].size > size) && table->free_head == text_rec_none_index() && !rec_table_grow(table, table->slots + 1u)) hole = text_rec_none_index();
+        else if (!from_hole && hole == text_rec_none_index() && rec_grow_cover(state, state->text.size + size)) hole = table->right;
         if (hole != text_rec_none_index()) {
             U32 live = text_rec_none_index();
-            rec_split_live(table, hole, size, &live);
+            if (from_hole && recs(table)[hole].size == size) rec_take_hole(table, hole, &live);
+            else rec_split_live(table, hole, size, &live);
             out = rec_id(table, live);
         }
         rec_stats_refresh(table);
@@ -666,57 +688,7 @@ static U32 rec_scan_code_points(ArcState* state, U32 index) {
             if (have - start < need) keep = have - start;
         }
         U32 scan = have - keep;
-        U32 i = 0;
-        while (i < scan) {
-            U8 c = buf[i];
-            if (c < 0x80u) {
-                total += 1u;
-                i += 1u;
-                continue;
-            }
-            U32 need = 0;
-            U32 cp = 0;
-            if ((c & 0xE0u) == 0xC0u) {
-                need = 1;
-                cp = c & 0x1Fu;
-            } else if ((c & 0xF0u) == 0xE0u) {
-                need = 2;
-                cp = c & 0x0Fu;
-            } else if ((c & 0xF8u) == 0xF0u) {
-                need = 3;
-                cp = c & 0x07u;
-            } else {
-                total += 1u;
-                i += 1u;
-                continue;
-            }
-            if (i + need >= scan) {
-                total += 1u;
-                i += 1u;
-                continue;
-            }
-            bool bad = false;
-            for (U32 k = 1; k <= need; k++) {
-                U8 cc = buf[i + k];
-                if ((cc & 0xC0u) != 0x80u) {
-                    bad = true;
-                    break;
-                }
-                cp = (cp << 6) | (cc & 0x3Fu);
-            }
-            if (c == 0xEDu && need == 2 && buf[i + 1] >= 0xA0u && buf[i + 1] <= 0xBFu && (buf[i + 2] & 0xC0u) == 0x80u) {
-                total += 1u;
-                i += 3u;
-                continue;
-            }
-            if (bad || (need == 1 && cp < 0x80u) || (need == 2 && cp < 0x800u) || (need == 3 && cp < 0x10000u) || cp > 0x10FFFFu) {
-                total += 1u;
-                i += 1u;
-                continue;
-            }
-            total += cp >= 0x10000u ? 2u : 1u;
-            i += need + 1u;
-        }
+        total += text_utf16_units(buf, scan);
         for (U32 k = 0; k < keep; k++) buf[k] = buf[scan + k];
         carry = keep;
         off += chunk;

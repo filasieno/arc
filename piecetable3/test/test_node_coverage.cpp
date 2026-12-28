@@ -717,13 +717,15 @@ TEST(NodeCoverage, RewriteRejectsBadCapsAndNullInputs) {
     EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), leaf, 2, nullptr, 1));
     EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), leaf, 2, links, 3));
     EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), inner, 2, links, 2));
-    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), LineVecId{99}, 2, links, 2));
+    LineVecId missing{};
+    missing.v = 99;
+    EXPECT_FALSE(line_vec_leaf_rewrite(sys_of(&f), missing, 2, links, 2));
     EXPECT_FALSE(line_vec_inner_rewrite(nullptr, inner, 2, kids, 2, 0, 0, 4));
     EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), inner, 3, kids, 2, 0, 0, 4));
     EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), inner, 2, nullptr, 1, 0, 0, 4));
     EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), inner, 2, kids, 3, 0, 0, 4));
     EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), leaf, 2, kids, 2, 0, 0, 4));
-    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), LineVecId{99}, 2, kids, 2, 0, 0, 4));
+    EXPECT_FALSE(line_vec_inner_rewrite(sys_of(&f), missing, 2, kids, 2, 0, 0, 4));
     drop(&f);
 }
 
@@ -752,7 +754,10 @@ TEST(NodeCoverage, InnerRewriteCopiesAliasedSlotsBeforeRelocate) {
     LineVecId kids[2] = {a, b};
     LineVecId id = line_vec_inner_create(sys_of(&f), 2, kids, 2, 0, 0, 4);
     U32* slot = segment_line_vec_inner_kids(segment_record_body(sys_of(&f), id.v));
-    LineVecId grown[3] = {LineVecId{slot[0]}, LineVecId{slot[1]}, c};
+    LineVecId grown[3]{};
+    grown[0].v = slot[0];
+    grown[1].v = slot[1];
+    grown[2] = c;
     ASSERT_TRUE(line_vec_inner_rewrite(sys_of(&f), id, 4, grown, 3, 0, 0, 6));
     LineVecId got[4];
     U32 count = 0;

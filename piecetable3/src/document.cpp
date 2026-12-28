@@ -410,6 +410,7 @@ static bool set_tree_root(ArcState* state, TextDocRoot* root, TextRecId rec, Lin
     TextNodeHdl hdl = segment_record_hdl(&state->text, tree.v);
     root->tree = hdl.v;
     root->tree_gen = hdl.gen;
+    text_gc_root_store(&state->text, hdl.v);
     root->code_point_size = units;
     root->lines = lines;
     root->size = (U32)bytes;
@@ -1028,6 +1029,7 @@ static bool finish_tree_root(ArcState* state, TextDocId id, TextDocRoot* root, T
     TextNodeHdl hdl = segment_record_hdl(&state->text, tree.v);
     root->tree = hdl.v;
     root->tree_gen = hdl.gen;
+    text_gc_root_store(&state->text, hdl.v);
     root->lines = line_vec_lines(&state->text, tree);
     root->code_point_size = line_vec_code_point_size(&state->text, tree);
     U32 content_bytes = line_vec_size(&state->text, tree);
