@@ -222,6 +222,37 @@ TEST(LineVecTree, LineOfUnitsPastEndReturnsLastLine) {
     drop(&f);
 }
 
+TEST(LineVecTree, SplitConcatStressKeepsOrderAndBalance) {
+    Fixture f = fresh();
+    LineLink links[300];
+    fill_links(links, 300);
+    LineVecId root = line_vec_build(sys_of(&f), links, 300);
+    ASSERT_NE(root.v, 0u);
+    U32 rng = 42;
+    for (U32 step = 0; step < 92u; step++) {
+        U32 lines = line_vec_lines(sys_of(&f), root);
+        rng = rng * 1664525u + 1013904223u;
+        U32 at = rng % (lines + 1u);
+        LineVecId left{};
+        LineVecId right{};
+        ASSERT_TRUE(line_vec_split(sys_of(&f), root, at, &left, &right));
+        if (left.v != 0) check_ok(&f, left);
+        if (right.v != 0) check_ok(&f, right);
+        root = line_vec_concat(sys_of(&f), left, right);
+        ASSERT_NE(root.v, 0u);
+        check_ok(&f, root);
+        expect_links(&f, root, links, 300);
+    }
+    LineVecId left{};
+    LineVecId right{};
+    ASSERT_TRUE(line_vec_split(sys_of(&f), root, 120, &left, &right));
+    root = line_vec_concat(sys_of(&f), left, right);
+    ASSERT_NE(root.v, 0u);
+    expect_links(&f, root, links, 300);
+    check_ok(&f, root);
+    drop(&f);
+}
+
 TEST(LineVecTree, QueriesRejectMissingLine) {
     Fixture f = fresh();
     LineLink links[20];

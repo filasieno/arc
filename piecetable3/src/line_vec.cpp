@@ -69,16 +69,36 @@ static bool read_inner(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U
 }
 
 static U32 vec_height(TextDocumentSystem* sys, LineVecId id) {
-    U32 height = 0;
-    LineVecId cur = id;
-    while (vec_is_inner(sys, cur) && height < kLineTreeMaxDepth) {
+    if (!vec_ok(sys, id)) return 0;
+    U32 stack_id[kLineTreeMaxDepth];
+    U32 stack_i[kLineTreeMaxDepth];
+    U32 sp = 0;
+    stack_id[sp] = id.v;
+    stack_i[sp] = 0;
+    sp += 1u;
+    U32 best = 0;
+    while (sp > 0) {
+        if (sp - 1u > best) best = sp - 1u;
+        LineVecId cur{};
+        cur.v = stack_id[sp - 1u];
+        if (!vec_is_inner(sys, cur)) {
+            sp -= 1u;
+            continue;
+        }
         LineVecId kids[16];
         U32 n = 0;
-        if (!read_inner(sys, cur, kids, &n) || n == 0) return height;
-        cur = kids[0];
-        height += 1u;
+        if (!read_inner(sys, cur, kids, &n) || stack_i[sp - 1u] >= n) {
+            sp -= 1u;
+            continue;
+        }
+        LineVecId child = kids[stack_i[sp - 1u]];
+        stack_i[sp - 1u] += 1u;
+        if (sp >= kLineTreeMaxDepth) return best;
+        stack_id[sp] = child.v;
+        stack_i[sp] = 0;
+        sp += 1u;
     }
-    return height;
+    return best;
 }
 
 static LineVecId collapse_root(TextDocumentSystem* sys, LineVecId root) {
@@ -101,38 +121,7 @@ static U32 balanced_groups(U32 count, U32 cap, U32 min) {
     return groups;
 }
 
-static LineVecId build_level(TextDocumentSystem* sys, const LineVecId* nodes, U32 count) {
-    if (sys == nullptr || nodes == nullptr || count == 0) return none_vec();
-    if (count == 1u) return nodes[0];
-    LineVecId level[kLineVecMaxLines];
-    if (count > kLineVecMaxLines) return none_vec();
-    for (U32 i = 0; i < count; i++) level[i] = nodes[i];
-    U32 n = count;
-    U32 guard = 0;
-    while (n > 1u && guard < kLineTreeMaxDepth) {
-        guard += 1u;
-        U32 groups = balanced_groups(n, kLineVecCap, 2);
-        LineVecId parents[kLineVecMaxLines];
-        U32 begin = 0;
-        for (U32 g = 0; g < groups; g++) {
-            U32 take = (n - begin) / (groups - g);
-            if (take < 2u) take = 2;
-            if (take > kLineVecCap) take = kLineVecCap;
-            U32 remain_groups = groups - g - 1u;
-            if (remain_groups > 0 && n - begin - take < remain_groups * 2u) {
-                take = n - begin - remain_groups * 2u;
-            }
-            if (take < 2u || begin + take > n) return none_vec();
-            parents[g] = make_inner(sys, level + begin, take);
-            if (parents[g].v == 0) return none_vec();
-            begin += take;
-        }
-        if (begin != n) return none_vec();
-        n = groups;
-        for (U32 i = 0; i < n; i++) level[i] = parents[i];
-    }
-    return n == 1u ? collapse_root(sys, level[0]) : none_vec();
-}
+static LineVecId concat_same(TextDocumentSystem* sys, LineVecId left, LineVecId right);
 
 static bool seek_line(TextDocumentSystem* sys, LineVecId root, U32 line, LineVecPath* path, LineVecId* leaf, U32* local) {
     if (path == nullptr || leaf == nullptr || local == nullptr || !vec_ok(sys, root)) return false;
@@ -224,18 +213,16 @@ static bool split_inner_path(TextDocumentSystem* sys, const LineVecPath* path, L
         if (!read_inner(sys, parent, kids, &n)) return false;
         U32 child = path->child[d - 1u];
         if (child >= n) return false;
-        LineVecId left_kids[16];
-        LineVecId right_kids[16];
-        U32 ln = 0;
-        U32 rn = 0;
-        for (U32 i = 0; i < child; i++) left_kids[ln++] = kids[i];
-        if (left_part.v != 0) left_kids[ln++] = left_part;
-        if (right_part.v != 0) right_kids[rn++] = right_part;
-        for (U32 i = child + 1u; i < n; i++) right_kids[rn++] = kids[i];
-        left_part = side_from_kids(sys, left_kids, ln);
-        right_part = side_from_kids(sys, right_kids, rn);
-        if (ln != 0 && left_part.v == 0) return false;
-        if (rn != 0 && right_part.v == 0) return false;
+        LineVecId left_side = side_from_kids(sys, kids, child);
+        LineVecId right_side = side_from_kids(sys, kids + child + 1u, n - child - 1u);
+        if (child != 0 && left_side.v == 0) return false;
+        if (child + 1u < n && right_side.v == 0) return false;
+        if (left_part.v == 0) left_part = left_side;
+        else if (left_side.v != 0) left_part = concat_same(sys, left_side, left_part);
+        if (right_part.v == 0) right_part = right_side;
+        else if (right_side.v != 0) right_part = concat_same(sys, right_part, right_side);
+        if (left_side.v != 0 && left_part.v == 0) return false;
+        if (right_side.v != 0 && right_part.v == 0) return false;
     }
     *left = collapse_root(sys, left_part);
     *right = collapse_root(sys, right_part);
@@ -259,8 +246,6 @@ static LineVecId merge_inners(TextDocumentSystem* sys, LineVecId left, LineVecId
     if (na + nb == 0 || na + nb > kLineVecCap) return none_vec();
     return make_inner(sys, kids, na + nb);
 }
-
-static LineVecId concat_same(TextDocumentSystem* sys, LineVecId left, LineVecId right);
 
 static LineVecId replace_edge(TextDocumentSystem* sys, LineVecId node, U32 index, LineVecId child) {
     LineVecId kids[16];
@@ -314,18 +299,18 @@ static LineVecId concat_into(TextDocumentSystem* sys, LineVecId tall, LineVecId 
     U32 sn = 0;
     if (!read_inner(sys, joined, split_kids, &sn) || sn < 2u) return none_vec();
     if (sn == 2u) return insert_split_child(sys, tall, index, split_kids[0], split_kids[1]);
-    LineVecId rebuilt[16];
+    LineVecId rebuilt[32];
     U32 m = 0;
     for (U32 i = 0; i < index; i++) rebuilt[m++] = kids[i];
-    for (U32 i = 0; i < sn; i++) {
-        if (m >= kLineVecCap) return none_vec();
-        rebuilt[m++] = split_kids[i];
-    }
-    for (U32 i = index + 1u; i < n; i++) {
-        if (m >= kLineVecCap) return none_vec();
-        rebuilt[m++] = kids[i];
-    }
-    return make_inner(sys, rebuilt, m);
+    for (U32 i = 0; i < sn; i++) rebuilt[m++] = split_kids[i];
+    for (U32 i = index + 1u; i < n; i++) rebuilt[m++] = kids[i];
+    if (m <= kLineVecCap) return make_inner(sys, rebuilt, m);
+    U32 mid = m / 2u;
+    LineVecId a = make_inner(sys, rebuilt, mid);
+    LineVecId b = make_inner(sys, rebuilt + mid, m - mid);
+    if (a.v == 0 || b.v == 0) return none_vec();
+    LineVecId roots[2] = {a, b};
+    return make_inner(sys, roots, 2);
 }
 
 static LineVecId concat_same(TextDocumentSystem* sys, LineVecId left, LineVecId right) {
@@ -535,19 +520,21 @@ LineVecId line_vec_build(TextDocumentSystem* sys, const LineLink* links, U32 cou
     if (sys == nullptr || count == 0 || count > kLineVecMaxLines || links == nullptr) return none_vec();
     if (count <= kLineVecCap) return make_leaf(sys, links, count);
     U32 leaf_count = balanced_groups(count, kLineVecCap, 8);
-    LineVecId leaves[kLineVecMaxLines];
     U32 begin = 0;
+    LineVecId root = none_vec();
     for (U32 i = 0; i < leaf_count; i++) {
         U32 n = (count - begin) / (leaf_count - i);
         if (n < 8u) n = 8;
         if (n > kLineVecCap) n = kLineVecCap;
         if (begin + n > count) n = count - begin;
-        leaves[i] = make_leaf(sys, links + begin, n);
-        if (leaves[i].v == 0) return none_vec();
+        LineVecId leaf = make_leaf(sys, links + begin, n);
+        if (leaf.v == 0) return none_vec();
+        root = root.v == 0 ? leaf : concat_same(sys, root, leaf);
+        if (root.v == 0) return none_vec();
         begin += n;
     }
     if (begin != count) return none_vec();
-    return build_level(sys, leaves, leaf_count);
+    return collapse_root(sys, root);
 }
 
 bool line_vec_line_at(TextDocumentSystem* sys, LineVecId id, U32 line, LineLink* out, U32* start_units) {

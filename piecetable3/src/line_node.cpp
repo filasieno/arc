@@ -431,6 +431,7 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
     if (sys == nullptr) return fail(err, err_cap, "null");
     LineVecCheckFrame stack[kLineTreeMaxDepth * 2u];
     U32 sp = 0;
+    U32 leaf_depth = 0xffffffffu;
     stack[sp++] = LineVecCheckFrame{id.v, 0, (U8)(is_root ? 1 : 0), 0, 0};
     while (sp > 0) {
         LineVecCheckFrame frame = stack[--sp];
@@ -461,6 +462,8 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
                 if (!line_link_is_none(links[i])) return fail(err, err_cap, "unused link");
             }
             if (units != line_vec_units(sys, LineVecId{frame.node})) return fail(err, err_cap, "vec units");
+            if (leaf_depth == 0xffffffffu) leaf_depth = frame.depth;
+            else if (frame.depth != leaf_depth) return fail(err, err_cap, "unbalanced");
             continue;
         }
         LineVecId kids[16];
