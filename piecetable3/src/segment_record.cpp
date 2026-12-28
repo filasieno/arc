@@ -7,6 +7,7 @@
 #include "text_rec_store.hpp"
 
 #include "pe/mem.hpp"
+#include "line_node.hpp"
 
 namespace piecetable3 {
 
@@ -115,9 +116,9 @@ U32 segment_line_vec_inner_size(const U8* body) {
     return *(const U32*)(body + kVecInnerSizeOff);
 }
 
-U32 segment_line_vec_inner_units(const U8* body) {
+U32 segment_line_vec_inner_code_point_size(const U8* body) {
     if (body == nullptr) return 0;
-    return *(const U32*)(body + kVecInnerUnitsOff);
+    return *(const U32*)(body + kVecInnerCodePointSizeOff);
 }
 
 U32 segment_line_vec_inner_lines(const U8* body) {
@@ -135,9 +136,9 @@ U32 segment_line_rope_inner_size(const U8* body) {
     return *(const U32*)(body + kRopeInnerSizeOff);
 }
 
-U32 segment_line_rope_inner_units(const U8* body) {
+U32 segment_line_rope_inner_code_point_size(const U8* body) {
     if (body == nullptr) return 0;
-    return *(const U32*)(body + kRopeInnerUnitsOff);
+    return *(const U32*)(body + kRopeInnerCodePointSizeOff);
 }
 
 U32 segment_line_rope_inner_height(const U8* body) {
@@ -145,10 +146,10 @@ U32 segment_line_rope_inner_height(const U8* body) {
     return *(const U32*)(body + kRopeInnerHeightOff);
 }
 
-void segment_line_vec_inner_set_sums(U8* body, U32 size, U32 units, U32 lines) {
+void segment_line_vec_inner_set_sums(U8* body, U32 size, U32 code_point_size, U32 lines) {
     if (body == nullptr) return;
     *(U32*)(body + kVecInnerSizeOff) = size;
-    *(U32*)(body + kVecInnerUnitsOff) = units;
+    *(U32*)(body + kVecInnerCodePointSizeOff) = code_point_size;
     *(U32*)(body + kVecInnerLinesOff) = lines;
 }
 
@@ -157,10 +158,10 @@ void segment_line_vec_inner_set_height(U8* body, U32 height) {
     *(U32*)(body + kVecInnerHeightOff) = height;
 }
 
-void segment_line_rope_inner_set_sums(U8* body, U32 size, U32 units) {
+void segment_line_rope_inner_set_sums(U8* body, U32 size, U32 code_point_size) {
     if (body == nullptr) return;
     *(U32*)(body + kRopeInnerSizeOff) = size;
-    *(U32*)(body + kRopeInnerUnitsOff) = units;
+    *(U32*)(body + kRopeInnerCodePointSizeOff) = code_point_size;
 }
 
 void segment_line_rope_inner_set_height(U8* body, U32 height) {
@@ -249,11 +250,11 @@ LineLink line_link_none() {
     return link;
 }
 
-LineLink line_link_make(U8 eol, LineRopeId rope, U32 size, U32 units) {
+LineLink line_link_make(U8 eol, LineRopeId rope, U32 size, U32 code_point_size) {
     LineLink link{};
     link.pack = ((U32)eol & 3u) | ((rope.v & kSelfIdMask) << 2);
     link.size = size;
-    link.units = units;
+    link.code_point_size = code_point_size;
     return link;
 }
 
@@ -271,12 +272,12 @@ U32 line_link_size(LineLink link) {
     return link.size;
 }
 
-U32 line_link_units(LineLink link) {
-    return link.units;
+U32 line_link_code_point_size(LineLink link) {
+    return link.code_point_size;
 }
 
 bool line_link_is_none(LineLink link) {
-    return link.pack == 0 && link.size == 0 && link.units == 0 && link.pad == 0;
+    return link.pack == 0 && link.size == 0 && link.code_point_size == 0 && link.pad == 0;
 }
 
 void free_seg_block_init(U8* body, U32 rec_bytes) {
@@ -514,7 +515,7 @@ bool line_vec_leaf_read(TextDocumentSystem* sys, LineVecId id, LineLink* links, 
     return true;
 }
 
-LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines) {
+LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 code_point_size, U32 lines) {
     LineVecId none{};
     U8 kind = inner_kind_for_cap(cap, false);
     if (kind == SegmentRecordNone || count > cap) return none;
@@ -523,7 +524,7 @@ LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId
     U8* body = nullptr;
     if (!create_live(sys, kind, &self, &body)) return none;
     segment_node_set_count(body, count);
-    segment_line_vec_inner_set_sums(body, size, units, lines);
+    segment_line_vec_inner_set_sums(body, size, code_point_size, lines);
     segment_line_vec_inner_set_height(body, vec_kids_height(sys, kids, count));
     U32* slot = segment_line_vec_inner_kids(body);
     for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
@@ -531,7 +532,7 @@ LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId
     return none;
 }
 
-bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines) {
+bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 code_point_size, U32 lines) {
     U8 kind = inner_kind_for_cap(cap, false);
     if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
     if (count != 0 && kids == nullptr) return false;
@@ -545,7 +546,7 @@ bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const
     segment_node_set_count(body, count);
     segment_node_set_version(body, write_stamp(sys));
     text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
-    segment_line_vec_inner_set_sums(body, size, units, lines);
+    segment_line_vec_inner_set_sums(body, size, code_point_size, lines);
     segment_line_vec_inner_set_height(body, vec_kids_height(sys, copy, count));
     U32* slot = segment_line_vec_inner_kids(body);
     U8 got_cap = cap_of_kind((SegmentRecord)kind);
@@ -554,7 +555,7 @@ bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const
     return true;
 }
 
-bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U32 cap, U32* count, U32* size, U32* units, U32* lines) {
+bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U32 cap, U32* count, U32* size, U32* code_point_size, U32* lines) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr || count == nullptr) return false;
     SegmentRecord kind = segment_record_kind(body);
@@ -567,7 +568,7 @@ bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids,
     for (U32 i = 0; i < n; i++) kids[i].v = slot[i];
     *count = n;
     if (size != nullptr) *size = segment_line_vec_inner_size(body);
-    if (units != nullptr) *units = segment_line_vec_inner_units(body);
+    if (code_point_size != nullptr) *code_point_size = segment_line_vec_inner_code_point_size(body);
     if (lines != nullptr) *lines = segment_line_vec_inner_lines(body);
     return true;
 }
@@ -582,9 +583,46 @@ LineRopeId line_rope_leaf_create(TextDocumentSystem* sys, U8 cap, const SliceLin
     if (!create_live(sys, kind, &self, &body)) return none;
     segment_node_set_count(body, count);
     SliceLink* slot = segment_line_rope_leaf_links(body);
-    for (U32 i = 0; i < count; i++) slot[i] = links[i];
+    for (U32 i = 0; i < count; i++) {
+        slot[i] = links[i];
+        if (slot[i].size != 0) {
+            U32 measured = 0;
+            if (slice_measure(sys, slot[i].rec, slot[i].off, slot[i].size, &measured)) slot[i].code_point_size = measured;
+        } else {
+            slot[i].code_point_size = 0;
+        }
+    }
     none.v = self;
     return none;
+}
+
+bool line_rope_leaf_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, const SliceLink* links, U32 count) {
+    U8 kind = leaf_kind_for_cap(cap, true);
+    if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
+    if (count != 0 && links == nullptr) return false;
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return false;
+    SegmentRecord have = segment_record_kind(body);
+    if (have < SegmentRecordSealedLine || have > SegmentRecordLineRopeLeaf3) return false;
+    SliceLink copy[3];
+    for (U32 i = 0; i < count; i++) copy[i] = links[i];
+    if (have != (SegmentRecord)kind && !relocate_live(sys, id.v, kind, &body)) return false;
+    segment_node_set_count(body, count);
+    segment_node_set_version(body, write_stamp(sys));
+    text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
+    SliceLink* slot = segment_line_rope_leaf_links(body);
+    U8 got_cap = cap_of_kind((SegmentRecord)kind);
+    for (U32 i = 0; i < count; i++) {
+        slot[i] = copy[i];
+        if (slot[i].size != 0) {
+            U32 measured = 0;
+            if (slice_measure(sys, slot[i].rec, slot[i].off, slot[i].size, &measured)) slot[i].code_point_size = measured;
+        } else {
+            slot[i].code_point_size = 0;
+        }
+    }
+    for (U32 i = count; i < got_cap; i++) slot[i] = SliceLink{};
+    return true;
 }
 
 bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* links, U32 cap, U32* count) {
@@ -602,7 +640,7 @@ bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* link
     return true;
 }
 
-LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 units) {
+LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 code_point_size) {
     LineRopeId none{};
     U8 kind = inner_kind_for_cap(cap, true);
     if (kind == SegmentRecordNone || count > cap) return none;
@@ -611,7 +649,7 @@ LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRop
     U8* body = nullptr;
     if (!create_live(sys, kind, &self, &body)) return none;
     segment_node_set_count(body, count);
-    segment_line_rope_inner_set_sums(body, size, units);
+    segment_line_rope_inner_set_sums(body, size, code_point_size);
     segment_line_rope_inner_set_height(body, rope_kids_height(sys, kids, count));
     U32* slot = segment_line_rope_inner_kids(body);
     for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
@@ -619,7 +657,30 @@ LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRop
     return none;
 }
 
-bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* kids, U32 cap, U32* count, U32* size, U32* units) {
+bool line_rope_inner_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 code_point_size) {
+    U8 kind = inner_kind_for_cap(cap, true);
+    if (sys == nullptr || kind == SegmentRecordNone || count > cap) return false;
+    if (count != 0 && kids == nullptr) return false;
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return false;
+    SegmentRecord have = segment_record_kind(body);
+    if (have != SegmentRecordLineRopeInner2 && have != SegmentRecordLineRopeInner3) return false;
+    LineRopeId copy[3];
+    for (U32 i = 0; i < count; i++) copy[i] = kids[i];
+    if (have != (SegmentRecord)kind && !relocate_live(sys, id.v, kind, &body)) return false;
+    segment_node_set_count(body, count);
+    segment_node_set_version(body, write_stamp(sys));
+    text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
+    segment_line_rope_inner_set_sums(body, size, code_point_size);
+    segment_line_rope_inner_set_height(body, rope_kids_height(sys, copy, count));
+    U32* slot = segment_line_rope_inner_kids(body);
+    U8 got_cap = cap_of_kind((SegmentRecord)kind);
+    for (U32 i = 0; i < count; i++) slot[i] = copy[i].v;
+    for (U32 i = count; i < got_cap; i++) slot[i] = 0;
+    return true;
+}
+
+bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* kids, U32 cap, U32* count, U32* size, U32* code_point_size) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr || count == nullptr) return false;
     SegmentRecord kind = segment_record_kind(body);
@@ -632,7 +693,7 @@ bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* ki
     for (U32 i = 0; i < n; i++) kids[i].v = slot[i];
     *count = n;
     if (size != nullptr) *size = segment_line_rope_inner_size(body);
-    if (units != nullptr) *units = segment_line_rope_inner_units(body);
+    if (code_point_size != nullptr) *code_point_size = segment_line_rope_inner_code_point_size(body);
     return true;
 }
 

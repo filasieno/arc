@@ -145,20 +145,26 @@ static bool scan_slice_bytes(ArcState* state, TextRecId rec, U32 offset, U32 siz
     return true;
 }
 
-LineRopeId line_rope_from_slice(TextDocumentSystem* sys, TextRecId rec, U32 offset, U32 size) {
-    LineRopeId none{};
-    if (sys == nullptr || size == 0) return none;
+bool slice_measure(TextDocumentSystem* sys, TextRecId rec, U32 offset, U32 size, U32* code_point_size) {
+    if (sys == nullptr || code_point_size == nullptr || size == 0) return false;
     ArcState state{};
     state.text = *sys;
     state.text.table.arena = &state.text.recs;
-    if (text_rec_is_none(rec) || text_rec_refcount(&state, rec) == 0) return none;
-    if ((U64)offset + (U64)size > text_rec_size(&state, rec)) return none;
-    U32 units = 0;
-    if (!scan_slice_bytes(&state, rec, offset, size, &units)) return none;
+    if (text_rec_is_none(rec) || text_rec_refcount(&state, rec) == 0) return false;
+    if ((U64)offset + (U64)size > text_rec_size(&state, rec)) return false;
+    return scan_slice_bytes(&state, rec, offset, size, code_point_size);
+}
+
+LineRopeId line_rope_from_slice(TextDocumentSystem* sys, TextRecId rec, U32 offset, U32 size) {
+    LineRopeId none{};
+    if (sys == nullptr || size == 0) return none;
+    U32 code_point_size = 0;
+    if (!slice_measure(sys, rec, offset, size, &code_point_size)) return none;
     SliceLink link{};
     link.rec = rec;
     link.off = offset;
     link.size = size;
+    link.code_point_size = code_point_size;
     return line_rope_leaf_create(sys, 1, &link, 1);
 }
 
@@ -178,7 +184,7 @@ LineVecId line_vec_inner_from_kids(TextDocumentSystem* sys, const LineVecId* kid
     U32 lines = 0;
     for (U32 i = 0; i < count; i++) {
         size += line_vec_size(sys, kids[i]);
-        units += line_vec_units(sys, kids[i]);
+        units += line_vec_code_point_size(sys, kids[i]);
         lines += line_vec_lines(sys, kids[i]);
     }
     return line_vec_inner_create(sys, cap, kids, count, size, units, lines);
@@ -199,26 +205,19 @@ U32 line_rope_size(TextDocumentSystem* sys, LineRopeId id) {
     return 0;
 }
 
-U32 line_rope_units(TextDocumentSystem* sys, LineRopeId id) {
+U32 line_rope_code_point_size(TextDocumentSystem* sys, LineRopeId id) {
     if (id.v == 0) return 0;
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
     if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
-        ArcState state{};
-        state.text = *sys;
-        state.text.table.arena = &state.text.recs;
         U32 n = segment_node_count(body);
         const SliceLink* links = segment_line_rope_leaf_links_c(body);
-        U32 units = 0;
-        for (U32 i = 0; i < n; i++) {
-            U32 got = 0;
-            if (!scan_slice_bytes(&state, links[i].rec, links[i].off, links[i].size, &got)) return 0;
-            units += got;
-        }
-        return units;
+        U32 code_point_size = 0;
+        for (U32 i = 0; i < n; i++) code_point_size += links[i].code_point_size;
+        return code_point_size;
     }
-    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return segment_line_rope_inner_units(body);
+    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return segment_line_rope_inner_code_point_size(body);
     return 0;
 }
 
@@ -237,18 +236,18 @@ U32 line_vec_size(TextDocumentSystem* sys, LineVecId id) {
     return 0;
 }
 
-U32 line_vec_units(TextDocumentSystem* sys, LineVecId id) {
+U32 line_vec_code_point_size(TextDocumentSystem* sys, LineVecId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
     if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) {
         U32 n = segment_node_count(body);
         const LineLink* links = segment_line_vec_leaf_links_c(body);
-        U32 units = 0;
-        for (U32 i = 0; i < n; i++) units += links[i].units;
-        return units;
+        U32 code_point_size = 0;
+        for (U32 i = 0; i < n; i++) code_point_size += links[i].code_point_size;
+        return code_point_size;
     }
-    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_units(body);
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_code_point_size(body);
     return 0;
 }
 
@@ -379,11 +378,12 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
                 if (links[i].size == 0) return fail(err, err_cap, "slice size");
                 if (text_rec_is_none(links[i].rec) || text_rec_refcount(&state, links[i].rec) == 0) return fail(err, err_cap, "slice record");
                 if ((U64)links[i].off + (U64)links[i].size > text_rec_size(&state, links[i].rec)) return fail(err, err_cap, "slice span");
-                U32 units = 0;
-                if (!scan_slice_bytes(&state, links[i].rec, links[i].off, links[i].size, &units)) return fail(err, err_cap, "slice newline");
+                U32 code_point_size = 0;
+                if (!scan_slice_bytes(&state, links[i].rec, links[i].off, links[i].size, &code_point_size)) return fail(err, err_cap, "slice newline");
+                if (links[i].code_point_size != code_point_size) return fail(err, err_cap, "slice code points");
             }
             for (U32 i = count; i < cap; i++) {
-                if (!text_rec_is_none(links[i].rec) || links[i].off != 0 || links[i].size != 0) return fail(err, err_cap, "unused slice");
+                if (!text_rec_is_none(links[i].rec) || links[i].off != 0 || links[i].size != 0 || links[i].code_point_size != 0) return fail(err, err_cap, "unused slice");
             }
             continue;
         }
@@ -400,15 +400,15 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
             child.v = kids[i];
             if (child.v == 0) return fail(err, err_cap, "inner child");
             size += line_rope_size(sys, child);
-            units += line_rope_units(sys, child);
+            units += line_rope_code_point_size(sys, child);
             if (sp >= kLineTreeMaxDepth) return fail(err, err_cap, "depth");
             stack[sp++] = LineRopeCheckFrame{child.v, frame.depth + 1u};
         }
         for (U32 i = count; i < cap; i++) {
             if (kids[i] != 0) return fail(err, err_cap, "unused child");
         }
-        if (count == 0 && (segment_line_rope_inner_size(body) != 0 || segment_line_rope_inner_units(body) != 0 || segment_line_rope_inner_height(body) != 0)) return fail(err, err_cap, "empty sums");
-        if (size != segment_line_rope_inner_size(body) || units != segment_line_rope_inner_units(body)) return fail(err, err_cap, "inner sums");
+        if (count == 0 && (segment_line_rope_inner_size(body) != 0 || segment_line_rope_inner_code_point_size(body) != 0 || segment_line_rope_inner_height(body) != 0)) return fail(err, err_cap, "empty sums");
+        if (size != segment_line_rope_inner_size(body) || units != segment_line_rope_inner_code_point_size(body)) return fail(err, err_cap, "inner sums");
         U32 expect_h = 0;
         if (count != 0) {
             LineRopeId first{};
@@ -433,14 +433,14 @@ bool line_link_check(TextDocumentSystem* sys, LineLink link, char* err, U32 err_
     LineRopeId rope = line_link_rope(link);
     if (rope.v == 0) {
         if (link.size != 0) return fail(err, err_cap, "empty size");
-        if (link.units != line_eol_units(eol)) return fail(err, err_cap, "empty units");
+        if (link.code_point_size != line_eol_units(eol)) return fail(err, err_cap, "empty units");
         return true;
     }
     if (!line_rope_check(sys, rope, err, err_cap)) return false;
     U32 size = line_rope_size(sys, rope);
-    U32 units = line_rope_units(sys, rope) + line_eol_units(eol);
+    U32 units = line_rope_code_point_size(sys, rope) + line_eol_units(eol);
     if (link.size != size) return fail(err, err_cap, "link size");
-    if (link.units != units) return fail(err, err_cap, "link units");
+    if (link.code_point_size != units) return fail(err, err_cap, "link units");
     return true;
 }
 
@@ -485,12 +485,12 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
             U32 units = 0;
             for (U32 i = 0; i < count; i++) {
                 if (!line_link_check(sys, links[i], err, err_cap)) return false;
-                units += links[i].units;
+                units += links[i].code_point_size;
             }
             for (U32 i = count; i < cap; i++) {
                 if (!line_link_is_none(links[i])) return fail(err, err_cap, "unused link");
             }
-            if (units != line_vec_units(sys, LineVecId{frame.node})) return fail(err, err_cap, "vec units");
+            if (units != line_vec_code_point_size(sys, LineVecId{frame.node})) return fail(err, err_cap, "vec units");
             if (leaf_depth == 0xffffffffu) leaf_depth = frame.depth;
             else if (frame.depth != leaf_depth) return fail(err, err_cap, "unbalanced");
             continue;
@@ -512,7 +512,7 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         for (U32 i = 0; i < n; i++) {
             if (kids[i].v == 0) return fail(err, err_cap, "inner child");
             sum_s += line_vec_size(sys, kids[i]);
-            sum_u += line_vec_units(sys, kids[i]);
+            sum_u += line_vec_code_point_size(sys, kids[i]);
             sum_l += line_vec_lines(sys, kids[i]);
             if (sp >= kLineTreeMaxDepth * 2u) return fail(err, err_cap, "depth");
             stack[sp++] = LineVecCheckFrame{kids[i].v, frame.depth + 1u, 0, 0, 0};

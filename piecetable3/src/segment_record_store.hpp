@@ -19,12 +19,12 @@ constexpr U32 kNodeVersionOff = 0u;
 constexpr U32 kNodeCountOff = 4u;
 constexpr U32 kLeafLinksOff = 8u;
 constexpr U32 kVecInnerSizeOff = 8u;
-constexpr U32 kVecInnerUnitsOff = 12u;
+constexpr U32 kVecInnerCodePointSizeOff = 12u;
 constexpr U32 kVecInnerLinesOff = 16u;
 constexpr U32 kVecInnerHeightOff = 20u;
 constexpr U32 kVecInnerKidsOff = 24u;
 constexpr U32 kRopeInnerSizeOff = 8u;
-constexpr U32 kRopeInnerUnitsOff = 12u;
+constexpr U32 kRopeInnerCodePointSizeOff = 12u;
 constexpr U32 kRopeInnerHeightOff = 16u;
 constexpr U32 kRopeInnerKidsOff = 20u;
 
@@ -36,9 +36,9 @@ constexpr U32 kLineVecInnerBody2 = 32u;
 constexpr U32 kLineVecInnerBody4 = 40u;
 constexpr U32 kLineVecInnerBody8 = 56u;
 constexpr U32 kLineVecInnerBody16 = 88u;
-constexpr U32 kLineRopeLeafBody1 = 24u;
-constexpr U32 kLineRopeLeafBody2 = 40u;
-constexpr U32 kLineRopeLeafBody3 = 56u;
+constexpr U32 kLineRopeLeafBody1 = 32u;
+constexpr U32 kLineRopeLeafBody2 = 56u;
+constexpr U32 kLineRopeLeafBody3 = 80u;
 constexpr U32 kLineRopeInnerBody2 = 28u;
 constexpr U32 kLineRopeInnerBody3 = 32u;
 

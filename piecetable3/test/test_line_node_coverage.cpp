@@ -89,7 +89,7 @@ TEST(LineNodeCoverage, EmptySizeMustBeZero) {
 TEST(LineNodeCoverage, EmptyUnitsMustMatchEnding) {
     Fixture f = fresh();
     LineLink link = line_link_empty(LineEolCrLf);
-    link.units = 1;
+    link.code_point_size = 1;
     expect_link_broken(&f, link, "empty units");
     drop(&f);
 }
@@ -180,7 +180,7 @@ TEST(LineNodeCoverage, InvariantsDetectLeafUnitMismatch) {
     LineLink links[2] = {line_link_make(LineEolNone, rope, 2, 2), line_link_empty(LineEolNone)};
     LineVecId id = line_vec_leaf_from_links(sys_of(&f), links, 2);
     LineLink* slot = segment_line_vec_leaf_links(body_of(&f, id.v));
-    slot[0].units = 9;
+    slot[0].code_point_size = 9;
     expect_tree_broken(&f, id, "link units");
     drop(&f);
 }

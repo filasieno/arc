@@ -891,9 +891,9 @@ TEST(TextDocCoverage, RootUnlinkAllRejectsDeadPrev) {
     roots[current].next_free = text_doc_none_index();
     roots[current].tree = 0;
     roots[current].tree_gen = 0;
-    roots[current].units = 0;
+    roots[current].code_point_size = 0;
     roots[current].lines = 1;
-    roots[current].bytes = 0;
+    roots[current].size = 0;
     roots[current].rec = 0;
     roots[current].rec_gen = 0;
     roots[current].committed = 0;

@@ -23,9 +23,9 @@ struct TextDocRoot {
     U32 next_free;
     U32 tree;
     U32 tree_gen;
-    U32 units;
+    U32 code_point_size;
     U32 lines;
-    U32 bytes;
+    U32 size;
     U32 rec;
     U32 rec_gen;
     U32 committed;

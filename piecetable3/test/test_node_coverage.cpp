@@ -109,7 +109,7 @@ TEST(NodeCoverage, SliceScanKeepsSplitTwoByteAcrossChunk) {
     TextRecId rec = rec_with_bytes(f.state, bytes, 258);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 258);
     ASSERT_NE(rope.v, 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 257u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 257u);
     drop(&f);
 }
 
@@ -124,7 +124,7 @@ TEST(NodeCoverage, SliceScanKeepsSplitThreeByteAcrossChunk) {
     TextRecId rec = rec_with_bytes(f.state, bytes, 258);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 258);
     ASSERT_NE(rope.v, 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 256u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 256u);
     drop(&f);
 }
 
@@ -140,7 +140,7 @@ TEST(NodeCoverage, SliceScanKeepsSplitFourByteAcrossChunk) {
     TextRecId rec = rec_with_bytes(f.state, bytes, 259);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 259);
     ASSERT_NE(rope.v, 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 257u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 257u);
     drop(&f);
 }
 
@@ -165,12 +165,12 @@ TEST(NodeCoverage, QueryMissingIdsReturnZero) {
     LineVecId vec{};
     LineRopeId rope{};
     EXPECT_EQ(line_vec_size(sys_of(&f), vec), 0u);
-    EXPECT_EQ(line_vec_units(sys_of(&f), vec), 0u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), vec), 0u);
     EXPECT_EQ(line_vec_lines(sys_of(&f), vec), 0u);
     EXPECT_EQ(line_vec_count(sys_of(&f), vec), 0u);
     EXPECT_EQ(line_vec_cap(sys_of(&f), vec), 0);
     EXPECT_EQ(line_rope_size(sys_of(&f), rope), 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 0u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 0u);
     drop(&f);
 }
 
@@ -183,12 +183,12 @@ TEST(NodeCoverage, QueryWrongKindReturnsZero) {
     LineVecId as_vec{};
     as_vec.v = vec.v;
     EXPECT_EQ(line_rope_size(sys_of(&f), rope), 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 0u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 0u);
     TextRecId rec = rec_with_bytes(f.state, (const U8*)"ab", 2);
     LineRopeId leaf = line_rope_from_slice(sys_of(&f), rec, 0, 2);
     as_vec.v = leaf.v;
     EXPECT_EQ(line_vec_size(sys_of(&f), as_vec), 0u);
-    EXPECT_EQ(line_vec_units(sys_of(&f), as_vec), 0u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), as_vec), 0u);
     EXPECT_EQ(line_vec_lines(sys_of(&f), as_vec), 0u);
     drop(&f);
 }
@@ -374,10 +374,10 @@ TEST(NodeCoverage, AccessorsAcceptNullBodies) {
     EXPECT_EQ(segment_line_rope_inner_kids(nullptr), nullptr);
     EXPECT_EQ(segment_line_rope_inner_kids_c(nullptr), nullptr);
     EXPECT_EQ(segment_line_vec_inner_size(nullptr), 0u);
-    EXPECT_EQ(segment_line_vec_inner_units(nullptr), 0u);
+    EXPECT_EQ(segment_line_vec_inner_code_point_size(nullptr), 0u);
     EXPECT_EQ(segment_line_vec_inner_lines(nullptr), 0u);
     EXPECT_EQ(segment_line_rope_inner_size(nullptr), 0u);
-    EXPECT_EQ(segment_line_rope_inner_units(nullptr), 0u);
+    EXPECT_EQ(segment_line_rope_inner_code_point_size(nullptr), 0u);
     segment_line_vec_inner_set_sums(nullptr, 0, 0, 0);
     segment_line_rope_inner_set_sums(nullptr, 0, 0);
     EXPECT_EQ(segment_record_kind(nullptr), SegmentRecordNone);
@@ -517,7 +517,7 @@ TEST(NodeCoverage, SliceScanWalksContinuationToStart) {
     TextRecId rec = rec_with_bytes(f.state, bytes, 257);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 257);
     ASSERT_NE(rope.v, 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 257u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 257u);
     drop(&f);
 }
 
@@ -528,16 +528,18 @@ TEST(NodeCoverage, SliceScanLeavesCompleteAsciiAtChunkEnd) {
     TextRecId rec = rec_with_bytes(f.state, bytes, 257);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 257);
     ASSERT_NE(rope.v, 0u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 257u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 257u);
     drop(&f);
 }
 
-TEST(NodeCoverage, SliceUnitsReturnZeroWhenSpanIsBroken) {
+TEST(NodeCoverage, SliceUnitsKeepStoredSizeWhenSpanIsBroken) {
     Fixture f = fresh();
     TextRecId rec = rec_with_bytes(f.state, (const U8*)"ab", 2);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 2);
     segment_line_rope_leaf_links(segment_record_body(sys_of(&f), rope.v))[0].size = 8;
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 0u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 2u);
+    char err[80];
+    EXPECT_FALSE(line_rope_check(sys_of(&f), rope, err, 80));
     drop(&f);
 }
 

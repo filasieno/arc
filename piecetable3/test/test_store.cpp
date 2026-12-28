@@ -336,6 +336,35 @@ TEST(TextRec, WriteSizeWiderThanU32ClampsToRecord) {
     arc_state_destroy(state);
 }
 
+TEST(TextRec, WriteStoresCodePointSize) {
+    ArcState* state = fresh();
+    const char text[] = "a\xF0\x90\x90\x80" "b";
+    TextRecId a = text_rec_alloc(state, 6);
+    ASSERT_FALSE(text_rec_is_none(a));
+    EXPECT_EQ(text_rec_write(state, a, 0, text, 6), 6u);
+    EXPECT_EQ(text_rec_size(state, a), 6u);
+    EXPECT_EQ(text_rec_code_point_size(state, a), 4u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
+TEST(TextRec, WriteCountsCodePointsAcrossScanChunks) {
+    ArcState* state = fresh();
+    U8 text[300];
+    for (U32 i = 0; i < 100u; i++) {
+        text[i * 3u] = 0xE2u;
+        text[i * 3u + 1u] = 0x82u;
+        text[i * 3u + 2u] = 0xACu;
+    }
+    TextRecId a = text_rec_alloc(state, 300);
+    ASSERT_FALSE(text_rec_is_none(a));
+    EXPECT_EQ(text_rec_write(state, a, 0, text, 300), 300u);
+    EXPECT_EQ(text_rec_size(state, a), 300u);
+    EXPECT_EQ(text_rec_code_point_size(state, a), 100u);
+    check_table(state);
+    arc_state_destroy(state);
+}
+
 TEST(TextRec, WriteReadStayInsideRecord) {
     ArcState* state = fresh();
     TextRecId a = text_rec_alloc(state, 8);

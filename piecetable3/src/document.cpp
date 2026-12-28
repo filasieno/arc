@@ -11,7 +11,6 @@
 #include "text_doc_store.hpp"
 #include "text_rec_store.hpp"
 
-#include "ecs/arena.hpp"
 #include "pe/mem.hpp"
 
 #include <stdio.h>
@@ -27,14 +26,6 @@ static TextDocRoot* current_root(ArcState* state, TextDocId id) {
     if (slot == text_doc_none_index()) return nullptr;
     TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
     return text_doc_root_ptr(&state->text.root_table, docs[slot].root);
-}
-
-static bool scratch_reserve(ArcState* state, U64 need) {
-    if (need <= state->text.scratch.cap) return true;
-    U64 cap = state->text.scratch.cap;
-    while (cap < need) cap += 4096u;
-    if (pe::ecs_arena_resize(&state->text.scratch, cap) != pe::Status::Ok) return false;
-    return true;
 }
 
 static U8 eol_of(const U8* text, U64 n, U64* i) {
@@ -115,116 +106,95 @@ static U32 write_wtf8_unit(U32 unit, U8* out, U32 cap, U32 o) {
     return write_utf8_bytes(out, cap, o, buf, 3);
 }
 
-static U32 encode_utf16_units(const U8* s, U32 n, U32 start_u, U32 end_u, U8* out, U32 cap) {
-    if (s == nullptr || start_u >= end_u) return 0;
-    U32 i = 0;
+struct LineChars {
+    ArcState* state;
+    LineLink link;
+    U32 off;
+    U32 size;
+};
+
+static void line_chars_init(ArcState* state, LineLink link, LineChars* it) {
+    it->state = state;
+    it->link = link;
+    it->off = 0;
+    it->size = line_link_size(link);
+}
+
+static bool line_chars_next(LineChars* it, U8* raw, U32* nbytes, U32* units, U32* cp) {
+    if (it == nullptr || raw == nullptr || nbytes == nullptr || units == nullptr || cp == nullptr) return false;
+    if (it->off >= it->size) return false;
+    U32 want = it->size - it->off;
+    if (want > 4u) want = 4u;
+    U32 got = line_rope_read(&it->state->text, line_link_rope(it->link), it->off, raw, want);
+    if (got == 0) return false;
+    U32 take = 0;
+    U32 step = 0;
+    U32 value = 0;
+    if (!utf8_next(raw, got, 0, &take, &step, &value)) return false;
+    if (take > got) return false;
+    *nbytes = take;
+    *units = step;
+    *cp = value;
+    it->off += take;
+    return true;
+}
+
+static U32 line_encode_span(ArcState* state, LineLink link, U32 start_u, U32 end_u, U8* out, U32 cap, TextRecId rec, U32* rec_off) {
+    if (start_u >= end_u) return 0;
+    LineChars it{};
+    line_chars_init(state, link, &it);
     U32 seen = 0;
-    U32 o = 0;
-    while (i < n && seen < end_u) {
-        U32 bytes = 0;
+    U32 wrote = 0;
+    U8 raw[4];
+    while (seen < end_u) {
+        U32 nbytes = 0;
         U32 units = 0;
         U32 cp = 0;
-        if (!utf8_next(s, n, i, &bytes, &units, &cp)) break;
+        if (!line_chars_next(&it, raw, &nbytes, &units, &cp)) break;
         U32 u0 = seen;
         U32 u1 = seen + units;
         if (u1 > start_u && u0 < end_u) {
+            U8 tmp[4];
+            U32 n = 0;
             if (units == 2u) {
                 bool hi = u0 >= start_u && u0 < end_u;
                 bool lo = (u0 + 1u) >= start_u && (u0 + 1u) < end_u;
-                if (hi && lo) {
-                    o = write_utf8_bytes(out, cap, o, s + i, bytes);
-                } else if (hi) {
-                    o = write_wtf8_unit(0xD800u + ((cp - 0x10000u) >> 10), out, cap, o);
-                } else if (lo) {
-                    o = write_wtf8_unit(0xDC00u + ((cp - 0x10000u) & 0x3FFu), out, cap, o);
-                }
+                if (hi && lo) n = write_utf8_bytes(tmp, 4, 0, raw, nbytes);
+                else if (hi) n = write_wtf8_unit(0xD800u + ((cp - 0x10000u) >> 10), tmp, 4, 0);
+                else if (lo) n = write_wtf8_unit(0xDC00u + ((cp - 0x10000u) & 0x3FFu), tmp, 4, 0);
             } else {
-                o = write_utf8_bytes(out, cap, o, s + i, bytes);
+                n = write_utf8_bytes(tmp, 4, 0, raw, nbytes);
+            }
+            if (n != 0) {
+                if (!text_rec_is_none(rec) && rec_off != nullptr) {
+                    if (text_rec_write(state, rec, *rec_off, tmp, n) != n) return wrote;
+                    *rec_off += n;
+                } else if (out != nullptr) {
+                    write_utf8_bytes(out, cap, wrote, tmp, n);
+                }
+                wrote += n;
             }
         }
         seen = u1;
-        i += bytes;
     }
-    return o;
+    return wrote;
 }
 
-static U32 utf8_need(U8 c) {
-    if (c < 0x80u) return 1;
-    if ((c & 0xE0u) == 0xC0u) return 2;
-    if ((c & 0xF0u) == 0xE0u) return 3;
-    if ((c & 0xF8u) == 0xF0u) return 4;
-    return 1;
-}
-
-static U32 slice_take(const U8* text, U32 start, U32 len) {
-    U32 max = len < kLineSliceBytes ? len : kLineSliceBytes;
-    U32 off = 0;
-    while (off < len) {
-        U32 need = utf8_need(text[start + off]);
-        if (need > 1u) {
-            if (off + need > len) need = 1;
-            else {
-                for (U32 k = 1; k < need; k++) {
-                    if ((text[start + off + k] & 0xC0u) != 0x80u) {
-                        need = 1;
-                        break;
-                    }
-                }
-            }
-        }
-        if (off + need > max) break;
-        off += need;
-    }
-    if (off == 0) return len == 0 ? 0 : 1;
-    return off;
-}
-
-static LineLink make_line_at(ArcState* state, TextRecId rec, const U8* text, U32 rec_off, U32 len, U8 eol) {
+static LineLink make_line_at(ArcState* state, TextRecId rec, U32 rec_off, U32 len, U8 eol) {
     if (len == 0) return line_link_empty(eol);
-    SliceLink slices[kLineRopeMaxSlices];
-    U32 n = 0;
-    U32 off = 0;
-    while (off < len && n < kLineRopeMaxSlices) {
-        U32 take = slice_take(text, off, len - off);
-        slices[n].rec = rec;
-        slices[n].off = rec_off + off;
-        slices[n].size = take;
-        n += 1u;
-        off += take;
-    }
-    if (off < len) return line_link_none();
-    LineRopeId rope = line_rope_build(&state->text, slices, n);
+    LineRopeId rope = line_rope_from_slice(&state->text, rec, rec_off, len);
     if (rope.v == 0) return line_link_none();
-    U32 units = text_utf16_units(text, len) + line_eol_units(eol);
+    U32 units = line_rope_code_point_size(&state->text, rope) + line_eol_units(eol);
     return line_link_make(eol, rope, len, units);
 }
 
-static LineLink make_line(ArcState* state, TextRecId rec, const U8* text, U32 start, U32 len, U8 eol) {
-    return make_line_at(state, rec, text + start, start, len, eol);
-}
-
-static U32 count_lines(const U8* text, U64 bytes) {
-    U32 lines = 1;
-    U64 i = 0;
-    if (text == nullptr || bytes == 0) return 1;
-    while (i < bytes) {
-        if (text[i] == (U8)'\n') {
-            lines += 1u;
-            i += 1u;
-        } else if (text[i] == (U8)'\r') {
-            lines += 1u;
-            i += 1u;
-            if (i < bytes && text[i] == (U8)'\n') i += 1u;
-        } else {
-            i += 1u;
-        }
-    }
-    return lines;
+static LineLink make_line(ArcState* state, TextRecId rec, U32 start, U32 len, U8 eol) {
+    return make_line_at(state, rec, start, len, eol);
 }
 
 U32 text_system_max_lines(ArcState* state) {
     text_system_debug_check(state, "before");
-    U32 n = state == nullptr ? 0 : 16384;
+    U32 n = state == nullptr ? 0 : 0xffffffffu;
     text_system_debug_check(state, "after");
     return n;
 }
@@ -233,6 +203,104 @@ static LineVecId root_vec(TextDocRoot* root) {
     LineVecId id{};
     if (root != nullptr) id.v = root->tree;
     return id;
+}
+
+static bool rec_same(TextRecId a, TextRecId b) {
+    return a.v == b.v && a.gen == b.gen;
+}
+
+static bool set_tree_root(ArcState* state, TextDocRoot* root, TextRecId rec, LineVecId tree, U32 units, U32 lines, U64 bytes);
+static bool flush_leaf(ArcState* state, LineVecBulk* bulk, const LineLink* links, U32 count, bool only_leaf);
+
+static bool apply_root_rec(ArcState* state, TextRecId rec, bool hold, TextRecId fresh) {
+    if (text_rec_is_none(rec) || text_rec_refcount(state, rec) == 0) return true;
+    if (!text_rec_visit_first(state, rec)) return true;
+    if (hold) {
+        if (rec_same(rec, fresh)) return true;
+        return text_rec_retain(state, rec);
+    }
+    return text_rec_free(state, rec);
+}
+
+static bool walk_rope_recs(ArcState* state, LineRopeId rope, bool hold, TextRecId fresh) {
+    if (rope.v == 0) return true;
+    U32 stack_id[kLineTreeMaxDepth];
+    U32 stack_i[kLineTreeMaxDepth];
+    U32 sp = 0;
+    stack_id[sp] = rope.v;
+    stack_i[sp] = 0;
+    sp += 1u;
+    while (sp > 0) {
+        U32 cur = stack_id[sp - 1u];
+        U8* body = segment_record_body(&state->text, cur);
+        if (body == nullptr) return false;
+        SegmentRecord kind = segment_record_kind(body);
+        if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
+            U32 count = segment_node_count(body);
+            const SliceLink* links = segment_line_rope_leaf_links_c(body);
+            for (U32 i = 0; i < count; i++) {
+                if (!apply_root_rec(state, links[i].rec, hold, fresh)) return false;
+            }
+            sp -= 1u;
+            continue;
+        }
+        if (kind != SegmentRecordLineRopeInner2 && kind != SegmentRecordLineRopeInner3) return false;
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_rope_inner_kids_c(body);
+        if (stack_i[sp - 1u] >= count) {
+            sp -= 1u;
+            continue;
+        }
+        U32 child = kids[stack_i[sp - 1u]];
+        stack_i[sp - 1u] += 1u;
+        if (sp >= kLineTreeMaxDepth) return false;
+        stack_id[sp] = child;
+        stack_i[sp] = 0;
+        sp += 1u;
+    }
+    return true;
+}
+
+static bool walk_root_recs(ArcState* state, TextDocRoot* root, bool hold, TextRecId fresh) {
+    if (root == nullptr) return true;
+    text_rec_visit_begin(state);
+    if (root->rec != 0) {
+        TextRecId rec{};
+        rec.v = root->rec;
+        rec.gen = root->rec_gen;
+        if (!apply_root_rec(state, rec, hold, fresh)) return false;
+    }
+    if (root->tree == 0) return true;
+    U32 lines = line_vec_lines(&state->text, root_vec(root));
+    for (U32 i = 0; i < lines; i++) {
+        LineLink link{};
+        if (!line_vec_line_at(&state->text, root_vec(root), i, &link, nullptr)) return false;
+        if (!walk_rope_recs(state, line_link_rope(link), hold, fresh)) return false;
+    }
+    return true;
+}
+
+static bool hold_root_recs(ArcState* state, TextDocRoot* root, TextRecId fresh) {
+    return walk_root_recs(state, root, true, fresh);
+}
+
+static bool drop_root_recs(ArcState* state, TextDocRoot* root) {
+    return walk_root_recs(state, root, false, text_rec_none());
+}
+
+static bool drop_doc_recs(ArcState* state, TextDocId id) {
+    U32 slot = text_doc_slot(state, id);
+    if (slot == text_doc_none_index()) return false;
+    TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
+    U32 walk = docs[slot].root;
+    U32 versions = docs[slot].versions;
+    for (U32 i = 0; i < versions; i++) {
+        TextDocRoot* root = text_doc_root_ptr(&state->text.root_table, walk);
+        if (root == nullptr) return false;
+        if (!drop_root_recs(state, root)) return false;
+        walk = root->prev;
+    }
+    return true;
 }
 
 static bool line_matches(ArcState* state, LineLink link, const U8* text, U32 start, U32 len, U8 eol) {
@@ -254,60 +322,85 @@ static bool line_matches(ArcState* state, LineLink link, const U8* text, U32 sta
     return true;
 }
 
-static bool fill_links(ArcState* state, TextRecId rec, const U8* text, U64 bytes, LineLink* links, U32 cap, U32* lines_out, U32* units_out, TextDocRoot* old) {
+static bool push_batch_line(ArcState* state, LineVecBulk* bulk, LineLink* batch, U32* batch_n, LineLink link, bool last) {
+    if (*batch_n >= 16u) return false;
+    batch[*batch_n] = link;
+    *batch_n += 1u;
+    if (*batch_n < 16u && !last) return true;
+    bool only_leaf = last && bulk->count == 0;
+    if (!flush_leaf(state, bulk, batch, *batch_n, only_leaf)) return false;
+    *batch_n = 0;
+    return true;
+}
+
+static bool build_full_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, TextRecId rec, const U8* text, U64 bytes) {
+    LineVecBulk bulk{};
+    line_vec_bulk_init(&bulk);
+    LineLink batch[16];
+    U32 batch_n = 0;
     U32 lines = 0;
-    U64 i = 0;
     U32 units = 0;
-    if (bytes == 0) {
-        if (cap < 1u) return false;
-        links[0] = line_link_empty(LineEolNone);
-        *lines_out = 1;
-        *units_out = 0;
-        return true;
-    }
-    while (i < bytes || (lines == 0 && bytes == 0)) {
-        if (lines >= cap) return false;
+    U64 i = 0;
+    while (i < bytes || lines == 0) {
         U64 start = i;
         while (i < bytes && text[i] != (U8)'\n' && text[i] != (U8)'\r') i += 1u;
         U32 len = (U32)(i - start);
         U8 eol = eol_of(text, bytes, &i);
+        LineLink link = line_link_empty(eol);
         bool reused = false;
         if (old != nullptr && old->tree != 0 && lines < old->lines) {
             LineLink prev{};
             if (line_vec_line_at(&state->text, root_vec(old), lines, &prev, nullptr) && line_matches(state, prev, text, (U32)start, len, eol)) {
-                links[lines] = prev;
+                link = prev;
                 reused = true;
             }
         }
         if (!reused) {
-            links[lines] = make_line(state, rec, text, (U32)start, len, eol);
-            if (line_link_is_none(links[lines]) && !(len == 0 && eol == LineEolNone)) return false;
+            link = make_line(state, rec, (U32)start, len, eol);
+            if (line_link_is_none(link) && !(len == 0 && eol == LineEolNone)) {
+                line_vec_bulk_drop(&state->text, &bulk);
+                return false;
+            }
         }
-        units += links[lines].units;
+        units += link.code_point_size;
         lines += 1u;
-        if (i >= bytes && eol == LineEolNone) break;
+        bool last = i >= bytes && eol == LineEolNone;
+        if (!push_batch_line(state, &bulk, batch, &batch_n, link, last)) {
+            line_vec_bulk_drop(&state->text, &bulk);
+            return false;
+        }
+        if (last) break;
         if (i >= bytes) {
-            if (lines >= cap) return false;
-            links[lines] = line_link_empty(LineEolNone);
+            LineLink empty = line_link_empty(LineEolNone);
+            units += empty.code_point_size;
             lines += 1u;
+            if (!push_batch_line(state, &bulk, batch, &batch_n, empty, true)) {
+                line_vec_bulk_drop(&state->text, &bulk);
+                return false;
+            }
             break;
         }
     }
-    if (lines == 0) {
-        links[0] = line_link_empty(LineEolNone);
-        lines = 1;
+    if (batch_n != 0) {
+        if (!flush_leaf(state, &bulk, batch, batch_n, bulk.count == 0)) {
+            line_vec_bulk_drop(&state->text, &bulk);
+            return false;
+        }
     }
-    *lines_out = lines;
-    *units_out = units;
-    return true;
+    LineVecId tree = line_vec_bulk_root(&state->text, &bulk);
+    if (tree.v == 0) {
+        line_vec_bulk_drop(&state->text, &bulk);
+        return false;
+    }
+    return set_tree_root(state, root, rec, tree, units, lines, bytes);
 }
 
 static void set_empty_root(TextDocRoot* root) {
     root->tree = 0;
     root->tree_gen = 0;
-    root->units = 0;
+    root->code_point_size = 0;
     root->lines = 1;
-    root->bytes = 0;
+    root->size = 0;
     root->rec = 0;
     root->rec_gen = 0;
 }
@@ -317,9 +410,9 @@ static bool set_tree_root(ArcState* state, TextDocRoot* root, TextRecId rec, Lin
     TextNodeHdl hdl = segment_record_hdl(&state->text, tree.v);
     root->tree = hdl.v;
     root->tree_gen = hdl.gen;
-    root->units = units;
+    root->code_point_size = units;
     root->lines = lines;
-    root->bytes = (U32)bytes;
+    root->size = (U32)bytes;
     root->rec = rec.v;
     root->rec_gen = rec.gen;
     return true;
@@ -380,7 +473,6 @@ static bool build_open_tree(ArcState* state, TextDocRoot* root, TextRecId rec, U
     U32 batch_n = 0;
     U32 lines = 0;
     U32 units = 0;
-    U8 line_buf[kLineRopeMaxSlices * kLineSliceBytes];
     while (scan_pos(&scan) < bytes || lines == 0) {
         U64 start = scan_pos(&scan);
         U8 c = 0;
@@ -388,15 +480,11 @@ static bool build_open_tree(ArcState* state, TextDocRoot* root, TextRecId rec, U
             scan_get(&scan, &c);
         }
         U64 end = scan_pos(&scan);
-        if (end - start > sizeof(line_buf) || end > 0xffffffffull) {
+        if (end - start > 0xffffffffull || end > 0xffffffffull) {
             line_vec_bulk_drop(&state->text, &bulk);
             return false;
         }
         U32 len = (U32)(end - start);
-        if (len != 0 && text_rec_read(state, rec, start, line_buf, len) != len) {
-            line_vec_bulk_drop(&state->text, &bulk);
-            return false;
-        }
         U8 eol = LineEolNone;
         if (scan_peek(&scan, &c)) {
             if (c == (U8)'\n') {
@@ -411,16 +499,16 @@ static bool build_open_tree(ArcState* state, TextDocRoot* root, TextRecId rec, U
                 }
             }
         }
-        if (lines >= kLineVecMaxLines || batch_n >= 16u) {
+        if (batch_n >= 16u) {
             line_vec_bulk_drop(&state->text, &bulk);
             return false;
         }
-        batch[batch_n] = make_line_at(state, rec, line_buf, (U32)start, len, eol);
+        batch[batch_n] = make_line_at(state, rec, (U32)start, len, eol);
         if (line_link_is_none(batch[batch_n]) && !(len == 0 && eol == LineEolNone)) {
             line_vec_bulk_drop(&state->text, &bulk);
             return false;
         }
-        units += batch[batch_n].units;
+        units += batch[batch_n].code_point_size;
         batch_n += 1u;
         lines += 1u;
         if (batch_n == 16u) {
@@ -433,12 +521,12 @@ static bool build_open_tree(ArcState* state, TextDocRoot* root, TextRecId rec, U
         }
         if (scan_pos(&scan) >= bytes && eol == LineEolNone) break;
         if (scan_pos(&scan) >= bytes) {
-            if (lines >= kLineVecMaxLines || batch_n >= 16u) {
+            if (batch_n >= 16u) {
                 line_vec_bulk_drop(&state->text, &bulk);
                 return false;
             }
             batch[batch_n] = line_link_empty(LineEolNone);
-            units += batch[batch_n].units;
+            units += batch[batch_n].code_point_size;
             batch_n += 1u;
             lines += 1u;
             if (batch_n == 16u) {
@@ -472,23 +560,28 @@ static bool build_open_tree(ArcState* state, TextDocRoot* root, TextRecId rec, U
 
 static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, const U8* text, U64 bytes, U32 version) {
     (void)version;
-    if (count_lines(text, bytes) > text_system_max_lines(state)) return false;
     if (bytes == 0) {
         set_empty_root(root);
         return true;
     }
     TextRecId rec = text_rec_alloc(state, bytes);
     if (text_rec_is_none(rec)) return false;
-    if (text_rec_write(state, rec, 0, text, bytes) != bytes) return false;
-    if (old == nullptr) return build_open_tree(state, root, rec, bytes);
-    U32 cap = count_lines(text, bytes);
-    if (!scratch_reserve(state, (U64)cap * sizeof(LineLink) + 16u)) return false;
-    LineLink* links = (LineLink*)state->text.scratch.ptr;
-    U32 lines = 0;
-    U32 units = 0;
-    if (!fill_links(state, rec, text, bytes, links, cap, &lines, &units, old)) return false;
-    LineVecId tree = line_vec_build(&state->text, links, lines);
-    return set_tree_root(state, root, rec, tree, units, lines, bytes);
+    if (text_rec_write(state, rec, 0, text, bytes) != bytes) {
+        text_rec_free(state, rec);
+        return false;
+    }
+    if (old == nullptr) {
+        if (!build_open_tree(state, root, rec, bytes)) {
+            text_rec_free(state, rec);
+            return false;
+        }
+        return true;
+    }
+    if (!build_full_tree(state, root, old, rec, text, bytes)) {
+        text_rec_free(state, rec);
+        return false;
+    }
+    return true;
 }
 
 static U64 append_bytes(U8* out, U64 cap, U64* n, const U8* src, U64 len) {
@@ -533,14 +626,6 @@ static U64 emit_tree(ArcState* state, TextDocRoot* root, U8* out, U64 cap) {
     return n;
 }
 
-static bool load_text(ArcState* state, TextDocRoot* root, U8** text, U64* bytes) {
-    U64 need = root->bytes + 1u;
-    if (!scratch_reserve(state, need + 8u)) return false;
-    *text = state->text.scratch.ptr;
-    *bytes = emit_tree(state, root, *text, need);
-    return true;
-}
-
 static I64 clamp_i64(I64 v, I64 lo, I64 hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
@@ -556,42 +641,25 @@ static bool line_at_or_empty(ArcState* state, TextDocRoot* root, U32 line, LineL
     return line_vec_line_at(&state->text, root_vec(root), line, out, start_units);
 }
 
-static U32 read_line_bytes(ArcState* state, LineLink link, U8* out, U32 cap) {
-    U32 size = line_link_size(link);
-    if (size == 0 || out == nullptr) return 0;
-    if (size > cap) size = cap;
-    return line_rope_read(&state->text, line_link_rope(link), 0, out, size);
-}
-
 static LineLink line_with_eol(LineLink link, U8 eol) {
-    U32 content = link.units - line_eol_units(line_link_eol(link));
+    U32 content = link.code_point_size - line_eol_units(line_link_eol(link));
     return line_link_make(eol, line_link_rope(link), line_link_size(link), content + line_eol_units(eol));
 }
 
-static void shift_right(U8* buf, U64 n, U32 by) {
-    U64 i = n;
-    while (i > 0) {
-        i -= 1u;
-        buf[i + by] = buf[i];
-    }
-}
-
-static bool byte_at_units(ArcState* state, TextDocRoot* root, U32 units, U8* scratch, U32 scratch_cap, U8* out) {
-    if (root->tree == 0 || units >= root->units) return false;
+static bool byte_at_units(ArcState* state, TextDocRoot* root, U32 units, U8* out) {
+    if (out == nullptr || root->tree == 0 || units >= root->code_point_size) return false;
     U32 base = 0;
     U32 line = line_vec_line_of_units(&state->text, root_vec(root), units, &base);
     LineLink link{};
     if (!line_vec_line_at(&state->text, root_vec(root), line, &link, nullptr)) return false;
     U32 col = units - base;
     U8 eol = line_link_eol(link);
-    U32 content_u = link.units - line_eol_units(eol);
+    U32 content_u = link.code_point_size - line_eol_units(eol);
     if (col < content_u) {
-        U32 size = line_link_size(link);
-        if (size > scratch_cap) return false;
-        U32 got = read_line_bytes(state, link, scratch, size);
-        U32 b = encode_utf16_units(scratch, got, col, col + 1u, scratch + got, scratch_cap - got);
-        if (b == 0) return false;
-        *out = scratch[got];
+        U8 tmp[8];
+        U32 n = line_encode_span(state, link, col, col + 1u, tmp, 8, text_rec_none(), nullptr);
+        if (n == 0) return false;
+        *out = tmp[0];
         return true;
     }
     if (eol == LineEolLf && col == content_u) {
@@ -619,7 +687,7 @@ static bool check_fail(char* err, U32 err_cap, const char* msg) {
 static bool check_root_version(ArcState* state, TextDocRoot* root, char* err, U32 err_cap) {
     if (root == nullptr) return check_fail(err, err_cap, "root");
     if (root->tree == 0) {
-        if (root->bytes != 0 || root->units != 0 || root->tree_gen != 0 || root->lines != 1) return check_fail(err, err_cap, "empty root");
+        if (root->size != 0 || root->code_point_size != 0 || root->tree_gen != 0 || root->lines != 1) return check_fail(err, err_cap, "empty root");
         if (root->rec != 0 || root->rec_gen != 0) return check_fail(err, err_cap, "empty rec");
         return true;
     }
@@ -636,7 +704,7 @@ static bool check_root_version(ArcState* state, TextDocRoot* root, char* err, U3
     LineVecId id{};
     id.v = tree.v;
     if (root->lines != line_vec_lines(&state->text, id)) return check_fail(err, err_cap, "root lines");
-    if (root->units != line_vec_units(&state->text, id)) return check_fail(err, err_cap, "root units");
+    if (root->code_point_size != line_vec_code_point_size(&state->text, id)) return check_fail(err, err_cap, "root units");
     U32 content = line_vec_size(&state->text, id);
     U32 eol_bytes = 0;
     for (U32 i = 0; i < root->lines; i++) {
@@ -646,7 +714,7 @@ static bool check_root_version(ArcState* state, TextDocRoot* root, char* err, U3
         if (eol == LineEolLf || eol == LineEolCr) eol_bytes += 1u;
         if (eol == LineEolCrLf) eol_bytes += 2u;
     }
-    if (root->bytes != content + eol_bytes) return check_fail(err, err_cap, "root bytes");
+    if (root->size != content + eol_bytes) return check_fail(err, err_cap, "root bytes");
     if (root->rec != 0) {
         TextRecId rec{};
         rec.v = root->rec;
@@ -703,11 +771,11 @@ static I64 offset_of(ArcState* state, TextDocRoot* root, TextPos pos) {
     if (pos.line < 0) return 0;
     if (root->tree == 0) return 0;
     U32 lines = root->lines;
-    if (lines == 0 || pos.line >= (I64)lines) return (I64)root->units;
+    if (lines == 0 || pos.line >= (I64)lines) return (I64)root->code_point_size;
     LineLink link{};
     U32 start = 0;
     if (!line_vec_line_at(&state->text, root_vec(root), (U32)pos.line, &link, &start)) return 0;
-    U32 content = link.units - line_eol_units(line_link_eol(link));
+    U32 content = link.code_point_size - line_eol_units(line_link_eol(link));
     I64 ch = clamp_i64(pos.character, 0, content);
     return (I64)start + ch;
 }
@@ -716,7 +784,6 @@ static TextDocId open_doc(ArcState* state, const U8* text, U64 bytes, U32 versio
     TextDocId none = text_doc_none();
     if (state == nullptr || state->text.ready == 0) return none;
     if (text == nullptr && bytes != 0) return none;
-    if (count_lines(text, bytes) > text_system_max_lines(state)) return none;
     TextDocId id = text_doc_alloc(state);
     if (text_doc_is_none(id)) return none;
     TextDocRoot* root = current_root(state, id);
@@ -728,6 +795,14 @@ static TextDocId open_doc(ArcState* state, const U8* text, U64 bytes, U32 versio
     state->text.write_version = root->version;
     const U8* src = text == nullptr ? (const U8*)"" : text;
     if (!build_tree(state, root, nullptr, src, bytes, root->version)) {
+        text_doc_free(state, id);
+        return none;
+    }
+    TextRecId fresh{};
+    fresh.v = root->rec;
+    fresh.gen = root->rec_gen;
+    if (!hold_root_recs(state, root, fresh)) {
+        drop_root_recs(state, root);
         text_doc_free(state, id);
         return none;
     }
@@ -743,7 +818,8 @@ TextDocId text_system_open(ArcState* state, const U8* text, U64 bytes, U32 versi
 
 bool text_system_close(ArcState* state, TextDocId id) {
     text_system_debug_check(state, "before");
-    bool ok = text_doc_free(state, id);
+    bool ok = false;
+    if (state != nullptr && text_doc_live(state, id) && drop_doc_recs(state, id)) ok = text_doc_free(state, id);
     text_system_debug_check(state, "after");
     return ok;
 }
@@ -751,7 +827,6 @@ bool text_system_close(ArcState* state, TextDocId id) {
 static bool change_full_doc(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version) {
     if (state == nullptr || !text_doc_live(state, id)) return false;
     if (text == nullptr && bytes != 0) return false;
-    if (count_lines(text, bytes) > text_system_max_lines(state)) return false;
     if (!text_doc_add_version(state, id)) return false;
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;
@@ -759,7 +834,11 @@ static bool change_full_doc(ArcState* state, TextDocId id, const U8* text, U64 b
     const U8* src = text == nullptr ? (const U8*)"" : text;
     TextDocRoot* old = text_doc_root_ptr(&state->text.root_table, root->prev);
     state->text.write_version = root->version;
-    return build_tree(state, root, old, src, bytes, root->version);
+    if (!build_tree(state, root, old, src, bytes, root->version)) return false;
+    TextRecId fresh{};
+    fresh.v = root->rec;
+    fresh.gen = root->rec_gen;
+    return hold_root_recs(state, root, fresh);
 }
 
 bool text_system_change_full(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version) {
@@ -767,6 +846,257 @@ bool text_system_change_full(ArcState* state, TextDocId id, const U8* text, U64 
     bool ok = change_full_doc(state, id, text, bytes, version);
     text_system_debug_check(state, "after");
     return ok;
+}
+
+static bool text_has_break(const U8* text, U64 n) {
+    if (text == nullptr) return false;
+    for (U64 i = 0; i < n; i++) {
+        if (text[i] == (U8)'\n' || text[i] == (U8)'\r') return true;
+    }
+    return false;
+}
+
+static bool line_byte_of_units(ArcState* state, LineLink link, U32 units, U32* byte) {
+    if (byte == nullptr) return false;
+    U32 size = line_link_size(link);
+    if (units == 0) {
+        *byte = 0;
+        return true;
+    }
+    if (size == 0) return false;
+    LineChars it{};
+    line_chars_init(state, link, &it);
+    U32 seen = 0;
+    U8 raw[4];
+    while (seen < units) {
+        U32 take = 0;
+        U32 step = 0;
+        U32 cp = 0;
+        if (!line_chars_next(&it, raw, &take, &step, &cp)) return false;
+        if (seen + step > units) return false;
+        seen += step;
+    }
+    if (seen != units) return false;
+    *byte = it.off;
+    return true;
+}
+
+static bool write_line_content(ArcState* state, LineLink link, TextRecId rec, U32* rec_off) {
+    if (rec_off == nullptr) return false;
+    U32 size = line_link_size(link);
+    U32 at = 0;
+    while (at < size) {
+        U8 buf[64];
+        U32 take = size - at;
+        if (take > 64u) take = 64u;
+        U32 got = line_rope_read(&state->text, line_link_rope(link), at, buf, take);
+        if (got != take) return false;
+        if (text_rec_write(state, rec, *rec_off, buf, got) != got) return false;
+        *rec_off += got;
+        at += got;
+    }
+    return true;
+}
+
+static bool rec_last_byte(ArcState* state, TextRecId rec, U32 bytes, U8* out) {
+    if (out == nullptr || bytes == 0) return false;
+    return text_rec_read(state, rec, bytes - 1u, out, 1) == 1;
+}
+
+static LineVecId splice_tree(TextDocumentSystem* sys, LineVecId root, U32 start_line, U32 end_line, LineVecId repl) {
+    if (sys == nullptr) return LineVecId{};
+    if (root.v == 0) return repl;
+    U32 n = line_vec_lines(sys, root);
+    if (n == 0) return repl;
+    if (start_line > n) start_line = n;
+    if (end_line >= n) end_line = n - 1u;
+    LineVecId left{};
+    LineVecId rest{};
+    if (start_line == n) {
+        left = root;
+    } else {
+        line_vec_split(sys, root, start_line, &left, &rest);
+    }
+    LineVecId mid{};
+    LineVecId right{};
+    if (rest.v == 0) {
+        right = LineVecId{};
+    } else if (end_line < start_line) {
+        right = rest;
+    } else {
+        U32 drop = end_line - start_line + 1u;
+        line_vec_split(sys, rest, drop, &mid, &right);
+    }
+    LineVecId joined = line_vec_concat(sys, left, repl);
+    LineVecId out = line_vec_concat(sys, joined, right);
+    return out;
+}
+
+static bool rec_ends_break(ArcState* state, TextRecId rec, U32 bytes) {
+    U8 last_b = 0;
+    return rec_last_byte(state, rec, bytes, &last_b) && (last_b == (U8)'\n' || last_b == (U8)'\r');
+}
+
+static bool build_repl_tree(ArcState* state, TextRecId rec, U32 bytes, U8 end_eol, LineVecId* tree) {
+    if (tree == nullptr) return false;
+    *tree = LineVecId{};
+    RecScan scan{};
+    scan.state = state;
+    scan.rec = rec;
+    scan.bytes = bytes;
+    LineVecBulk bulk{};
+    line_vec_bulk_init(&bulk);
+    LineLink batch[16];
+    U32 batch_n = 0;
+    U32 seen = 0;
+    while (scan_pos(&scan) < bytes || seen == 0) {
+        U64 start = scan_pos(&scan);
+        U8 c = 0;
+        while (scan_peek(&scan, &c) && c != (U8)'\n' && c != (U8)'\r') {
+            scan_get(&scan, &c);
+        }
+        U64 end = scan_pos(&scan);
+        if (end - start > 0xffffffffull || end > 0xffffffffull) {
+            line_vec_bulk_drop(&state->text, &bulk);
+            return false;
+        }
+        U32 len = (U32)(end - start);
+        U8 eol = LineEolNone;
+        if (scan_peek(&scan, &c)) {
+            if (c == (U8)'\n') {
+                scan_get(&scan, &c);
+                eol = LineEolLf;
+            } else if (c == (U8)'\r') {
+                scan_get(&scan, &c);
+                eol = LineEolCr;
+                if (scan_peek(&scan, &c) && c == (U8)'\n') {
+                    scan_get(&scan, &c);
+                    eol = LineEolCrLf;
+                }
+            }
+        }
+        if (scan_pos(&scan) >= bytes && eol == LineEolNone) eol = end_eol;
+        LineLink link = make_line_at(state, rec, (U32)start, len, eol);
+        if (line_link_is_none(link) && !(len == 0 && eol == LineEolNone)) {
+            line_vec_bulk_drop(&state->text, &bulk);
+            return false;
+        }
+        seen += 1u;
+        bool ends_break = rec_ends_break(state, rec, bytes);
+        bool last = scan_pos(&scan) >= bytes && !ends_break;
+        if (!push_batch_line(state, &bulk, batch, &batch_n, link, last)) {
+            line_vec_bulk_drop(&state->text, &bulk);
+            return false;
+        }
+        if (last) break;
+        if (scan_pos(&scan) >= bytes) {
+            if (!push_batch_line(state, &bulk, batch, &batch_n, line_link_empty(end_eol), true)) {
+                line_vec_bulk_drop(&state->text, &bulk);
+                return false;
+            }
+            break;
+        }
+    }
+    if (batch_n != 0) {
+        if (!flush_leaf(state, &bulk, batch, batch_n, bulk.count == 0)) {
+            line_vec_bulk_drop(&state->text, &bulk);
+            return false;
+        }
+    }
+    LineVecId built = line_vec_bulk_root(&state->text, &bulk);
+    if (built.v == 0) {
+        line_vec_bulk_drop(&state->text, &bulk);
+        return false;
+    }
+    U8 last_b = 0;
+    U32 n = line_vec_lines(&state->text, built);
+    if (n >= 2u && rec_last_byte(state, rec, bytes, &last_b) && last_b == (U8)'\r' && end_eol == LineEolLf) {
+        LineLink prev{};
+        LineLink last_link{};
+        if (line_vec_line_at(&state->text, built, n - 2u, &prev, nullptr) && line_vec_line_at(&state->text, built, n - 1u, &last_link, nullptr) && line_link_eol(prev) == LineEolCr && line_link_size(last_link) == 0 && line_link_eol(last_link) == LineEolLf) {
+            LineLink merged = line_with_eol(prev, LineEolCrLf);
+            built = line_vec_replace_span(&state->text, built, n - 2u, n - 1u, &merged, 1);
+            if (built.v == 0) return false;
+        }
+    }
+    *tree = built;
+    return true;
+}
+
+static bool finish_tree_root(ArcState* state, TextDocId id, TextDocRoot* root, TextDocRoot* old, LineVecId tree, TextRecId rec) {
+    if (tree.v == 0) return false;
+    TextNodeHdl hdl = segment_record_hdl(&state->text, tree.v);
+    root->tree = hdl.v;
+    root->tree_gen = hdl.gen;
+    root->lines = line_vec_lines(&state->text, tree);
+    root->code_point_size = line_vec_code_point_size(&state->text, tree);
+    U32 content_bytes = line_vec_size(&state->text, tree);
+    U32 eol_bytes = 0;
+    for (U32 li = 0; li < root->lines; li++) {
+        LineLink link{};
+        if (!line_vec_line_at(&state->text, tree, li, &link, nullptr)) return false;
+        U8 eol = line_link_eol(link);
+        if (eol == LineEolLf || eol == LineEolCr) eol_bytes += 1u;
+        if (eol == LineEolCrLf) eol_bytes += 2u;
+    }
+    root->size = content_bytes + eol_bytes;
+    if (!text_rec_is_none(rec)) {
+        root->rec = rec.v;
+        root->rec_gen = rec.gen;
+    } else if (old != nullptr) {
+        root->rec = old->rec;
+        root->rec_gen = old->rec_gen;
+    }
+    if (!hold_root_recs(state, root, rec)) {
+        if (!text_rec_is_none(rec)) text_rec_free(state, rec);
+        return false;
+    }
+    char err[80];
+    return text_system_tree_check(state, id, err, 80);
+}
+
+static bool change_same_line_doc(ArcState* state, TextDocId id, U32 line, LineLink start_link, U32 prefix_b, U32 end_b, const U8* text, U64 ins, U32 version) {
+    if (!text_doc_add_version(state, id)) return false;
+    TextDocRoot* root = current_root(state, id);
+    if (root == nullptr) return false;
+    root->reserved[0] = version;
+    state->text.write_version = root->version;
+    TextDocRoot* old = text_doc_root_ptr(&state->text.root_table, root->prev);
+    LineRopeId rope = line_link_rope(start_link);
+    U32 old_size = line_link_size(start_link);
+    if (end_b > prefix_b) {
+        if (rope.v == 0 || prefix_b > old_size || end_b > old_size) return false;
+        if (prefix_b == 0 && end_b == old_size) rope = LineRopeId{};
+        else {
+            rope = line_rope_delete(&state->text, rope, prefix_b, end_b - prefix_b);
+            if (rope.v == 0) return false;
+        }
+    }
+    TextRecId rec = text_rec_none();
+    if (ins != 0) {
+        rec = text_rec_alloc(state, ins);
+        if (text_rec_is_none(rec)) return false;
+        if (text_rec_write(state, rec, 0, text, ins) != ins) {
+            text_rec_free(state, rec);
+            return false;
+        }
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = 0;
+        slice.size = (U32)ins;
+        slice.code_point_size = text_utf16_units(text, (U32)ins);
+        rope = line_rope_insert(&state->text, rope, prefix_b, slice);
+        if (rope.v == 0) {
+            text_rec_free(state, rec);
+            return false;
+        }
+    }
+    U8 eol = line_link_eol(start_link);
+    U32 size = (rope.v == 0) ? 0 : line_rope_size(&state->text, rope);
+    U32 units = ((rope.v == 0) ? 0 : line_rope_code_point_size(&state->text, rope)) + line_eol_units(eol);
+    LineLink repl = size == 0 ? line_link_empty(eol) : line_link_make(eol, rope, size, units);
+    LineVecId tree = line_vec_replace_span(&state->text, root_vec(old), line, line, &repl, 1);
+    return finish_tree_root(state, id, root, old, tree, rec);
 }
 
 static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, const U8* text, U64 bytes, U32 version) {
@@ -792,60 +1122,61 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     LineLink end_link{};
     if (!line_at_or_empty(state, old, start_line, &start_link, nullptr)) return false;
     if (!line_at_or_empty(state, old, end_line, &end_link, nullptr)) return false;
-    U32 start_content_u = start_link.units - line_eol_units(line_link_eol(start_link));
-    U32 end_content_u = end_link.units - line_eol_units(line_link_eol(end_link));
+    U32 start_content_u = start_link.code_point_size - line_eol_units(line_link_eol(start_link));
+    U32 end_content_u = end_link.code_point_size - line_eol_units(line_link_eol(end_link));
     U32 prefix_u = (U32)start_u - start_base;
     if (prefix_u > start_content_u) prefix_u = start_content_u;
     U32 end_col = (U32)end_u - end_base;
     if (end_col > end_content_u) end_col = end_content_u;
-    U32 start_size = line_link_size(start_link);
-    U32 end_size = line_link_size(end_link);
-    U64 ins = text == nullptr ? 0 : bytes;
+    U64 ins_try = text == nullptr ? 0 : bytes;
+    bool start_in_content = (U32)start_u <= start_base + start_content_u;
+    bool end_in_content = (U32)end_u <= end_base + end_content_u;
     LineLink prev_link{};
+    bool prev_cr = start_line > 0 && line_at_or_empty(state, old, start_line - 1u, &prev_link, nullptr) && line_link_eol(prev_link) == LineEolCr;
+    bool empties_lf_after_cr = prev_cr && prefix_u == 0 && end_col == start_content_u && ins_try == 0 && line_link_eol(start_link) == LineEolLf;
+    if (old->tree != 0 && start_line == end_line && start_in_content && end_in_content && !text_has_break(text, ins_try) && !empties_lf_after_cr) {
+        U32 prefix_b = 0;
+        U32 end_b = 0;
+        if (line_byte_of_units(state, start_link, prefix_u, &prefix_b) && line_byte_of_units(state, start_link, end_col, &end_b)) {
+            return change_same_line_doc(state, id, start_line, start_link, prefix_b, end_b, text, ins_try, version);
+        }
+    }
+    U64 ins = text == nullptr ? 0 : bytes;
     U32 prev_size = 0;
-    bool prev_cr = false;
     if (start_line > 0 && line_at_or_empty(state, old, start_line - 1u, &prev_link, nullptr)) {
         prev_size = line_link_size(prev_link);
         prev_cr = line_link_eol(prev_link) == LineEolCr;
     }
-    U32 end_line_size = end_size;
-    U64 src_n = (U64)start_size + (start_line == end_line ? 0u : (U64)end_size) + (U64)prev_size;
-    U64 out_cap = (U64)start_size + (U64)end_size + (U64)prev_size + ins + 32u;
-    if (!scratch_reserve(state, src_n + out_cap + (U64)end_line_size + 16u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
-    U8* scratch = state->text.scratch.ptr;
-    U8* src_start = scratch + out_cap;
-    U8* src_end = src_start + start_size;
-    U8* src_prev = src_end + (start_line == end_line ? 0u : end_size);
-    U32 got_start = read_line_bytes(state, start_link, src_start, start_size);
-    U32 got_end = start_line == end_line ? got_start : read_line_bytes(state, end_link, src_end, end_size);
-    if (start_line == end_line) src_end = src_start;
-    U32 got_prev = prev_size == 0 ? 0 : read_line_bytes(state, prev_link, src_prev, prev_size);
-    U32 end_content_bytes = got_end;
-    U32 prefix_b = encode_utf16_units(src_start, got_start, 0, prefix_u, scratch, (U32)out_cap);
-    if (ins != 0) pe::mem_copy(scratch + prefix_b, text, ins);
-    U32 suffix_b = encode_utf16_units(src_end, end_content_bytes, end_col, end_content_u, scratch + prefix_b + (U32)ins, (U32)(out_cap - prefix_b - ins));
+    U32 prefix_b = line_encode_span(state, start_link, 0, prefix_u, nullptr, 0, text_rec_none(), nullptr);
+    U32 suffix_b = line_encode_span(state, end_link, end_col, end_content_u, nullptr, 0, text_rec_none(), nullptr);
     U64 mid = (U64)prefix_b + ins + (U64)suffix_b;
-    U8* buf = scratch;
+    U8 first = 0;
+    bool have_first = false;
+    if (prefix_b != 0) {
+        U8 tmp[8];
+        have_first = line_encode_span(state, start_link, 0, prefix_u, tmp, 8, text_rec_none(), nullptr) != 0;
+        first = tmp[0];
+    } else if (ins != 0) {
+        first = text[0];
+        have_first = true;
+    } else if (suffix_b != 0) {
+        U8 tmp[8];
+        have_first = line_encode_span(state, end_link, end_col, end_content_u, tmp, 8, text_rec_none(), nullptr) != 0;
+        first = tmp[0];
+    }
     U8 end_eol = line_link_eol(end_link);
-    if (prev_cr && prefix_u == 0 && mid > 0 && buf[0] == (U8)'\n') {
-        U32 lead = got_prev + 1u;
-        if (mid + lead > out_cap) return false;
-        shift_right(buf, mid, lead);
-        if (got_prev != 0) pe::mem_copy(buf, src_prev, got_prev);
-        buf[got_prev] = (U8)'\r';
-        mid += lead;
+    bool prepend_cr = prev_cr && prefix_u == 0 && mid > 0 && have_first && first == (U8)'\n';
+    if (prepend_cr) {
+        mid += (U64)prev_size + 1u;
         start_line -= 1u;
     }
+    if (mid > 0xffffffffull) return false;
     U8 next_byte = 0;
-    bool have_next = byte_at_units(state, old, (U32)end_u, scratch + out_cap + src_n, end_line_size + 8u, &next_byte);
+    bool have_next = byte_at_units(state, old, (U32)end_u, &next_byte);
     bool join_delete = mid == 0 && prev_cr && prefix_u == 0 && start_line > 0 && have_next && next_byte == (U8)'\n';
     if (join_delete) start_line -= 1u;
-    U32 new_lines_est = count_lines(buf, mid);
     U32 keep_before = start_line;
     U32 keep_after = old->tree == 0 ? 0 : (old->lines > end_line + 1u ? old->lines - end_line - 1u : 0);
-    U32 total_est = keep_before + new_lines_est + keep_after;
-    if (old->tree == 0 && mid == 0) total_est = 1;
-    if (total_est > text_system_max_lines(state)) return false;
     if (!text_doc_add_version(state, id)) return false;
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;
@@ -855,81 +1186,61 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     if (mid == 0 && keep_before == 0 && keep_after == 0) {
         root->tree = 0;
         root->tree_gen = 0;
-        root->units = 0;
+        root->code_point_size = 0;
         root->lines = 1;
-        root->bytes = 0;
+        root->size = 0;
         root->rec = 0;
         root->rec_gen = 0;
-        return true;
+        return hold_root_recs(state, root, text_rec_none());
     }
     TextRecId rec = text_rec_none();
-    if (mid != 0) {
+    LineVecId repl{};
+    if (join_delete) {
+        LineLink one = line_with_eol(prev_link, LineEolCrLf);
+        if (old->tree == 0) repl = line_vec_build(&state->text, &one, 1);
+        else return finish_tree_root(state, id, root, old, line_vec_replace_span(&state->text, root_vec(old), start_line, end_line, &one, 1), rec);
+    } else if (mid == 0) {
+        LineLink one = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
+        if (old->tree == 0) repl = line_vec_build(&state->text, &one, 1);
+        else return finish_tree_root(state, id, root, old, line_vec_replace_span(&state->text, root_vec(old), start_line, end_line, &one, 1), rec);
+    } else {
         rec = text_rec_alloc(state, mid);
         if (text_rec_is_none(rec)) return false;
-        if (text_rec_write(state, rec, 0, buf, mid) != mid) return false;
-    }
-    U64 link_off = (src_n + out_cap + 8u + 7u) & ~7ull;
-    LineLink* repl = (LineLink*)(scratch + link_off);
-    U32 repl_cap = text_system_max_lines(state);
-    U32 repl_n = 0;
-    U64 i = 0;
-    if (join_delete) {
-        repl[0] = line_with_eol(prev_link, LineEolCrLf);
-        repl_n = 1;
-    } else if (mid == 0) {
-        repl[0] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
-        repl_n = 1;
-    } else {
-        while (i < mid && repl_n < repl_cap) {
-            U64 start = i;
-            while (i < mid && buf[i] != (U8)'\n' && buf[i] != (U8)'\r') i += 1u;
-            U32 len = (U32)(i - start);
-            U8 eol = eol_of(buf, mid, &i);
-            if (i >= mid && eol == LineEolNone) eol = end_eol;
-            repl[repl_n++] = make_line(state, rec, buf, (U32)start, len, eol);
+        U32 rec_off = 0;
+        if (prepend_cr) {
+            if (!write_line_content(state, prev_link, rec, &rec_off)) {
+                text_rec_free(state, rec);
+                return false;
+            }
+            U8 cr = (U8)'\r';
+            if (text_rec_write(state, rec, rec_off, &cr, 1) != 1) {
+                text_rec_free(state, rec);
+                return false;
+            }
+            rec_off += 1u;
         }
-        if (i >= mid && repl_n > 0 && buf[mid - 1u] != (U8)'\n' && buf[mid - 1u] != (U8)'\r') {
-            // last line already stored with end_eol
-        } else if (i >= mid && mid > 0 && (buf[mid - 1u] == (U8)'\n' || buf[mid - 1u] == (U8)'\r')) {
-            if (repl_n >= repl_cap) return false;
-            repl[repl_n++] = line_link_make(end_eol, LineRopeId{}, 0, line_eol_units(end_eol));
+        if (prefix_b != 0 && line_encode_span(state, start_link, 0, prefix_u, nullptr, 0, rec, &rec_off) != prefix_b) {
+            text_rec_free(state, rec);
+            return false;
         }
-        if (repl_n >= 2u && buf[mid - 1u] == (U8)'\r' && end_eol == LineEolLf && line_link_eol(repl[repl_n - 2u]) == LineEolCr && line_link_size(repl[repl_n - 1u]) == 0 && line_link_eol(repl[repl_n - 1u]) == LineEolLf) {
-            repl[repl_n - 2u] = line_with_eol(repl[repl_n - 2u], LineEolCrLf);
-            repl_n -= 1u;
+        if (ins != 0) {
+            if (text_rec_write(state, rec, rec_off, text, ins) != ins) {
+                text_rec_free(state, rec);
+                return false;
+            }
+            rec_off += (U32)ins;
+        }
+        if (suffix_b != 0 && line_encode_span(state, end_link, end_col, end_content_u, nullptr, 0, rec, &rec_off) != suffix_b) {
+            text_rec_free(state, rec);
+            return false;
+        }
+        if (rec_off != (U32)mid || !build_repl_tree(state, rec, (U32)mid, end_eol, &repl)) {
+            text_rec_free(state, rec);
+            return false;
         }
     }
-    LineVecId tree{};
-    if (old->tree == 0) {
-        tree = line_vec_build(&state->text, repl, repl_n);
-    } else {
-        tree = line_vec_replace_span(&state->text, root_vec(old), start_line, end_line, repl, repl_n);
-    }
-    if (tree.v == 0) return false;
-    TextNodeHdl hdl = segment_record_hdl(&state->text, tree.v);
-    root->tree = hdl.v;
-    root->tree_gen = hdl.gen;
-    root->lines = line_vec_lines(&state->text, tree);
-    root->units = line_vec_units(&state->text, tree);
-    U32 content_bytes = line_vec_size(&state->text, tree);
-    U32 eol_bytes = 0;
-    for (U32 li = 0; li < root->lines; li++) {
-        LineLink link{};
-        if (!line_vec_line_at(&state->text, tree, li, &link, nullptr)) return false;
-        U8 eol = line_link_eol(link);
-        if (eol == LineEolLf || eol == LineEolCr) eol_bytes += 1u;
-        if (eol == LineEolCrLf) eol_bytes += 2u;
-    }
-    root->bytes = content_bytes + eol_bytes;
-    if (!text_rec_is_none(rec)) {
-        root->rec = rec.v;
-        root->rec_gen = rec.gen;
-    } else if (old != nullptr) {
-        root->rec = old->rec;
-        root->rec_gen = old->rec_gen;
-    }
-    char err[80];
-    return text_system_tree_check(state, id, err, 80);
+    LineVecId tree = old->tree == 0 ? repl : splice_tree(&state->text, root_vec(old), start_line, end_line, repl);
+    return finish_tree_root(state, id, root, old, tree, rec);
 }
 
 bool text_system_change_range(ArcState* state, TextDocId id, TextRange range, const U8* text, U64 bytes, U32 version) {
@@ -977,7 +1288,7 @@ U32 text_system_line_count(ArcState* state, TextDocId id) {
 U32 text_system_units(ArcState* state, TextDocId id) {
     text_system_debug_check(state, "before");
     TextDocRoot* root = current_root(state, id);
-    U32 units = root == nullptr ? 0 : root->units;
+    U32 units = root == nullptr ? 0 : root->code_point_size;
     text_system_debug_check(state, "after");
     return units;
 }
@@ -985,7 +1296,7 @@ U32 text_system_units(ArcState* state, TextDocId id) {
 U64 text_system_bytes(ArcState* state, TextDocId id) {
     text_system_debug_check(state, "before");
     TextDocRoot* root = current_root(state, id);
-    U64 bytes = root == nullptr ? 0 : root->bytes;
+    U64 bytes = root == nullptr ? 0 : root->size;
     text_system_debug_check(state, "after");
     return bytes;
 }
@@ -1029,12 +1340,33 @@ TextRecId text_system_record(ArcState* state, TextDocId id) {
     return rec;
 }
 
+static U32 append_eol_units(U8 eol, U32 start_u, U32 end_u, U32 eol_base, U8* out, U32 cap, U32 wrote) {
+    U8 raw[2];
+    U32 n = 0;
+    if (eol == LineEolLf) {
+        raw[0] = (U8)'\n';
+        n = 1;
+    } else if (eol == LineEolCr) {
+        raw[0] = (U8)'\r';
+        n = 1;
+    } else if (eol == LineEolCrLf) {
+        raw[0] = (U8)'\r';
+        raw[1] = (U8)'\n';
+        n = 2;
+    }
+    for (U32 i = 0; i < n; i++) {
+        U32 u = eol_base + i;
+        if (u >= start_u && u < end_u) {
+            if (out != nullptr && wrote < cap) out[wrote] = raw[i];
+            wrote += 1u;
+        }
+    }
+    return wrote;
+}
+
 static U64 get_range_doc(ArcState* state, TextDocId id, TextRange range, U8* out, U64 cap) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return 0;
-    U8* cur = nullptr;
-    U64 cur_bytes = 0;
-    if (!load_text(state, root, &cur, &cur_bytes)) return 0;
     TextPos a{range.start_line, range.start_char};
     TextPos b{range.end_line, range.end_char};
     I64 start_u = offset_of(state, root, a);
@@ -1044,8 +1376,24 @@ static U64 get_range_doc(ArcState* state, TextDocId id, TextRange range, U8* out
         start_u = end_u;
         end_u = tmp;
     }
-    if (cur_bytes > 0xffffffffu) return 0;
-    return encode_utf16_units(cur, (U32)cur_bytes, (U32)start_u, (U32)end_u, out, cap > 0xffffffffu ? 0xffffffffu : (U32)cap);
+    if (start_u >= end_u) return 0;
+    U32 cap32 = cap > 0xffffffffu ? 0xffffffffu : (U32)cap;
+    U32 wrote = 0;
+    if (root->tree == 0) return 0;
+    U32 line = line_vec_line_of_units(&state->text, root_vec(root), (U32)start_u, nullptr);
+    for (; line < root->lines; line++) {
+        LineLink link{};
+        U32 base = 0;
+        if (!line_vec_line_at(&state->text, root_vec(root), line, &link, &base)) break;
+        U8 eol = line_link_eol(link);
+        U32 content_u = link.code_point_size - line_eol_units(eol);
+        if (base >= (U32)end_u) break;
+        U32 c0 = (U32)start_u > base ? (U32)start_u - base : 0;
+        U32 c1 = (U32)end_u < base + content_u ? (U32)end_u - base : content_u;
+        if (c0 < c1) wrote += line_encode_span(state, link, c0, c1, out == nullptr ? nullptr : out + (wrote < cap32 ? wrote : cap32), wrote < cap32 ? cap32 - wrote : 0, text_rec_none(), nullptr);
+        wrote = append_eol_units(eol, (U32)start_u, (U32)end_u, base + content_u, out, cap32, wrote);
+    }
+    return wrote;
 }
 
 U64 text_system_get_range(ArcState* state, TextDocId id, TextRange range, U8* out, U64 cap) {
@@ -1060,25 +1408,16 @@ static TextPos position_at_doc(ArcState* state, TextDocId id, I64 offset) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr || root->tree == 0) return pos;
     if (offset < 0) offset = 0;
-    I64 left = offset;
-    for (U32 i = 0; i < root->lines; i++) {
-        LineLink link{};
-        if (!line_vec_line_at(&state->text, root_vec(root), i, &link, nullptr)) break;
-        U32 content = link.units - line_eol_units(line_link_eol(link));
-        if (left <= (I64)content) {
-            pos.line = i;
-            pos.character = left;
-            return pos;
-        }
-        if (left < (I64)link.units) {
-            pos.line = i;
-            pos.character = content;
-            return pos;
-        }
-        left -= link.units;
-        pos.line = i;
-        pos.character = content;
-    }
+    if (offset > (I64)root->code_point_size) offset = (I64)root->code_point_size;
+    U32 start = 0;
+    U32 line = line_vec_line_of_units(&state->text, root_vec(root), (U32)offset, &start);
+    LineLink link{};
+    if (!line_vec_line_at(&state->text, root_vec(root), line, &link, nullptr)) return pos;
+    U32 content = link.code_point_size - line_eol_units(line_link_eol(link));
+    U32 col = (U32)offset - start;
+    if (col > content) col = content;
+    pos.line = line;
+    pos.character = col;
     return pos;
 }
 
@@ -1108,7 +1447,7 @@ static TextRange line_range_doc(ArcState* state, TextDocId id, I64 line) {
     range.start_line = line;
     range.start_char = 0;
     range.end_line = line;
-    range.end_char = link.units - line_eol_units(line_link_eol(link));
+    range.end_char = link.code_point_size - line_eol_units(line_link_eol(link));
     return range;
 }
 
@@ -1166,10 +1505,10 @@ static bool tree_check_doc(ArcState* state, TextDocId id, char* err, U32 err_cap
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return false;
     if (root->tree == 0) {
-        if (root->bytes != 0 || root->units != 0 || root->tree_gen != 0 || root->lines != 1) return false;
+        if (root->size != 0 || root->code_point_size != 0 || root->tree_gen != 0 || root->lines != 1) return false;
         return true;
     }
-    if (root->bytes == 0) return false;
+    if (root->size == 0) return false;
     TextNodeHdl tree{};
     tree.v = root->tree;
     tree.gen = root->tree_gen;
@@ -1204,6 +1543,7 @@ static bool drop_old_versions_doc(ArcState* state, TextDocId id) {
         U32 next = old->next;
         TextDocRoot* prev_root = text_doc_root_ptr(&state->text.root_table, old->prev);
         TextDocRoot* next_root = text_doc_root_ptr(&state->text.root_table, old->next);
+        if (!drop_root_recs(state, old)) return false;
         if (prev_root != nullptr) prev_root->next = next;
         if (next_root != nullptr) next_root->prev = old->prev;
         text_doc_root_free(&state->text.root_table, prev);
@@ -1211,6 +1551,7 @@ static bool drop_old_versions_doc(ArcState* state, TextDocId id) {
     }
     root->prev = current;
     root->next = current;
+    root->version = 1;
     docs[slot].versions = 1;
     return true;
 }

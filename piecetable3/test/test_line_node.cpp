@@ -50,7 +50,7 @@ static TextRecId rec_with(ArcState* state, const char* text) {
 TEST(LineLink, EmptyNoneHasZeroUnits) {
     LineLink link = line_link_empty(LineEolNone);
     EXPECT_EQ(line_link_eol(link), LineEolNone);
-    EXPECT_EQ(line_link_units(link), 0u);
+    EXPECT_EQ(line_link_code_point_size(link), 0u);
     EXPECT_EQ(line_link_rope(link).v, 0u);
     EXPECT_EQ(line_eol_units(LineEolNone), 0u);
 }
@@ -58,20 +58,20 @@ TEST(LineLink, EmptyNoneHasZeroUnits) {
 TEST(LineLink, EmptyLfHasOneUnit) {
     LineLink link = line_link_empty(LineEolLf);
     EXPECT_EQ(line_link_eol(link), LineEolLf);
-    EXPECT_EQ(line_link_units(link), 1u);
+    EXPECT_EQ(line_link_code_point_size(link), 1u);
     EXPECT_EQ(line_link_rope(link).v, 0u);
 }
 
 TEST(LineLink, EmptyCrHasOneUnit) {
     LineLink link = line_link_empty(LineEolCr);
     EXPECT_EQ(line_link_eol(link), LineEolCr);
-    EXPECT_EQ(line_link_units(link), 1u);
+    EXPECT_EQ(line_link_code_point_size(link), 1u);
 }
 
 TEST(LineLink, EmptyCrLfHasTwoUnits) {
     LineLink link = line_link_empty(LineEolCrLf);
     EXPECT_EQ(line_link_eol(link), LineEolCrLf);
-    EXPECT_EQ(line_link_units(link), 2u);
+    EXPECT_EQ(line_link_code_point_size(link), 2u);
 }
 
 TEST(LineLink, EmptyLinksPassCheck) {
@@ -91,11 +91,30 @@ TEST(LineRopeLeaf, CreateStoresRecordOffsetAndSize) {
     ASSERT_NE(rope.v, 0u);
     EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordSealedLine);
     EXPECT_EQ(line_rope_size(sys_of(&f), rope), 3u);
-    EXPECT_EQ(line_rope_units(sys_of(&f), rope), 3u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 3u);
     char err[80];
     EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
     LineLink link = line_link_make(LineEolLf, rope, 3, 4);
     EXPECT_TRUE(line_link_check(sys_of(&f), link, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRopeLeaf, SliceStoresCodePointSize) {
+    Fixture f = fresh();
+    const char text[] = "a\xF0\x90\x90\x80" "b";
+    TextRecId rec = rec_with(f.state, text);
+    LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 6);
+    ASSERT_NE(rope.v, 0u);
+    SliceLink got{};
+    U32 count = 0;
+    ASSERT_TRUE(line_rope_leaf_read(sys_of(&f), rope, &got, 1, &count));
+    EXPECT_EQ(count, 1u);
+    EXPECT_EQ(got.size, 6u);
+    EXPECT_EQ(got.code_point_size, 4u);
+    EXPECT_EQ(line_rope_size(sys_of(&f), rope), 6u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), rope), 4u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
     drop(&f);
 }
 
@@ -127,7 +146,7 @@ TEST(LineRopeInner, TwoLeavesMakeInnerTwo) {
     LineRopeId inner = line_rope_inner_create(sys_of(&f), 2, leaves, 2, 8, 8);
     ASSERT_NE(inner.v, 0u);
     EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), inner.v)), SegmentRecordLineRopeInner2);
-    EXPECT_EQ(line_rope_units(sys_of(&f), inner), 8u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), inner), 8u);
     char err[80];
     EXPECT_TRUE(line_rope_check(sys_of(&f), inner, err, 80)) << err;
     drop(&f);
@@ -146,7 +165,7 @@ TEST(LineVec4Node, HoldsFourLineLinks) {
     EXPECT_EQ(line_vec_cap(sys_of(&f), id), 4);
     EXPECT_EQ(line_vec_count(sys_of(&f), id), 4u);
     EXPECT_EQ(line_vec_lines(sys_of(&f), id), 4u);
-    EXPECT_EQ(line_vec_units(sys_of(&f), id), 4u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), id), 4u);
     check_ok(&f, id);
     drop(&f);
 }
@@ -240,7 +259,7 @@ TEST(LineVecInner, ParentSumsChildLeaves) {
     LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
     ASSERT_NE(root.v, 0u);
     EXPECT_EQ(line_vec_lines(sys_of(&f), root), 4u);
-    EXPECT_EQ(line_vec_units(sys_of(&f), root), 4u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), root), 4u);
     check_ok(&f, root);
     drop(&f);
 }
@@ -323,10 +342,14 @@ TEST(LineRopeInner, EmptyInnerStoresZeroSumsAndVersion) {
     drop(&f);
 }
 
-TEST(LineVec, BuildRejectsPastMaxLines) {
+TEST(LineVec, BuildAcceptsPastOldMaxLines) {
     Fixture f = fresh();
-    LineLink link = line_link_empty(LineEolLf);
-    EXPECT_EQ(line_vec_build(sys_of(&f), &link, 16385).v, 0u);
+    LineLink links[16385];
+    for (U32 i = 0; i < 16385u; i++) links[i] = line_link_empty(i + 1u == 16385u ? LineEolNone : LineEolLf);
+    LineVecId id = line_vec_build(sys_of(&f), links, 16385);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), id), 16385u);
+    check_ok(&f, id);
     drop(&f);
 }
 
@@ -337,7 +360,7 @@ TEST(LineVec, BuildSeventeenLinesMakesInnerRoot) {
     LineVecId id = line_vec_build(sys_of(&f), links, 17);
     ASSERT_NE(id.v, 0u);
     EXPECT_EQ(line_vec_lines(sys_of(&f), id), 17u);
-    EXPECT_EQ(line_vec_units(sys_of(&f), id), 16u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), id), 16u);
     LineLink got{};
     U32 start = 0;
     ASSERT_TRUE(line_vec_line_at(sys_of(&f), id, 16, &got, &start));
@@ -355,7 +378,7 @@ TEST(LineVec, BasicLeafHoldsEightLines) {
     ASSERT_NE(id.v, 0u);
     EXPECT_EQ(line_vec_cap(sys_of(&f), id), 8);
     EXPECT_EQ(line_vec_lines(sys_of(&f), id), 8u);
-    EXPECT_EQ(line_vec_units(sys_of(&f), id), 7u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), id), 7u);
     LineLink got{};
     U32 start = 0;
     ASSERT_TRUE(line_vec_line_at(sys_of(&f), id, 7, &got, &start));
@@ -796,6 +819,103 @@ TEST(LineRope, DeleteEntireRopeReturnsNone) {
     slice.size = 4;
     LineRopeId rope = line_rope_insert(sys_of(&f), LineRopeId{}, 0, slice);
     EXPECT_EQ(line_rope_delete(sys_of(&f), rope, 0, 4).v, 0u);
+    drop(&f);
+}
+
+TEST(LineRope, InsertKeepsUnchangedSliceMeasures) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId rope{};
+    for (U32 i = 0; i < 4u; i++) {
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = i * 2u;
+        slice.size = 2;
+        rope = line_rope_insert(sys_of(&f), rope, line_rope_size(sys_of(&f), rope), slice);
+    }
+    TextRecId ins = rec_with(f.state, "XY");
+    SliceLink mid{};
+    mid.rec = ins;
+    mid.off = 0;
+    mid.size = 2;
+    LineRopeId next = line_rope_insert(sys_of(&f), rope, 2, mid);
+    ASSERT_NE(next.v, 0u);
+    SliceLink got[8];
+    U32 n = line_rope_collect(sys_of(&f), next, got, 8);
+    ASSERT_EQ(n, 5u);
+    EXPECT_EQ(got[0].rec.v, rec.v);
+    EXPECT_EQ(got[0].off, 0u);
+    EXPECT_EQ(got[0].size, 2u);
+    EXPECT_EQ(got[0].code_point_size, 2u);
+    EXPECT_EQ(got[1].rec.v, ins.v);
+    EXPECT_EQ(got[4].rec.v, rec.v);
+    EXPECT_EQ(got[4].off, 6u);
+    EXPECT_EQ(got[4].size, 2u);
+    EXPECT_EQ(got[4].code_point_size, 2u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, SealedLineSplitOnInsert) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    SliceLink slice{};
+    slice.rec = rec;
+    slice.off = 0;
+    slice.size = 8;
+    LineRopeId rope = line_rope_insert(sys_of(&f), LineRopeId{}, 0, slice);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordSealedLine);
+    TextRecId ins = rec_with(f.state, "XY");
+    SliceLink mid{};
+    mid.rec = ins;
+    mid.off = 0;
+    mid.size = 2;
+    LineRopeId next = line_rope_insert(sys_of(&f), rope, 3, mid);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), next.v)), SegmentRecordLineRopeLeaf3);
+    SliceLink got[4];
+    ASSERT_EQ(line_rope_collect(sys_of(&f), next, got, 4), 3u);
+    EXPECT_EQ(got[0].rec.v, rec.v);
+    EXPECT_EQ(got[0].off, 0u);
+    EXPECT_EQ(got[0].size, 3u);
+    EXPECT_EQ(got[0].code_point_size, 3u);
+    EXPECT_EQ(got[2].rec.v, rec.v);
+    EXPECT_EQ(got[2].off, 3u);
+    EXPECT_EQ(got[2].size, 5u);
+    EXPECT_EQ(got[2].code_point_size, 5u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, DeleteKeepsUnchangedSliceMeasures) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId rope{};
+    for (U32 i = 0; i < 4u; i++) {
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = i * 2u;
+        slice.size = 2;
+        rope = line_rope_insert(sys_of(&f), rope, line_rope_size(sys_of(&f), rope), slice);
+    }
+    LineRopeId next = line_rope_delete(sys_of(&f), rope, 2, 4);
+    ASSERT_NE(next.v, 0u);
+    SliceLink got[4];
+    U32 n = line_rope_collect(sys_of(&f), next, got, 4);
+    ASSERT_EQ(n, 2u);
+    EXPECT_EQ(got[0].rec.v, rec.v);
+    EXPECT_EQ(got[0].off, 0u);
+    EXPECT_EQ(got[0].size, 2u);
+    EXPECT_EQ(got[0].code_point_size, 2u);
+    EXPECT_EQ(got[1].rec.v, rec.v);
+    EXPECT_EQ(got[1].off, 6u);
+    EXPECT_EQ(got[1].size, 2u);
+    EXPECT_EQ(got[1].code_point_size, 2u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
     drop(&f);
 }
 

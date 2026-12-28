@@ -55,9 +55,9 @@ static void root_slot_free(TextDocRootTable* table, U32 id) {
     root->next = text_doc_none_index();
     root->tree = 0;
     root->tree_gen = 0;
-    root->units = 0;
+    root->code_point_size = 0;
     root->lines = 0;
-    root->bytes = 0;
+    root->size = 0;
     root->rec = 0;
     root->rec_gen = 0;
     root->committed = 0;
@@ -104,9 +104,9 @@ U32 text_doc_root_alloc(TextDocRootTable* table, U32 version) {
     root->next_free = text_doc_none_index();
     root->tree = 0;
     root->tree_gen = 0;
-    root->units = 0;
+    root->code_point_size = 0;
     root->lines = 1;
-    root->bytes = 0;
+    root->size = 0;
     root->rec = 0;
     root->rec_gen = 0;
     root->committed = 0;

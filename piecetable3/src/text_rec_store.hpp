@@ -19,6 +19,8 @@ struct TextRec {
     U32 live;
     U64 off;
     U64 size;
+    U32 code_point_size;
+    U32 pad;
 };
 
 struct TextRecTable {
@@ -49,7 +51,6 @@ struct TextDocumentSystem {
     pe::EcsArena recs;
     pe::EcsArena docs;
     pe::EcsArena roots;
-    pe::EcsArena scratch;
     pe::EcsArena ropes;
     pe::EcsArena rope_vers;
     TextRecTable table;
@@ -71,6 +72,7 @@ struct TextDocumentSystem {
     U32 compact_seg;
     U32 compact_off;
     U32 write_version;
+    U32 rec_visit;
     U32 ready;
 };
 
