@@ -824,3 +824,61 @@ TEST(TextSystem, OpenRejectsStateAfterFini) {
     ASSERT_TRUE(text_system_init(state));
     arc_state_destroy(state);
 }
+
+TEST(Document, CloseFreesOpenTextRecord) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"hello", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextRecId rec = text_system_record(state, id);
+    ASSERT_FALSE(text_rec_is_none(rec));
+    EXPECT_EQ(text_rec_refcount(state, rec), 1u);
+    EXPECT_TRUE(text_system_close(state, id));
+    EXPECT_EQ(text_rec_refcount(state, rec), 0u);
+    arc_state_destroy(state);
+}
+
+TEST(Document, DropOldVersionsKeepsCurrentTreeRecords) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"abcd", 4, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextRecId first = text_system_record(state, id);
+    ASSERT_TRUE(text_system_change_full(state, id, (const U8*)"wxyz", 4, 1));
+    TextRecId second = text_system_record(state, id);
+    ASSERT_FALSE(text_rec_is_none(first));
+    ASSERT_FALSE(text_rec_is_none(second));
+    EXPECT_NE(first.v, second.v);
+    EXPECT_EQ(text_rec_refcount(state, first), 1u);
+    EXPECT_EQ(text_rec_refcount(state, second), 1u);
+    EXPECT_TRUE(text_system_drop_old_versions(state, id));
+    EXPECT_EQ(text_rec_refcount(state, first), 0u);
+    EXPECT_EQ(text_rec_refcount(state, second), 1u);
+    expect_text(state, id, "wxyz");
+    arc_state_destroy(state);
+}
+
+TEST(Document, SharedRecordStaysLiveUntilLastVersionDrops) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextRecId open_rec = text_system_record(state, id);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 0, 0, 1}, (const U8*)"Z", 1, 1));
+    EXPECT_EQ(text_rec_refcount(state, open_rec), 2u);
+    EXPECT_TRUE(text_system_drop_old_versions(state, id));
+    EXPECT_EQ(text_rec_refcount(state, open_rec), 1u);
+    expect_text(state, id, "Zb\ncd");
+    arc_state_destroy(state);
+}
+
+TEST(Document, CompactAfterCloseShrinksStorePage) {
+    ArcState* state = fresh();
+    U8 text[5000];
+    for (U32 i = 0; i < 5000u; i++) text[i] = (U8)'a';
+    TextDocId id = text_system_open(state, text, 5000, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_GT(textdoc_doc_store_size(state), 4096u);
+    EXPECT_TRUE(text_system_close(state, id));
+    EXPECT_TRUE(text_rec_compact(state));
+    EXPECT_TRUE(textdoc_doc_store_truncate(state, 4096));
+    EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
+    arc_state_destroy(state);
+}

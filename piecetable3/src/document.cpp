@@ -235,6 +235,131 @@ static LineVecId root_vec(TextDocRoot* root) {
     return id;
 }
 
+static bool rec_same(TextRecId a, TextRecId b) {
+    return a.v == b.v && a.gen == b.gen;
+}
+
+static bool rec_seen(const TextRecId* ids, U32 n, TextRecId rec) {
+    for (U32 i = 0; i < n; i++) {
+        if (rec_same(ids[i], rec)) return true;
+    }
+    return false;
+}
+
+static bool push_root_rec(ArcState* state, TextRecId rec, U32* n) {
+    if (text_rec_is_none(rec) || text_rec_refcount(state, rec) == 0) return true;
+    U64 need = ((U64)*n + 1u) * sizeof(TextRecId);
+    if (!scratch_reserve(state, need)) return false;
+    TextRecId* ids = (TextRecId*)state->text.scratch.ptr;
+    if (rec_seen(ids, *n, rec)) return true;
+    ids[*n] = rec;
+    *n += 1u;
+    return true;
+}
+
+static bool collect_rope_recs(ArcState* state, LineRopeId rope, U32* n) {
+    if (rope.v == 0) return true;
+    U32 stack_id[kLineTreeMaxDepth];
+    U32 stack_i[kLineTreeMaxDepth];
+    U32 sp = 0;
+    stack_id[sp] = rope.v;
+    stack_i[sp] = 0;
+    sp += 1u;
+    while (sp > 0) {
+        U32 cur = stack_id[sp - 1u];
+        U8* body = segment_record_body(&state->text, cur);
+        if (body == nullptr) return false;
+        SegmentRecord kind = segment_record_kind(body);
+        if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
+            U32 count = segment_node_count(body);
+            const SliceLink* links = segment_line_rope_leaf_links_c(body);
+            for (U32 i = 0; i < count; i++) {
+                if (!push_root_rec(state, links[i].rec, n)) return false;
+            }
+            sp -= 1u;
+            continue;
+        }
+        if (kind != SegmentRecordLineRopeInner2 && kind != SegmentRecordLineRopeInner3) return false;
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_rope_inner_kids_c(body);
+        if (stack_i[sp - 1u] >= count) {
+            sp -= 1u;
+            continue;
+        }
+        U32 child = kids[stack_i[sp - 1u]];
+        stack_i[sp - 1u] += 1u;
+        if (sp >= kLineTreeMaxDepth) return false;
+        stack_id[sp] = child;
+        stack_i[sp] = 0;
+        sp += 1u;
+    }
+    return true;
+}
+
+static bool collect_root_recs(ArcState* state, TextDocRoot* root, U32* n) {
+    *n = 0;
+    if (root == nullptr) return true;
+    if (root->rec != 0) {
+        TextRecId rec{};
+        rec.v = root->rec;
+        rec.gen = root->rec_gen;
+        if (!push_root_rec(state, rec, n)) return false;
+    }
+    if (root->tree == 0) return true;
+    U32 lines = line_vec_lines(&state->text, root_vec(root));
+    for (U32 i = 0; i < lines; i++) {
+        LineLink link{};
+        if (!line_vec_line_at(&state->text, root_vec(root), i, &link, nullptr)) return false;
+        if (!collect_rope_recs(state, line_link_rope(link), n)) return false;
+    }
+    return true;
+}
+
+static bool hold_root_recs(ArcState* state, TextDocRoot* root, TextRecId fresh) {
+    U32 n = 0;
+    if (!collect_root_recs(state, root, &n)) return false;
+    TextRecId* ids = (TextRecId*)state->text.scratch.ptr;
+    for (U32 i = 0; i < n; i++) {
+        if (rec_same(ids[i], fresh)) continue;
+        if (!text_rec_retain(state, ids[i])) return false;
+    }
+    return true;
+}
+
+static bool drop_root_recs(ArcState* state, TextDocRoot* root) {
+    U32 n = 0;
+    if (!collect_root_recs(state, root, &n)) return false;
+    TextRecId held[64];
+    U32 held_n = n < 64u ? n : 64u;
+    TextRecId* ids = (TextRecId*)state->text.scratch.ptr;
+    if (n > 64u) {
+        for (U32 i = 0; i < n; i++) {
+            if (!text_rec_free(state, ids[i])) return false;
+        }
+        return true;
+    }
+    for (U32 i = 0; i < held_n; i++) held[i] = ids[i];
+    for (U32 i = 0; i < held_n; i++) {
+        if (!text_rec_free(state, held[i])) return false;
+    }
+    return true;
+}
+
+static bool drop_doc_recs(ArcState* state, TextDocId id) {
+    U32 slot = text_doc_slot(state, id);
+    if (slot == text_doc_none_index()) return false;
+    TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
+    U32 walk = docs[slot].root;
+    U32 versions = docs[slot].versions;
+    for (U32 i = 0; i < versions; i++) {
+        TextDocRoot* root = text_doc_root_ptr(&state->text.root_table, walk);
+        if (root == nullptr) return false;
+        if (!drop_root_recs(state, root)) return false;
+        walk = root->prev;
+    }
+    return true;
+}
+
 static bool line_matches(ArcState* state, LineLink link, const U8* text, U32 start, U32 len, U8 eol) {
     if (line_link_eol(link) != eol) return false;
     if (line_link_size(link) != len) return false;
@@ -479,16 +604,35 @@ static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, con
     }
     TextRecId rec = text_rec_alloc(state, bytes);
     if (text_rec_is_none(rec)) return false;
-    if (text_rec_write(state, rec, 0, text, bytes) != bytes) return false;
-    if (old == nullptr) return build_open_tree(state, root, rec, bytes);
+    if (text_rec_write(state, rec, 0, text, bytes) != bytes) {
+        text_rec_free(state, rec);
+        return false;
+    }
+    if (old == nullptr) {
+        if (!build_open_tree(state, root, rec, bytes)) {
+            text_rec_free(state, rec);
+            return false;
+        }
+        return true;
+    }
     U32 cap = count_lines(text, bytes);
-    if (!scratch_reserve(state, (U64)cap * sizeof(LineLink) + 16u)) return false;
+    if (!scratch_reserve(state, (U64)cap * sizeof(LineLink) + 16u)) {
+        text_rec_free(state, rec);
+        return false;
+    }
     LineLink* links = (LineLink*)state->text.scratch.ptr;
     U32 lines = 0;
     U32 units = 0;
-    if (!fill_links(state, rec, text, bytes, links, cap, &lines, &units, old)) return false;
+    if (!fill_links(state, rec, text, bytes, links, cap, &lines, &units, old)) {
+        text_rec_free(state, rec);
+        return false;
+    }
     LineVecId tree = line_vec_build(&state->text, links, lines);
-    return set_tree_root(state, root, rec, tree, units, lines, bytes);
+    if (!set_tree_root(state, root, rec, tree, units, lines, bytes)) {
+        text_rec_free(state, rec);
+        return false;
+    }
+    return true;
 }
 
 static U64 append_bytes(U8* out, U64 cap, U64* n, const U8* src, U64 len) {
@@ -731,6 +875,14 @@ static TextDocId open_doc(ArcState* state, const U8* text, U64 bytes, U32 versio
         text_doc_free(state, id);
         return none;
     }
+    TextRecId fresh{};
+    fresh.v = root->rec;
+    fresh.gen = root->rec_gen;
+    if (!hold_root_recs(state, root, fresh)) {
+        drop_root_recs(state, root);
+        text_doc_free(state, id);
+        return none;
+    }
     return id;
 }
 
@@ -743,7 +895,8 @@ TextDocId text_system_open(ArcState* state, const U8* text, U64 bytes, U32 versi
 
 bool text_system_close(ArcState* state, TextDocId id) {
     text_system_debug_check(state, "before");
-    bool ok = text_doc_free(state, id);
+    bool ok = false;
+    if (state != nullptr && text_doc_live(state, id) && drop_doc_recs(state, id)) ok = text_doc_free(state, id);
     text_system_debug_check(state, "after");
     return ok;
 }
@@ -759,7 +912,11 @@ static bool change_full_doc(ArcState* state, TextDocId id, const U8* text, U64 b
     const U8* src = text == nullptr ? (const U8*)"" : text;
     TextDocRoot* old = text_doc_root_ptr(&state->text.root_table, root->prev);
     state->text.write_version = root->version;
-    return build_tree(state, root, old, src, bytes, root->version);
+    if (!build_tree(state, root, old, src, bytes, root->version)) return false;
+    TextRecId fresh{};
+    fresh.v = root->rec;
+    fresh.gen = root->rec_gen;
+    return hold_root_recs(state, root, fresh);
 }
 
 bool text_system_change_full(ArcState* state, TextDocId id, const U8* text, U64 bytes, U32 version) {
@@ -860,13 +1017,16 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
         root->bytes = 0;
         root->rec = 0;
         root->rec_gen = 0;
-        return true;
+        return hold_root_recs(state, root, text_rec_none());
     }
     TextRecId rec = text_rec_none();
     if (mid != 0) {
         rec = text_rec_alloc(state, mid);
         if (text_rec_is_none(rec)) return false;
-        if (text_rec_write(state, rec, 0, buf, mid) != mid) return false;
+        if (text_rec_write(state, rec, 0, buf, mid) != mid) {
+            text_rec_free(state, rec);
+            return false;
+        }
     }
     U64 link_off = (src_n + out_cap + 8u + 7u) & ~7ull;
     LineLink* repl = (LineLink*)(scratch + link_off);
@@ -927,6 +1087,10 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     } else if (old != nullptr) {
         root->rec = old->rec;
         root->rec_gen = old->rec_gen;
+    }
+    if (!hold_root_recs(state, root, rec)) {
+        if (!text_rec_is_none(rec)) text_rec_free(state, rec);
+        return false;
     }
     char err[80];
     return text_system_tree_check(state, id, err, 80);
@@ -1204,6 +1368,7 @@ static bool drop_old_versions_doc(ArcState* state, TextDocId id) {
         U32 next = old->next;
         TextDocRoot* prev_root = text_doc_root_ptr(&state->text.root_table, old->prev);
         TextDocRoot* next_root = text_doc_root_ptr(&state->text.root_table, old->next);
+        if (!drop_root_recs(state, old)) return false;
         if (prev_root != nullptr) prev_root->next = next;
         if (next_root != nullptr) next_root->prev = old->prev;
         text_doc_root_free(&state->text.root_table, prev);
@@ -1211,6 +1376,7 @@ static bool drop_old_versions_doc(ArcState* state, TextDocId id) {
     }
     root->prev = current;
     root->next = current;
+    root->version = 1;
     docs[slot].versions = 1;
     return true;
 }
