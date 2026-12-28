@@ -80,7 +80,7 @@ TEST(SegmentPool, ReleaseMovesSegmentToFreeList) {
     EXPECT_EQ(segment_used_count(&sys), 1u);
     char err[80];
     EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
-    text_document_system_shutdown(&sys);
+    EXPECT_DEATH(text_document_system_shutdown(&sys), "TEXTDOC_DEBUG_SLOW");
 }
 
 TEST(TextNodeHdlPool, CreateKeepsSlotZeroFree) {
@@ -133,9 +133,11 @@ TEST(TextNodeHdlPool, MoveUpdatesSegmentOffsetAndKeepsHandle) {
     TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
     SegmentId seg{};
     seg.v = 1;
+    U32 off = text_node_hdl_offset(sys.hdls, hdl);
     ASSERT_TRUE(text_node_hdl_move(sys.hdls, hdl, seg, 144));
     EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), 144u);
     EXPECT_EQ(hdl.v, id.v);
+    ASSERT_TRUE(text_node_hdl_move(sys.hdls, hdl, seg, off));
     text_document_system_shutdown(&sys);
 }
 

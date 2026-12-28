@@ -170,19 +170,20 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
         return false;
     }
     state->text.ready = 1;
-    text_rec_debug_check(state, "after");
-    text_doc_debug_check(state, "after");
+    text_system_debug_check(state, "after");
     return true;
 }
 
 bool text_system_init(ArcState* state) {
-    return text_system_init_store(state, pe::ecs_arena_min(), text_store_default_extent());
+    text_system_debug_check(state, "before");
+    bool ok = text_system_init_store(state, pe::ecs_arena_min(), text_store_default_extent());
+    text_system_debug_check(state, "after");
+    return ok;
 }
 
 void text_system_fini(ArcState* state) {
     if (state == nullptr || state->text.ready == 0) return;
-    text_rec_debug_check(state, "before");
-    text_doc_debug_check(state, "before");
+    text_system_debug_check(state, "before");
     text_node_hdl_pool_destroy(state->text.hdls);
     segment_store_fini(&state->text);
     pe::ecs_arena_destroy(&state->text.rope_vers);

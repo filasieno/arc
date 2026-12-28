@@ -293,10 +293,13 @@ TEST(NodeCoverage, CheckRejectsRopeZeroVersion) {
     Fixture f = fresh();
     TextRecId rec = rec_with_bytes(f.state, (const U8*)"ab", 2);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 2);
-    segment_node_set_version(segment_record_body(sys_of(&f), rope.v), 0);
+    U8* body = segment_record_body(sys_of(&f), rope.v);
+    U32 version = segment_node_version(body);
+    segment_node_set_version(body, 0);
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), rope, err, 80));
     EXPECT_STREQ(err, "version");
+    segment_node_set_version(body, version);
     drop(&f);
 }
 
@@ -485,8 +488,10 @@ TEST(NodeCoverage, CapOfUnknownKindIsZero) {
     LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
     LineVecId id = line_vec_leaf_create(sys_of(&f), 2, links, 2);
     U8* body = segment_record_body(sys_of(&f), id.v);
+    U8 kind = body[-4];
     body[-4] = 16;
     EXPECT_EQ(line_vec_cap(sys_of(&f), id), 0);
+    body[-4] = kind;
     drop(&f);
 }
 
@@ -568,12 +573,18 @@ TEST(NodeCoverage, CheckRejectsRopeSelfMismatch) {
     TextRecId rec = rec_with_bytes(f.state, (const U8*)"ab", 2);
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 2);
     U8* body = segment_record_body(sys_of(&f), rope.v);
+    U8 self0 = body[-3];
+    U8 self1 = body[-2];
+    U8 self2 = body[-1];
     body[-3] = 0;
     body[-2] = 0;
     body[-1] = 0;
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), rope, err, 80));
     EXPECT_STREQ(err, "self");
+    body[-3] = self0;
+    body[-2] = self1;
+    body[-1] = self2;
     drop(&f);
 }
 
