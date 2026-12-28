@@ -1,13 +1,16 @@
 #include "piecetable3/document.hpp"
-#include "line_node_store.hpp"
 #include "line_node.hpp"
 #include "segment_pool.hpp"
-#include "text_node_hdl_pool.hpp"
 #include "segment_pool_store.hpp"
+#include "segment_record.hpp"
+#include "segment_record_store.hpp"
+#include "text_node_hdl_pool.hpp"
 #include "text_doc_store.hpp"
 #include "text_node_hdl_pool_store.hpp"
 #include "text_rec_store.hpp"
 #include "text_document_system_store.hpp"
+
+#include "pe/mem.hpp"
 
 namespace piecetable3 {
 
@@ -18,12 +21,6 @@ enum GcPhase : U32 {
     GcCompact = 3,
 };
 
-static TextNodeHeader* header_of(ArcState* state, TextNodeHdl hdl) {
-    if (state == nullptr || text_node_hdl_is_none(hdl)) return nullptr;
-    U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, hdl), text_node_hdl_offset(state->text.hdls, hdl));
-    return (TextNodeHeader*)raw;
-}
-
 static void paint_all_white(ArcState* state) {
     U32 slots = text_node_hdl_pool_slots(state->text.hdls);
     for (U32 i = 1; i < slots; i++) {
@@ -33,9 +30,8 @@ static void paint_all_white(ArcState* state) {
 }
 
 static void grey_push(ArcState* state, TextNodeHdl hdl) {
-    TextNodeHeader* header = header_of(state, hdl);
-    if (header == nullptr) return;
-    header->gc_next = state->text.grey_head;
+    if (text_node_hdl_is_none(hdl)) return;
+    text_node_hdl_set_gc_next(state->text.hdls, hdl, state->text.grey_head);
     state->text.grey_head = hdl.v;
     text_node_hdl_set_color(state->text.hdls, hdl, TextNodeGrey);
 }
@@ -44,9 +40,9 @@ static TextNodeHdl grey_pop(ArcState* state) {
     TextNodeHdl none{};
     if (state->text.grey_head == 0) return none;
     TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, state->text.grey_head);
-    TextNodeHeader* header = header_of(state, hdl);
-    state->text.grey_head = header == nullptr ? 0 : header->gc_next;
-    if (header != nullptr) header->gc_next = 0;
+    U32 next = text_node_hdl_is_none(hdl) ? 0 : text_node_hdl_gc_next(state->text.hdls, hdl);
+    state->text.grey_head = next;
+    if (!text_node_hdl_is_none(hdl)) text_node_hdl_set_gc_next(state->text.hdls, hdl, 0);
     return hdl;
 }
 
@@ -58,27 +54,26 @@ static void shade(ArcState* state, U32 slot) {
     grey_push(state, hdl);
 }
 
-static void shade_link(ArcState* state, LineLink link) {
-    shade(state, link.target);
-}
-
 static void scan_node(ArcState* state, TextNodeHdl hdl) {
-    TextNodeHeader* header = header_of(state, hdl);
-    if (header == nullptr) return;
-    U8* raw = (U8*)header;
-    TextNodeType type = (TextNodeType)header->type;
-    if (type == TextNodeSlice || type == TextNodeInline || type == TextNodeRecord) return;
-    if (type == TextNode2 || type == TextNode3) {
-        TextLeafNode* node = (TextLeafNode*)raw;
-        U32 count = type == TextNode2 ? 2u : 3u;
-        for (U32 i = 0; i < count; i++) shade_link(state, node->child[i]);
+    U8* body = segment_record_body(&state->text, hdl.v);
+    if (body == nullptr) return;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) {
+        U32 count = segment_node_count(body);
+        const LineLink* links = segment_line_vec_leaf_links_c(body);
+        for (U32 i = 0; i < count; i++) shade(state, line_link_rope(links[i]).v);
         return;
     }
-    if (type == TextNodeLeaf4 || type == TextNodeLeaf8 || type == TextNodeLeaf16 || type == TextNodeInner4 || type == TextNodeInner8 || type == TextNodeInner16) {
-        LineLink* links = (LineLink*)(raw + 32);
-        U8 count = raw[17];
-        U8 cls = raw[16];
-        for (U8 i = 0; i < count && i < cls; i++) shade_link(state, links[i]);
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) {
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_vec_inner_kids_c(body);
+        for (U32 i = 0; i < count; i++) shade(state, kids[i]);
+        return;
+    }
+    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) {
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_rope_inner_kids_c(body);
+        for (U32 i = 0; i < count; i++) shade(state, kids[i]);
     }
 }
 
@@ -150,10 +145,21 @@ static U32 mark_step(ArcState* state, U32 budget) {
 }
 
 static SegmentHeader* seg_header(ArcState* state, U32 id) {
-    if (id == 0 || id > segment_pool_count(state->text.segs)) return nullptr;
+    if (id == 0 || id > segment_count(&state->text)) return nullptr;
     SegmentId seg{};
     seg.v = id;
-    return (SegmentHeader*)segment_pool_at(state->text.segs, seg, 0);
+    return (SegmentHeader*)segment_at(&state->text, seg, 0);
+}
+
+static U32 rec_bytes_from_header(U8* rec) {
+    U8 kind = rec[0];
+    if (kind == SegmentRecordFree || kind == SegmentRecordWild) {
+        U32 w = (U32)rec[0] | ((U32)rec[1] << 8) | ((U32)rec[2] << 16) | ((U32)rec[3] << 24);
+        return w >> 8;
+    }
+    U32 body = segment_record_body_bytes((SegmentRecord)kind);
+    if (body == 0) return 0;
+    return body + kRecordOverhead;
 }
 
 static U32 sweep_step(ArcState* state, U32 budget) {
@@ -169,7 +175,7 @@ static U32 sweep_step(ArcState* state, U32 budget) {
                 first->sweep_off = kSegmentHeaderBytes;
             }
         }
-        if (state->text.sweep_seg > segment_pool_count(state->text.segs)) {
+        if (state->text.sweep_seg > segment_count(&state->text)) {
             state->text.gc_phase = GcCompact;
             state->text.compact_seg = 1;
             state->text.compact_off = kSegmentHeaderBytes;
@@ -181,11 +187,11 @@ static U32 sweep_step(ArcState* state, U32 budget) {
             state->text.sweep_off = kSegmentHeaderBytes;
             continue;
         }
-        if (state->text.sweep_off >= header->used) {
-            if (header->live_nodes == 0 && state->text.sweep_seg != segment_pool_current(state->text.segs).v) {
+        if (state->text.sweep_off + kMinWildBytes > kSegmentBytes) {
+            if (header->live_nodes == 0 && state->text.sweep_seg != segment_current(&state->text).v) {
                 SegmentId rel{};
                 rel.v = state->text.sweep_seg;
-                segment_pool_release(state->text.segs, rel);
+                segment_free(&state->text, rel);
             }
             state->text.sweep_seg += 1u;
             state->text.sweep_off = kSegmentHeaderBytes;
@@ -198,22 +204,30 @@ static U32 sweep_step(ArcState* state, U32 budget) {
         }
         SegmentId seg{};
         seg.v = state->text.sweep_seg;
-        U8* raw = segment_pool_at(state->text.segs, seg, state->text.sweep_off);
-        if (raw == nullptr) {
-            state->text.sweep_off = header->used;
+        U8* rec = segment_at(&state->text, seg, state->text.sweep_off);
+        if (rec == nullptr) {
+            state->text.sweep_off = kSegmentBytes;
             continue;
         }
-        TextNodeHeader* node = (TextNodeHeader*)raw;
-        U32 bytes = node->bytes;
-        if (bytes < 16u) bytes = 16u;
-        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, node->self);
-        if (!text_node_hdl_is_none(hdl) && text_node_hdl_color(state->text.hdls, hdl) == TextNodeBlack) {
-            header->live_bytes += bytes;
-            header->live_nodes += 1u;
-        } else if (!text_node_hdl_is_none(hdl) && text_node_hdl_color(state->text.hdls, hdl) == TextNodeWhite) {
-            text_node_hdl_free(state->text.hdls, hdl);
+        U8 kind = rec[0];
+        U32 bytes = rec_bytes_from_header(rec);
+        U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+        if (bytes < min_bytes) {
+            state->text.sweep_off = kSegmentBytes;
+            continue;
         }
-        state->text.sweep_off += bytes;
+        U32 start = state->text.sweep_off;
+        if (segment_record_is_live((SegmentRecord)kind)) {
+            U32 self = ((U32)rec[1] | ((U32)rec[2] << 8) | ((U32)rec[3] << 16)) & 0x00ffffffu;
+            TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, self);
+            if (!text_node_hdl_is_none(hdl) && text_node_hdl_color(state->text.hdls, hdl) == TextNodeBlack) {
+                header->live_bytes += bytes;
+                header->live_nodes += 1u;
+            } else {
+                segment_live_delete(&state->text, self);
+            }
+        }
+        state->text.sweep_off = segment_record_end(&state->text, seg, start);
         header->sweep_off = state->text.sweep_off;
         budget -= 1u;
         spent += 1u;
@@ -231,9 +245,9 @@ static bool segment_sparse(SegmentHeader* header, U32 current) {
 
 static U32 compact_step(ArcState* state, U32 budget) {
     U32 spent = 0;
-    U32 current = segment_pool_current(state->text.segs).v;
+    U32 current = segment_current(&state->text).v;
     while (budget > 0) {
-        if (state->text.compact_seg == 0 || state->text.compact_seg > segment_pool_count(state->text.segs)) {
+        if (state->text.compact_seg == 0 || state->text.compact_seg > segment_count(&state->text)) {
             state->text.gc_phase = GcIdle;
             return spent;
         }
@@ -243,25 +257,38 @@ static U32 compact_step(ArcState* state, U32 budget) {
             state->text.compact_off = kSegmentHeaderBytes;
             continue;
         }
-        if (state->text.compact_off >= header->used) {
+        if (state->text.compact_off + kMinWildBytes > kSegmentBytes) {
             SegmentId rel{};
             rel.v = state->text.compact_seg;
-            segment_pool_release(state->text.segs, rel);
+            segment_free(&state->text, rel);
             state->text.compact_seg += 1u;
             state->text.compact_off = kSegmentHeaderBytes;
             continue;
         }
         SegmentId seg{};
         seg.v = state->text.compact_seg;
-        U8* raw = segment_pool_at(state->text.segs, seg, state->text.compact_off);
-        if (raw == nullptr) {
-            state->text.compact_off = header->used;
+        U8* rec = segment_at(&state->text, seg, state->text.compact_off);
+        if (rec == nullptr) {
+            state->text.compact_off = kSegmentBytes;
             continue;
         }
-        TextNodeHeader* node = (TextNodeHeader*)raw;
-        U32 bytes = node->bytes < 16u ? 16u : node->bytes;
-        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, node->self);
+        U8 kind = rec[0];
+        U32 bytes = rec_bytes_from_header(rec);
+        U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+        if (bytes < min_bytes) {
+            state->text.compact_off = kSegmentBytes;
+            continue;
+        }
+        U32 start = state->text.compact_off;
+        U32 old_body = start + kRecordHeaderBytes;
         state->text.compact_off += bytes;
+        if (!segment_record_is_live((SegmentRecord)kind)) {
+            budget -= 1u;
+            spent += 1u;
+            continue;
+        }
+        U32 self = ((U32)rec[1] | ((U32)rec[2] << 8) | ((U32)rec[3] << 16)) & 0x00ffffffu;
+        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, self);
         if (text_node_hdl_is_none(hdl)) {
             budget -= 1u;
             spent += 1u;
@@ -269,14 +296,16 @@ static U32 compact_step(ArcState* state, U32 budget) {
         }
         SegmentId dest{};
         U32 off = 0;
-        if (!segment_pool_alloc_node(state->text.segs, bytes, &dest, &off)) {
+        if (!segment_alloc_record_except(&state->text, bytes, seg, &dest, &off)) {
             state->text.gc_phase = GcIdle;
             return spent;
         }
-        U8* out = segment_pool_at(state->text.segs, dest, off);
+        U8* out = segment_at(&state->text, dest, off);
         if (out != nullptr) {
-            for (U32 i = 0; i < bytes; i++) out[i] = raw[i];
+            pe::mem_copy(out - kRecordHeaderBytes, rec, bytes);
             text_node_hdl_move(state->text.hdls, hdl, dest, off);
+            segment_release_record(&state->text, seg, old_body);
+            state->text.compact_off = segment_record_end(&state->text, seg, start);
         }
         budget -= 1u;
         spent += 1u;

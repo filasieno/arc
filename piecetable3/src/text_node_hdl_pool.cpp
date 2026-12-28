@@ -1,5 +1,9 @@
 #include "text_node_hdl_pool.hpp"
 #include "text_node_hdl_pool_store.hpp"
+#include "segment_pool.hpp"
+#include "segment_record.hpp"
+#include "segment_record_store.hpp"
+#include "text_rec_store.hpp"
 
 #include "pe/mem.hpp"
 
@@ -21,29 +25,10 @@ static void err_set(char* err, U32 err_cap, const char* msg) {
     err[i] = 0;
 }
 
-static U32 hdl_size_class(U32 bytes) {
-    if (bytes == 48u) return 1u;
-    if (bytes == 80u) return 2u;
-    if (bytes == 128u) return 3u;
-    if (bytes == 256u) return 4u;
-    if (bytes == 512u) return 5u;
-    return 0u;
-}
-
-static U32 hdl_size_bytes(U32 size_class) {
-    if (size_class == 1u) return 48u;
-    if (size_class == 2u) return 80u;
-    if (size_class == 3u) return 128u;
-    if (size_class == 4u) return 256u;
-    if (size_class == 5u) return 512u;
-    return 0u;
-}
-
-static U32 hdl_pack(U32 off, TextNodeColor color, U32 size_class, bool free) {
+static U32 hdl_pack(U32 off, TextNodeColor color, bool free) {
     U32 pack = off & kHdlOffMask;
     pack |= ((U32)color & kHdlColorMask) << kHdlColorShift;
     if (free) pack |= kHdlFreeBit;
-    pack |= (size_class & kHdlSizeMask) << kHdlSizeShift;
     return pack;
 }
 
@@ -79,6 +64,8 @@ TextNodeHdlPool* text_node_hdl_pool_create() {
     hdl_slots(pool)[0].segment = 0;
     hdl_slots(pool)[0].pack = kHdlFreeBit;
     hdl_slots(pool)[0].gen = 0;
+    hdl_slots(pool)[0].gc_next = 0;
+    hdl_slots(pool)[0].stamp = 0;
     return pool;
 }
 
@@ -97,25 +84,29 @@ bool text_node_hdl_is_none(TextNodeHdl hdl) {
     return hdl.v == 0;
 }
 
-TextNodeHdl text_node_hdl_alloc(TextNodeHdlPool* pool, SegmentId seg, U32 off, TextNodeType type, U32 bytes) {
+TextNodeHdl text_node_hdl_alloc(TextDocumentSystem* sys, SegmentId seg, U32 off) {
     TextNodeHdl out{};
-    if (pool == nullptr || seg.v == 0 || type == TextNodeNone) return out;
-    U32 size_class = hdl_size_class(bytes);
-    if (size_class == 0 || off < 64u || off > kHdlOffMask) return out;
+    if (sys == nullptr || sys->hdls == nullptr || seg.v == 0) return out;
+    TextNodeHdlPool* pool = sys->hdls;
+    if (off < kSegmentHeaderBytes + 4u || off > kHdlOffMask) return out;
     U32 index = 0;
     if (pool->free_head != 0) {
         index = pool->free_head;
         pool->free_head = hdl_slots(pool)[index].segment;
     } else {
+        if (pool->slot_count > kHdlSelfCap) return out;
         if (!hdl_grow(pool, pool->slot_count + 1u)) return out;
         index = pool->slot_count;
         pool->slot_count += 1u;
         hdl_slots(pool)[index].gen = 1;
     }
+    if (index > kHdlSelfCap) return out;
     TextNodeHdlSlot* slot = &hdl_slots(pool)[index];
     if (slot->gen == 0) slot->gen = 1;
     slot->segment = seg.v;
-    slot->pack = hdl_pack(off, TextNodeWhite, size_class, false);
+    slot->pack = hdl_pack(off, TextNodeWhite, false);
+    slot->gc_next = 0;
+    slot->stamp = 0;
     pool->live_count += 1u;
     out.v = index;
     out.gen = slot->gen;
@@ -128,6 +119,8 @@ bool text_node_hdl_free(TextNodeHdlPool* pool, TextNodeHdl hdl) {
     slot->gen += 1u;
     slot->segment = pool->free_head;
     slot->pack = kHdlFreeBit;
+    slot->gc_next = 0;
+    slot->stamp = 0;
     if (slot->gen == 0) {
         slot->pack = kHdlFreeBit;
         pool->live_count -= 1u;
@@ -165,20 +158,17 @@ U32 text_node_hdl_offset(TextNodeHdlPool* pool, TextNodeHdl hdl) {
     return slot->pack & kHdlOffMask;
 }
 
-TextNodeType text_node_hdl_type(TextNodeHdlPool* pool, SegmentPool* segs, TextNodeHdl hdl) {
-    TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
-    if (slot == nullptr || segs == nullptr) return TextNodeNone;
-    SegmentId seg{};
-    seg.v = slot->segment;
-    U8* node = segment_pool_at(segs, seg, slot->pack & kHdlOffMask);
-    if (node == nullptr) return TextNodeNone;
-    return (TextNodeType)node[0];
+SegmentRecord text_node_hdl_kind(TextDocumentSystem* sys, TextNodeHdl hdl) {
+    if (sys == nullptr || sys->hdls == nullptr) return SegmentRecordNone;
+    U8* body = segment_record_body(sys, hdl.v);
+    if (body == nullptr || !text_node_hdl_live(sys->hdls, hdl)) return SegmentRecordNone;
+    return segment_record_kind(body);
 }
 
-U32 text_node_hdl_bytes(TextNodeHdlPool* pool, TextNodeHdl hdl) {
-    TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
-    if (slot == nullptr) return 0;
-    return hdl_size_bytes((slot->pack >> kHdlSizeShift) & kHdlSizeMask);
+U32 text_node_hdl_bytes(TextDocumentSystem* sys, TextNodeHdl hdl) {
+    U8* body = segment_record_body(sys, hdl.v);
+    if (body == nullptr) return 0;
+    return segment_record_bytes(body);
 }
 
 TextNodeColor text_node_hdl_color(TextNodeHdlPool* pool, TextNodeHdl hdl) {
@@ -196,9 +186,35 @@ bool text_node_hdl_set_color(TextNodeHdlPool* pool, TextNodeHdl hdl, TextNodeCol
 
 bool text_node_hdl_move(TextNodeHdlPool* pool, TextNodeHdl hdl, SegmentId seg, U32 off) {
     TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
-    if (slot == nullptr || seg.v == 0 || off < 64u || off > kHdlOffMask) return false;
+    if (slot == nullptr || seg.v == 0 || off < kSegmentHeaderBytes + 4u || off > kHdlOffMask) return false;
     slot->segment = seg.v;
     slot->pack = (slot->pack & ~kHdlOffMask) | (off & kHdlOffMask);
+    return true;
+}
+
+U32 text_node_hdl_gc_next(TextNodeHdlPool* pool, TextNodeHdl hdl) {
+    TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
+    if (slot == nullptr) return 0;
+    return slot->gc_next & 0x00ffffffu;
+}
+
+bool text_node_hdl_set_gc_next(TextNodeHdlPool* pool, TextNodeHdl hdl, U32 next) {
+    TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
+    if (slot == nullptr) return false;
+    slot->gc_next = next & 0x00ffffffu;
+    return true;
+}
+
+U32 text_node_hdl_stamp(TextNodeHdlPool* pool, TextNodeHdl hdl) {
+    TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
+    if (slot == nullptr) return 0;
+    return slot->stamp;
+}
+
+bool text_node_hdl_set_stamp(TextNodeHdlPool* pool, TextNodeHdl hdl, U32 stamp) {
+    TextNodeHdlSlot* slot = hdl_live_slot(pool, hdl);
+    if (slot == nullptr) return false;
+    slot->stamp = stamp;
     return true;
 }
 
@@ -210,30 +226,14 @@ U32 text_node_hdl_pool_slots(TextNodeHdlPool* pool) {
     return pool == nullptr ? 0 : pool->slot_count;
 }
 
-TextNodeHdl text_node_create(SegmentPool* segs, TextNodeHdlPool* pool, TextNodeType type, U32 bytes, U32 version) {
-    TextNodeHdl none{};
-    if (segs == nullptr || pool == nullptr || type == TextNodeNone) return none;
-    if (hdl_size_class(bytes) == 0) return none;
-    SegmentId seg{};
-    U32 off = 0;
-    if (!segment_pool_alloc_node(segs, bytes, &seg, &off)) return none;
-    TextNodeHdl hdl = text_node_hdl_alloc(pool, seg, off, type, bytes);
-    if (text_node_hdl_is_none(hdl)) return none;
-    U8* node = segment_pool_at(segs, seg, off);
-    if (node == nullptr) return none;
-    pe::mem_set(node, 0, bytes);
-    TextNodeHeader* header = (TextNodeHeader*)node;
-    header->type = (U8)type;
-    header->bytes = (U16)bytes;
-    header->version = version;
-    header->gc_next = 0;
-    header->self = hdl.v;
-    return hdl;
-}
-
-bool text_node_hdl_pool_check(TextNodeHdlPool* pool, SegmentPool* segs, char* err, U32 err_cap) {
+bool text_node_hdl_pool_check(TextDocumentSystem* sys, char* err, U32 err_cap) {
     if (err != nullptr && err_cap != 0) err[0] = 0;
-    if (pool == nullptr || pool->arena.ptr == nullptr || segs == nullptr) {
+    if (sys == nullptr || sys->hdls == nullptr || sys->segs == nullptr) {
+        err_set(err, err_cap, "null pool");
+        return false;
+    }
+    TextNodeHdlPool* pool = sys->hdls;
+    if (pool->arena.ptr == nullptr) {
         err_set(err, err_cap, "null pool");
         return false;
     }
@@ -268,16 +268,14 @@ bool text_node_hdl_pool_check(TextNodeHdlPool* pool, SegmentPool* segs, char* er
     for (U32 i = 1; i < pool->slot_count; i++) {
         if ((slots[i].pack & kHdlFreeBit) != 0) continue;
         U32 off = slots[i].pack & kHdlOffMask;
-        U32 bytes = hdl_size_bytes((slots[i].pack >> kHdlSizeShift) & kHdlSizeMask);
         SegmentId seg{};
         seg.v = slots[i].segment;
-        U8* node = segment_pool_at(segs, seg, off);
-        if (node == nullptr || bytes == 0 || off + bytes > 2u * 1024u * 1024u) {
+        U8* body = segment_at(sys, seg, off);
+        if (body == nullptr || off < kSegmentHeaderBytes + 4u) {
             err_set(err, err_cap, "node span");
             return false;
         }
-        TextNodeHeader* header = (TextNodeHeader*)node;
-        if (header->bytes != bytes || header->self != i) {
+        if (!segment_record_is_live(segment_record_kind(body)) || segment_record_self(body) != i) {
             err_set(err, err_cap, "node header");
             return false;
         }

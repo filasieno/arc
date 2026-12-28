@@ -153,11 +153,11 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
         return false;
     }
     text_document_system_init(&state->text);
-    state->text.segs = segment_pool_create();
+    if (!segment_store_init(&state->text)) state->text.segs = nullptr;
     state->text.hdls = text_node_hdl_pool_create();
     if (state->text.segs == nullptr || state->text.hdls == nullptr) {
         text_node_hdl_pool_destroy(state->text.hdls);
-        segment_pool_destroy(state->text.segs);
+        segment_store_fini(&state->text);
         pe::ecs_arena_destroy(&state->text.rope_vers);
         pe::ecs_arena_destroy(&state->text.ropes);
         pe::ecs_arena_destroy(&state->text.scratch);
@@ -184,7 +184,7 @@ void text_system_fini(ArcState* state) {
     text_rec_debug_check(state, "before");
     text_doc_debug_check(state, "before");
     text_node_hdl_pool_destroy(state->text.hdls);
-    segment_pool_destroy(state->text.segs);
+    segment_store_fini(&state->text);
     pe::ecs_arena_destroy(&state->text.rope_vers);
     pe::ecs_arena_destroy(&state->text.ropes);
     pe::ecs_arena_destroy(&state->text.scratch);

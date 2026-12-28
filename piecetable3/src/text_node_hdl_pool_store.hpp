@@ -6,28 +6,20 @@
 namespace piecetable3 {
 
 constexpr U32 kHdlExtent = 4096u;
-constexpr U32 kHdlSlotBytes = 12u;
+constexpr U32 kHdlSlotBytes = 20u;
 constexpr U32 kHdlOffBits = 22u;
 constexpr U32 kHdlOffMask = (1u << kHdlOffBits) - 1u;
 constexpr U32 kHdlColorShift = 22u;
 constexpr U32 kHdlColorMask = 0x3u;
 constexpr U32 kHdlFreeBit = 1u << 24;
-constexpr U32 kHdlSizeShift = 25u;
-constexpr U32 kHdlSizeMask = 0x7u;
+constexpr U32 kHdlSelfCap = 0x00ffffffu;
 
 struct TextNodeHdlSlot {
     U32 segment;
     U32 pack;
     U32 gen;
-};
-
-struct TextNodeHeader {
-    U8 type;
-    U8 flags;
-    U16 bytes;
-    U32 version;
     U32 gc_next;
-    U32 self;
+    U32 stamp;
 };
 
 struct TextNodeHdlPool {

@@ -30,6 +30,14 @@ struct TextNodeHdl {
     U32 gen;
 };
 
+struct LineVecId {
+    U32 v;
+};
+
+struct LineRopeId {
+    U32 v;
+};
+
 struct TextRopeId {
     U32 v;
     U32 gen;
