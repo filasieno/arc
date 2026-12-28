@@ -93,6 +93,8 @@ constexpr U32 text_rope_inline_max() { return 16; }
 
 bool text_rope_table_init(TextRopeTable* table, pe::EcsArena* arena);
 bool text_rope_ver_table_init(TextRopeVerTable* table, pe::EcsArena* arena);
+bool text_rope_table_check_invariants(ArcState* state, char* err, U32 err_cap);
+bool text_rope_ver_table_check_invariants(ArcState* state, char* err, U32 err_cap);
 TextNodeHdl text_rope_hdl_from_v(TextDocumentSystem* sys, U32 v);
 U8* text_rope_node_bytes(TextDocumentSystem* sys, TextNodeHdl hdl);
 U32 text_rope_link_units(TextDocumentSystem* sys, TextLink link);

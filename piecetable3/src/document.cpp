@@ -1,6 +1,7 @@
 #include "piecetable3/document.hpp"
 #include "text_document_system_store.hpp"
 #include "line_node_store.hpp"
+#include "text_rope_store.hpp"
 #include "line_node.hpp"
 #include "segment_pool.hpp"
 #include "segment_record.hpp"
@@ -53,14 +54,138 @@ static U8 eol_of(const U8* text, U64 n, U64* i) {
     return LineEolNone;
 }
 
+static bool utf8_next(const U8* s, U32 n, U32 i, U32* bytes, U32* units, U32* cp) {
+    if (s == nullptr || bytes == nullptr || units == nullptr || cp == nullptr || i >= n) return false;
+    U8 c = s[i];
+    *bytes = 1;
+    *units = 1;
+    *cp = c;
+    if (c < 0x80u) return true;
+    U32 need = 0;
+    U32 value = 0;
+    if ((c & 0xE0u) == 0xC0u) {
+        need = 1;
+        value = c & 0x1Fu;
+    } else if ((c & 0xF0u) == 0xE0u) {
+        need = 2;
+        value = c & 0x0Fu;
+    } else if ((c & 0xF8u) == 0xF0u) {
+        need = 3;
+        value = c & 0x07u;
+    } else {
+        return true;
+    }
+    if (i + need >= n) return true;
+    bool bad = false;
+    for (U32 k = 1; k <= need; k++) {
+        U8 cc = s[i + k];
+        if ((cc & 0xC0u) != 0x80u) {
+            bad = true;
+            break;
+        }
+        value = (value << 6) | (cc & 0x3Fu);
+    }
+    if (c == 0xEDu && need == 2 && s[i + 1] >= 0xA0u && s[i + 1] <= 0xBFu && (s[i + 2] & 0xC0u) == 0x80u) {
+        *bytes = 3;
+        *units = 1;
+        *cp = 0xD800u + (((s[i + 1] & 0x3Fu) - 0x20u) << 6) + (s[i + 2] & 0x3Fu);
+        return true;
+    }
+    if (bad || (need == 1 && value < 0x80u) || (need == 2 && value < 0x800u) || (need == 3 && value < 0x10000u) || value > 0x10FFFFu) return true;
+    *bytes = need + 1u;
+    *units = value >= 0x10000u ? 2u : 1u;
+    *cp = value;
+    return true;
+}
+
+static U32 write_utf8_bytes(U8* out, U32 cap, U32 o, const U8* src, U32 n) {
+    if (out != nullptr) {
+        for (U32 i = 0; i < n; i++) {
+            if (o + i < cap) out[o + i] = src[i];
+        }
+    }
+    return o + n;
+}
+
+static U32 write_wtf8_unit(U32 unit, U8* out, U32 cap, U32 o) {
+    U8 buf[3];
+    buf[0] = 0xEDu;
+    buf[1] = (U8)(0x80u | ((unit >> 6) & 0x3Fu));
+    buf[2] = (U8)(0x80u | (unit & 0x3Fu));
+    return write_utf8_bytes(out, cap, o, buf, 3);
+}
+
+static U32 encode_utf16_units(const U8* s, U32 n, U32 start_u, U32 end_u, U8* out, U32 cap) {
+    if (s == nullptr || start_u >= end_u) return 0;
+    U32 i = 0;
+    U32 seen = 0;
+    U32 o = 0;
+    while (i < n && seen < end_u) {
+        U32 bytes = 0;
+        U32 units = 0;
+        U32 cp = 0;
+        if (!utf8_next(s, n, i, &bytes, &units, &cp)) break;
+        U32 u0 = seen;
+        U32 u1 = seen + units;
+        if (u1 > start_u && u0 < end_u) {
+            if (units == 2u) {
+                bool hi = u0 >= start_u && u0 < end_u;
+                bool lo = (u0 + 1u) >= start_u && (u0 + 1u) < end_u;
+                if (hi && lo) {
+                    o = write_utf8_bytes(out, cap, o, s + i, bytes);
+                } else if (hi) {
+                    o = write_wtf8_unit(0xD800u + ((cp - 0x10000u) >> 10), out, cap, o);
+                } else if (lo) {
+                    o = write_wtf8_unit(0xDC00u + ((cp - 0x10000u) & 0x3FFu), out, cap, o);
+                }
+            } else {
+                o = write_utf8_bytes(out, cap, o, s + i, bytes);
+            }
+        }
+        seen = u1;
+        i += bytes;
+    }
+    return o;
+}
+
+static U32 utf8_need(U8 c) {
+    if (c < 0x80u) return 1;
+    if ((c & 0xE0u) == 0xC0u) return 2;
+    if ((c & 0xF0u) == 0xE0u) return 3;
+    if ((c & 0xF8u) == 0xF0u) return 4;
+    return 1;
+}
+
+static U32 slice_take(const U8* text, U32 start, U32 len) {
+    U32 max = len < kLineSliceBytes ? len : kLineSliceBytes;
+    U32 off = 0;
+    while (off < len) {
+        U32 need = utf8_need(text[start + off]);
+        if (need > 1u) {
+            if (off + need > len) need = 1;
+            else {
+                for (U32 k = 1; k < need; k++) {
+                    if ((text[start + off + k] & 0xC0u) != 0x80u) {
+                        need = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (off + need > max) break;
+        off += need;
+    }
+    if (off == 0) return len == 0 ? 0 : 1;
+    return off;
+}
+
 static LineLink make_line(ArcState* state, TextRecId rec, const U8* text, U32 start, U32 len, U8 eol) {
     if (len == 0) return line_link_empty(eol);
-    SliceLink slices[256];
+    SliceLink slices[kLineRopeMaxSlices];
     U32 n = 0;
     U32 off = 0;
-    while (off < len && n < 256u) {
-        U32 take = len - off;
-        if (take > 16u) take = 16u;
+    while (off < len && n < kLineRopeMaxSlices) {
+        U32 take = slice_take(text, start + off, len - off);
         slices[n].rec = rec;
         slices[n].off = start + off;
         slices[n].size = take;
@@ -276,26 +401,11 @@ static bool line_at_or_empty(ArcState* state, TextDocRoot* root, U32 line, LineL
     return line_vec_line_at(&state->text, root_vec(root), line, out, start_units);
 }
 
-static U32 byte_of_units_in_line(ArcState* state, LineLink link, U32 units) {
+static U32 read_line_bytes(ArcState* state, LineLink link, U8* out, U32 cap) {
     U32 size = line_link_size(link);
-    U32 seen_u = 0;
-    U32 off = 0;
-    while (off < size && seen_u < units) {
-        U8 buf[8];
-        U32 got = line_rope_read(&state->text, line_link_rope(link), off, buf, 1);
-        if (got == 0) break;
-        U32 need = 1;
-        if (buf[0] >= 0xF0u) need = 4;
-        else if (buf[0] >= 0xE0u) need = 3;
-        else if (buf[0] >= 0xC0u) need = 2;
-        if (off + need > size) need = 1;
-        got = line_rope_read(&state->text, line_link_rope(link), off, buf, need);
-        U32 add = text_utf16_units(buf, got);
-        if (seen_u + add > units) break;
-        seen_u += add;
-        off += got;
-    }
-    return off;
+    if (size == 0 || out == nullptr) return 0;
+    if (size > cap) size = cap;
+    return line_rope_read(&state->text, line_link_rope(link), 0, out, size);
 }
 
 static void err_set(char* err, U32 err_cap, const char* msg) {
@@ -359,6 +469,10 @@ bool text_system_check_invariants(ArcState* state, char* err, U32 err_cap) {
     if (state == nullptr || state->text.ready == 0) return check_fail(err, err_cap, "null");
     if (!text_rec_check_invariants(state, err, err_cap)) return false;
     if (!text_doc_check_invariants(state, err, err_cap)) return false;
+    if (!text_doc_table_check_invariants(state, err, err_cap)) return false;
+    if (!text_doc_root_table_check_invariants(state, err, err_cap)) return false;
+    if (!text_rope_table_check_invariants(state, err, err_cap)) return false;
+    if (!text_rope_ver_table_check_invariants(state, err, err_cap)) return false;
     if (!segment_check(&state->text, err, err_cap)) return false;
     if (!text_node_hdl_pool_check(&state->text, err, err_cap)) return false;
     TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
@@ -463,13 +577,6 @@ bool text_system_change_full(ArcState* state, TextDocId id, const U8* text, U64 
     return ok;
 }
 
-static U32 emit_line_bytes(ArcState* state, LineLink link, U8* out, U32 cap) {
-    U32 size = line_link_size(link);
-    if (size > cap) size = cap;
-    if (size == 0) return 0;
-    return line_rope_read(&state->text, line_link_rope(link), 0, out, size);
-}
-
 static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, const U8* text, U64 bytes, U32 version) {
     if (state == nullptr || !text_doc_live(state, id)) return false;
     TextDocRoot* old = current_root(state, id);
@@ -499,19 +606,24 @@ static bool change_range_doc(ArcState* state, TextDocId id, TextRange range, con
     if (prefix_u > start_content_u) prefix_u = start_content_u;
     U32 end_col = (U32)end_u - end_base;
     if (end_col > end_content_u) end_col = end_content_u;
-    U32 prefix_b = byte_of_units_in_line(state, start_link, prefix_u);
-    U32 end_b = byte_of_units_in_line(state, end_link, end_col);
-    U32 suffix_b = line_link_size(end_link) - end_b;
+    U32 start_size = line_link_size(start_link);
+    U32 end_size = line_link_size(end_link);
     U64 ins = text == nullptr ? 0 : bytes;
+    U64 src_n = (U64)start_size + (start_line == end_line ? 0u : (U64)end_size);
+    U64 out_cap = (U64)start_size + (U64)end_size + ins + 16u;
+    if (!scratch_reserve(state, src_n + out_cap + 8u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
+    U8* scratch = state->text.scratch.ptr;
+    U8* src_start = scratch + out_cap;
+    U8* src_end = src_start + start_size;
+    U32 got_start = read_line_bytes(state, start_link, src_start, start_size);
+    U32 got_end = start_line == end_line ? got_start : read_line_bytes(state, end_link, src_end, end_size);
+    if (start_line == end_line) src_end = src_start;
+    U32 end_content_bytes = got_end;
+    U32 prefix_b = encode_utf16_units(src_start, got_start, 0, prefix_u, scratch, (U32)out_cap);
+    if (ins != 0) pe::mem_copy(scratch + prefix_b, text, ins);
+    U32 suffix_b = encode_utf16_units(src_end, end_content_bytes, end_col, end_content_u, scratch + prefix_b + (U32)ins, (U32)(out_cap - prefix_b - ins));
     U64 mid = (U64)prefix_b + ins + (U64)suffix_b;
-    if (!scratch_reserve(state, mid + 8u + (U64)text_system_max_lines(state) * sizeof(LineLink))) return false;
-    U8* buf = state->text.scratch.ptr;
-    if (prefix_b != 0) emit_line_bytes(state, start_link, buf, prefix_b);
-    if (ins != 0) pe::mem_copy(buf + prefix_b, text, ins);
-    if (suffix_b != 0) {
-        U8* tmp = buf + prefix_b + ins;
-        line_rope_read(&state->text, line_link_rope(end_link), end_b, tmp, suffix_b);
-    }
+    U8* buf = scratch;
     U8 end_eol = line_link_eol(end_link);
     U32 new_lines_est = count_lines(buf, mid);
     U32 keep_before = start_line;
@@ -708,36 +820,8 @@ static U64 get_range_doc(ArcState* state, TextDocId id, TextRange range, U8* out
         start_u = end_u;
         end_u = tmp;
     }
-    U32 seen = 0;
-    U64 i = 0;
-    U64 start_b = 0;
-    while (i < cur_bytes && seen < (U32)start_u) {
-        U32 need = 1;
-        if (cur[i] >= 0xF0u) need = 4;
-        else if (cur[i] >= 0xE0u) need = 3;
-        else if (cur[i] >= 0xC0u) need = 2;
-        if (i + need > cur_bytes) need = 1;
-        seen += text_utf16_units(cur + i, need);
-        i += need;
-    }
-    start_b = i;
-    seen = 0;
-    i = 0;
-    while (i < cur_bytes && seen < (U32)end_u) {
-        U32 need = 1;
-        if (cur[i] >= 0xF0u) need = 4;
-        else if (cur[i] >= 0xE0u) need = 3;
-        else if (cur[i] >= 0xC0u) need = 2;
-        if (i + need > cur_bytes) need = 1;
-        seen += text_utf16_units(cur + i, need);
-        i += need;
-    }
-    U64 n = i - start_b;
-    if (out != nullptr) {
-        U64 copy = n < cap ? n : cap;
-        pe::mem_copy(out, cur + start_b, copy);
-    }
-    return n;
+    if (cur_bytes > 0xffffffffu) return 0;
+    return encode_utf16_units(cur, (U32)cur_bytes, (U32)start_u, (U32)end_u, out, cap > 0xffffffffu ? 0xffffffffu : (U32)cap);
 }
 
 U64 text_system_get_range(ArcState* state, TextDocId id, TextRange range, U8* out, U64 cap) {
