@@ -450,6 +450,7 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
             TextNodeHdl hdl = segment_record_hdl(sys, frame.node);
             if (text_node_hdl_is_none(hdl) || segment_node_version(body) != text_node_hdl_stamp(sys->hdls, hdl)) return fail(err, err_cap, "stamp");
             if (!occupancy_ok(cap, count, frame.is_root != 0, err, err_cap)) return false;
+            if (inner && count == 1u) return fail(err, err_cap, "inner count");
         }
         if (leaf) {
             const LineLink* links = segment_line_vec_leaf_links_c(body);

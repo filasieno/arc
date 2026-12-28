@@ -105,6 +105,74 @@ TEST(Document, FourLineSetupHasEmptyLineAndRope) {
     arc_state_destroy(state);
 }
 
+TEST(Document, CrlfJoinInsertLf) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"a\rb", 3, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 2u);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{1, 0, 1, 0}, (const U8*)"\n", 1, 1));
+    expect_text(state, id, "a\r\nb");
+    EXPECT_EQ(text_system_line_count(state, id), 2u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, CrlfJoinInsertCr) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"a\nb", 3, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 1}, (const U8*)"\r", 1, 1));
+    expect_text(state, id, "a\r\nb");
+    EXPECT_EQ(text_system_line_count(state, id), 2u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, CrlfJoinDeleteMiddle) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"a\rX\nb", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 3u);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{1, 0, 1, 1}, (const U8*)"", 0, 1));
+    expect_text(state, id, "a\r\nb");
+    EXPECT_EQ(text_system_line_count(state, id), 2u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, CrlfJoinInsertLfAfterEmptyCrLine) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"\rb", 2, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{1, 0, 1, 0}, (const U8*)"\n", 1, 1));
+    expect_text(state, id, "\r\nb");
+    EXPECT_EQ(text_system_line_count(state, id), 2u);
+    arc_state_destroy(state);
+}
+
+TEST(Document, InsertAfterCrLineKeepsSeparateBreaks) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"a\rb", 3, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{1, 1, 1, 1}, (const U8*)"\n", 1, 1));
+    expect_text(state, id, "a\rb\n");
+    EXPECT_EQ(text_system_line_count(state, id), 3u);
+    arc_state_destroy(state);
+}
+
+TEST(Document, DeleteLastLineContentKeepsBreak) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{1, 0, 1, 2}, (const U8*)"", 0, 1));
+    expect_text(state, id, "ab\n");
+    EXPECT_EQ(text_system_line_count(state, id), 2u);
+    arc_state_destroy(state);
+}
+
 TEST(Document, RangeChangeInsertsAndDeletes) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcd\nef", 7, 0);

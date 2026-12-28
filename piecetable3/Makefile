@@ -55,7 +55,33 @@ test-slow: build/test_piecetable3_slow
 oracle-deps:
 	cd ../textdoc/oracle && npm install --omit=dev
 
-harness: all oracle-deps
+HARNESS_FLAGS = -std=c++20 -O2 -g -Wall -Wextra -fno-exceptions -fno-rtti -Iinclude -Isrc -I../pe/include -I../pe/src -DPE_DEBUG=1
+
+build/harness:
+	mkdir -p build/harness
+
+build/piecetable3-server-harness: $(LIB_SRCS) src/server.cpp $(HDRS) | build/harness
+	$(CXX) $(HARNESS_FLAGS) -c src/state.cpp -o build/harness/state.o
+	$(CXX) $(HARNESS_FLAGS) -c src/store.cpp -o build/harness/store.o
+	$(CXX) $(HARNESS_FLAGS) -c src/text_rec.cpp -o build/harness/text_rec.o
+	$(CXX) $(HARNESS_FLAGS) -c src/text_doc.cpp -o build/harness/text_doc.o
+	$(CXX) $(HARNESS_FLAGS) -c src/text_doc_root.cpp -o build/harness/text_doc_root.o
+	$(CXX) $(HARNESS_FLAGS) -c src/segment_pool.cpp -o build/harness/segment_pool.o
+	$(CXX) $(HARNESS_FLAGS) -c src/segment_record.cpp -o build/harness/segment_record.o
+	$(CXX) $(HARNESS_FLAGS) -c src/text_node_hdl_pool.cpp -o build/harness/text_node_hdl_pool.o
+	$(CXX) $(HARNESS_FLAGS) -c src/line_node.cpp -o build/harness/line_node.o
+	$(CXX) $(HARNESS_FLAGS) -c src/line_vec.cpp -o build/harness/line_vec.o
+	$(CXX) $(HARNESS_FLAGS) -c src/line_rope.cpp -o build/harness/line_rope.o
+	$(CXX) $(HARNESS_FLAGS) -c src/document.cpp -o build/harness/document.o
+	$(CXX) $(HARNESS_FLAGS) -c src/gc.cpp -o build/harness/gc.o
+	$(CXX) $(HARNESS_FLAGS) -c src/messages.cpp -o build/harness/messages.o
+	$(CXX) $(HARNESS_FLAGS) -c src/text_document_system.cpp -o build/harness/text_document_system.o
+	$(CXX) $(HARNESS_FLAGS) -c src/text_rope.cpp -o build/harness/text_rope.o
+	$(CXX) $(HARNESS_FLAGS) -c ../pe/src/ecs/arena.cpp -o build/harness/ecs_arena.o
+	$(CXX) $(HARNESS_FLAGS) -c ../pe/src/mem.cpp -o build/harness/pe_mem.o
+	$(CXX) $(HARNESS_FLAGS) build/harness/state.o build/harness/store.o build/harness/text_rec.o build/harness/text_doc.o build/harness/text_doc_root.o build/harness/segment_pool.o build/harness/segment_record.o build/harness/text_node_hdl_pool.o build/harness/line_node.o build/harness/line_vec.o build/harness/line_rope.o build/harness/document.o build/harness/gc.o build/harness/messages.o build/harness/text_document_system.o build/harness/text_rope.o build/harness/ecs_arena.o build/harness/pe_mem.o src/server.cpp -o $@
+
+harness: build/piecetable3-server-harness oracle-deps
 	node harness/oracle.mjs
 	node harness/fuzz-600.mjs
 

@@ -139,7 +139,7 @@ struct Req {
     I64 line;
     I64 character;
     I64 declared;
-    char text[8192];
+    char text[16384];
     U32 text_len;
     U8 has_text;
     U8 has_range;
@@ -234,7 +234,7 @@ static bool parse_req(const char* body, U32 n, Req* req) {
         else if (streq(key, "character")) req->character = parse_i64(&j);
         else if (streq(key, "declaredSize")) req->declared = parse_i64(&j);
         else if (streq(key, "text")) {
-            parse_string(&j, req->text, 8192, &req->text_len);
+            parse_string(&j, req->text, 16384, &req->text_len);
             req->has_text = 1;
         } else if (streq(key, "range")) {
             req->has_range = 1;
@@ -332,8 +332,8 @@ int main() {
     TextDocId ids[64];
     for (U32 i = 0; i < 64u; i++) ids[i] = text_doc_none();
     U8 header[4];
-    char body[16384];
-    char out[16384];
+    char body[65536];
+    char out[65536];
     for (;;) {
         if (!read_exact(STDIN_FILENO, header, 4)) break;
         U32 len = (U32)header[0] | ((U32)header[1] << 8) | ((U32)header[2] << 16) | ((U32)header[3] << 24);
@@ -384,7 +384,7 @@ int main() {
             if (!text_system_did_change(state, params)) {
                 fail("change_failed");
             } else {
-                U8 text[8192];
+                U8 text[16384];
                 U64 tn = text_system_get_text(state, ids[slot], text, sizeof(text));
                 append_str(out, &n, "{\"ok\":true,\"version\":");
                 append_i64(out, &n, text_system_lsp_version(state, ids[slot]));
@@ -395,7 +395,7 @@ int main() {
                 append_char(out, &n, '}');
             }
         } else if (streq(req.op, "getText")) {
-            U8 text[8192];
+            U8 text[16384];
             U64 tn = req.has_range ? text_system_get_range(state, ids[slot], req.range, text, sizeof(text)) : text_system_get_text(state, ids[slot], text, sizeof(text));
             append_str(out, &n, "{\"ok\":true,\"text\":");
             append_json_string(out, &n, text, (U32)tn);

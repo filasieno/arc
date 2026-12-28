@@ -127,6 +127,67 @@ TEST(LineVecTree, SplitAtZeroAndPastEnd) {
     drop(&f);
 }
 
+TEST(LineVecTree, ConcatZeroLineLeafKeepsTheOtherSide) {
+    Fixture f = fresh();
+    LineVecId empty = line_vec_leaf_create(sys_of(&f), 2, nullptr, 0);
+    LineLink links[8];
+    fill_links(links, 8);
+    LineVecId tree = line_vec_build(sys_of(&f), links, 8);
+    LineVecId right = line_vec_concat(sys_of(&f), empty, tree);
+    LineVecId left = line_vec_concat(sys_of(&f), tree, empty);
+    ASSERT_NE(right.v, 0u);
+    ASSERT_NE(left.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), right), 8u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), left), 8u);
+    check_ok(&f, right);
+    check_ok(&f, left);
+    LineLink tall_links[40];
+    fill_links(tall_links, 40);
+    LineVecId tall = line_vec_build(sys_of(&f), tall_links, 40);
+    LineVecId grown = line_vec_concat(sys_of(&f), empty, tall);
+    ASSERT_NE(grown.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), grown), 40u);
+    check_ok(&f, grown);
+    drop(&f);
+}
+
+TEST(LineVecTree, CheckerRejectsUnaryInner) {
+    Fixture f = fresh();
+    LineLink links[4];
+    fill_links(links, 4);
+    LineVecId leaf = line_vec_build(sys_of(&f), links, 4);
+    LineVecId kids[1] = {leaf};
+    LineVecId unary = line_vec_inner_from_kids(sys_of(&f), kids, 1);
+    char err[80];
+    EXPECT_FALSE(line_vec_check(sys_of(&f), unary, true, err, 80));
+    EXPECT_STREQ(err, "inner count");
+    drop(&f);
+}
+
+TEST(LineVecTree, SameLeafInsertPastCapFallsBackToSplitConcat) {
+    Fixture f = fresh();
+    LineLink links[16];
+    fill_links(links, 16);
+    LineVecId id = line_vec_build(sys_of(&f), links, 16);
+    LineLink add[2] = {line_link_empty(LineEolCr), line_link_empty(LineEolCrLf)};
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 8, 8, add, 2);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 17u);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, LineOfUnitsAtExactChildBoundary) {
+    Fixture f = fresh();
+    LineLink links[40];
+    fill_links(links, 40);
+    LineVecId id = line_vec_build(sys_of(&f), links, 40);
+    U32 start = 99;
+    EXPECT_EQ(line_vec_line_of_units(sys_of(&f), id, 13, &start), 13u);
+    EXPECT_EQ(start, 13u);
+    drop(&f);
+}
+
 TEST(LineVecTree, ConcatEmptyIdentity) {
     Fixture f = fresh();
     LineLink links[8];
@@ -250,6 +311,414 @@ TEST(LineVecTree, SplitConcatStressKeepsOrderAndBalance) {
     ASSERT_NE(root.v, 0u);
     expect_links(&f, root, links, 300);
     check_ok(&f, root);
+    drop(&f);
+}
+
+TEST(LineVecTree, ReplaceSpanShrinksAndRebalancesLeaves) {
+    Fixture f = fresh();
+    LineLink links[48];
+    fill_links(links, 48);
+    LineVecId id = line_vec_build(sys_of(&f), links, 48);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 8, 30, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 25u);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, ConcatInnerWithLeafOnBothSides) {
+    Fixture f = fresh();
+    LineLink tall_links[40];
+    LineLink leaf_links[5];
+    fill_links(tall_links, 40);
+    fill_links(leaf_links, 5);
+    LineVecId tall = line_vec_build(sys_of(&f), tall_links, 40);
+    LineVecId leaf = line_vec_build(sys_of(&f), leaf_links, 5);
+    LineVecId right = line_vec_concat(sys_of(&f), tall, leaf);
+    LineVecId left = line_vec_concat(sys_of(&f), leaf, tall);
+    ASSERT_NE(right.v, 0u);
+    ASSERT_NE(left.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), right), 45u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), left), 45u);
+    check_ok(&f, right);
+    check_ok(&f, left);
+    drop(&f);
+}
+
+TEST(LineVecTree, ReplaceSpanInsertsAtEndAndClamps) {
+    Fixture f = fresh();
+    LineLink links[20];
+    fill_links(links, 20);
+    LineVecId id = line_vec_build(sys_of(&f), links, 20);
+    LineLink add = line_link_empty(LineEolCr);
+    LineVecId grown = line_vec_replace_span(sys_of(&f), id, 20, 20, &add, 1);
+    ASSERT_NE(grown.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), grown), 21u);
+    LineLink got{};
+    ASSERT_TRUE(line_vec_line_at(sys_of(&f), grown, 20, &got, nullptr));
+    EXPECT_EQ(line_link_eol(got), LineEolCr);
+    LineVecId clamped = line_vec_replace_span(sys_of(&f), grown, 40, 40, &add, 1);
+    ASSERT_NE(clamped.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), clamped), 22u);
+    check_ok(&f, clamped);
+    drop(&f);
+}
+
+TEST(LineVecTree, ReplaceSpanRejectsBadInputs) {
+    Fixture f = fresh();
+    LineLink links[4];
+    fill_links(links, 4);
+    LineVecId id = line_vec_build(sys_of(&f), links, 4);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 0, nullptr, 1).v, 0u);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 0, links, 16385).v, 0u);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), LineVecId{99}, 0, 0, links, 1).v, 0u);
+    EXPECT_EQ(line_vec_build(sys_of(&f), nullptr, 2).v, 0u);
+    EXPECT_EQ(line_vec_build(sys_of(&f), links, 0).v, 0u);
+    drop(&f);
+}
+
+TEST(LineVecTree, QueriesAcceptNullStartsAndEmptyCollect) {
+    Fixture f = fresh();
+    LineLink links[20];
+    fill_links(links, 20);
+    LineVecId id = line_vec_build(sys_of(&f), links, 20);
+    LineLink got{};
+    ASSERT_TRUE(line_vec_line_at(sys_of(&f), id, 3, &got, nullptr));
+    EXPECT_EQ(line_vec_line_of_units(sys_of(&f), id, 3, nullptr), 3u);
+    EXPECT_EQ(line_vec_line_of_units(sys_of(&f), LineVecId{}, 0, nullptr), 0u);
+    EXPECT_EQ(line_vec_collect(sys_of(&f), id, nullptr, 0), 20u);
+    LineVecId left{};
+    LineVecId right{};
+    EXPECT_FALSE(line_vec_split(sys_of(&f), LineVecId{99}, 1, &left, &right));
+    drop(&f);
+}
+
+TEST(LineVecTree, CheckerRejectsUnbalancedInner) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineVecId leaf = line_vec_leaf_from_links(sys_of(&f), links, 2);
+    LineVecId kids[2] = {leaf, leaf};
+    LineVecId inner = line_vec_inner_from_kids(sys_of(&f), kids, 2);
+    LineVecId top_kids[2] = {leaf, inner};
+    LineVecId top = line_vec_inner_from_kids(sys_of(&f), top_kids, 2);
+    char err[80];
+    EXPECT_FALSE(line_vec_check(sys_of(&f), top, true, err, 80));
+    EXPECT_STREQ(err, "unbalanced");
+    drop(&f);
+}
+
+TEST(LineVecTree, RebalanceMergesMinSiblings) {
+    Fixture f = fresh();
+    LineLink links[32];
+    fill_links(links, 32);
+    LineVecId id = line_vec_build(sys_of(&f), links, 32);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 4, 11, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 24u);
+    check_ok(&f, next);
+    LineVecId again = line_vec_replace_span(sys_of(&f), next, 16, 23, nullptr, 0);
+    ASSERT_NE(again.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), again), 16u);
+    check_ok(&f, again);
+    drop(&f);
+}
+
+TEST(LineVecTree, ReplaceSpanDeletesAllAndInsertsWhenEndBeforeStart) {
+    Fixture f = fresh();
+    LineLink links[20];
+    fill_links(links, 20);
+    LineVecId id = line_vec_build(sys_of(&f), links, 20);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 19, nullptr, 0).v, 0u);
+    LineLink add = line_link_empty(LineEolCr);
+    LineVecId inserted = line_vec_replace_span(sys_of(&f), id, 5, 3, &add, 1);
+    ASSERT_NE(inserted.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), inserted), 21u);
+    LineVecId from_empty = line_vec_replace_span(sys_of(&f), LineVecId{}, 0, 0, links, 4);
+    ASSERT_NE(from_empty.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), from_empty), 4u);
+    drop(&f);
+}
+
+TEST(LineVecTree, RebalanceMergesUnderfullMiddleLeafWithRightSibling) {
+    Fixture f = fresh();
+    LineLink links[48];
+    fill_links(links, 48);
+    LineVecId id = line_vec_build(sys_of(&f), links, 48);
+    LineVecId a = line_vec_replace_span(sys_of(&f), id, 0, 7, nullptr, 0);
+    LineVecId b = line_vec_replace_span(sys_of(&f), a, 32, 39, nullptr, 0);
+    ASSERT_NE(b.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), b), 32u);
+    check_ok(&f, b);
+    LineVecId merged = line_vec_replace_span(sys_of(&f), b, 8, 16, nullptr, 0);
+    ASSERT_NE(merged.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), merged), 23u);
+    check_ok(&f, merged);
+    drop(&f);
+}
+
+TEST(LineVecTree, RebalanceMergesUnderfullLastLeafWithLeftSibling) {
+    Fixture f = fresh();
+    LineLink links[48];
+    fill_links(links, 48);
+    LineVecId id = line_vec_build(sys_of(&f), links, 48);
+    LineVecId a = line_vec_replace_span(sys_of(&f), id, 0, 7, nullptr, 0);
+    LineVecId b = line_vec_replace_span(sys_of(&f), a, 8, 15, nullptr, 0);
+    ASSERT_NE(b.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), b), 32u);
+    check_ok(&f, b);
+    LineVecId merged = line_vec_replace_span(sys_of(&f), b, 23, 31, nullptr, 0);
+    ASSERT_NE(merged.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), merged), 23u);
+    check_ok(&f, merged);
+    drop(&f);
+}
+
+TEST(LineVecTree, ConcatRebalanceMergesMinEdgeLeaves) {
+    Fixture f = fresh();
+    LineLink links[80];
+    fill_links(links, 80);
+    LineVecId root = line_vec_build(sys_of(&f), links, 80);
+    LineVecId left{};
+    LineVecId right{};
+    ASSERT_TRUE(line_vec_split(sys_of(&f), root, 48, &left, &right));
+    left = line_vec_replace_span(sys_of(&f), left, 32, 40, nullptr, 0);
+    right = line_vec_replace_span(sys_of(&f), right, 0, 7, nullptr, 0);
+    ASSERT_NE(left.v, 0u);
+    ASSERT_NE(right.v, 0u);
+    check_ok(&f, left);
+    check_ok(&f, right);
+    LineVecId joined = line_vec_concat(sys_of(&f), left, right);
+    ASSERT_NE(joined.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), joined), line_vec_lines(sys_of(&f), left) + line_vec_lines(sys_of(&f), right));
+    check_ok(&f, joined);
+    LineVecId joined_left = line_vec_concat(sys_of(&f), right, left);
+    ASSERT_NE(joined_left.v, 0u);
+    check_ok(&f, joined_left);
+    drop(&f);
+}
+
+TEST(LineVecTree, SameLeafDeleteCollapsesMergedRoot) {
+    Fixture f = fresh();
+    LineLink links[32];
+    fill_links(links, 32);
+    LineVecId id = line_vec_build(sys_of(&f), links, 32);
+    LineVecId a = line_vec_replace_span(sys_of(&f), id, 0, 7, nullptr, 0);
+    LineVecId b = line_vec_replace_span(sys_of(&f), a, 16, 23, nullptr, 0);
+    ASSERT_NE(b.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), b), 16u);
+    check_ok(&f, b);
+    LineVecId merged = line_vec_replace_span(sys_of(&f), b, 0, 0, nullptr, 0);
+    ASSERT_NE(merged.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), merged), 15u);
+    check_ok(&f, merged);
+    drop(&f);
+}
+
+TEST(LineVecTree, SameLeafDeleteRemovesWholeLeaf) {
+    Fixture f = fresh();
+    LineLink links[32];
+    fill_links(links, 32);
+    LineVecId id = line_vec_build(sys_of(&f), links, 32);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 0, 15, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 16u);
+    check_ok(&f, next);
+    LineVecId empty_leaf = line_vec_replace_span(sys_of(&f), next, 0, 15, nullptr, 0);
+    EXPECT_EQ(empty_leaf.v, 0u);
+    drop(&f);
+}
+
+TEST(LineVecTree, SameLeafDeleteRemovesLastWholeLeaf) {
+    Fixture f = fresh();
+    LineLink links[32];
+    fill_links(links, 32);
+    LineVecId id = line_vec_build(sys_of(&f), links, 32);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 16, 31, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 16u);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, SameLeafDeleteOnUnaryRootReturnsEmpty) {
+    Fixture f = fresh();
+    LineLink links[8];
+    fill_links(links, 8);
+    LineVecId leaf = line_vec_build(sys_of(&f), links, 8);
+    LineVecId kids[1] = {leaf};
+    LineVecId unary = line_vec_inner_from_kids(sys_of(&f), kids, 1);
+    ASSERT_NE(unary.v, 0u);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), unary, 0, 7, nullptr, 0).v, 0u);
+    drop(&f);
+}
+
+TEST(LineVecTree, SameLeafRewriteCollapsesUnaryRoot) {
+    Fixture f = fresh();
+    LineLink links[8];
+    fill_links(links, 8);
+    LineVecId leaf = line_vec_build(sys_of(&f), links, 8);
+    LineVecId kids[1] = {leaf};
+    LineVecId unary = line_vec_inner_from_kids(sys_of(&f), kids, 1);
+    ASSERT_NE(unary.v, 0u);
+    LineVecId next = line_vec_replace_span(sys_of(&f), unary, 0, 0, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 7u);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, ReplaceSpanDeletePastEndRebalancesLastLine) {
+    Fixture f = fresh();
+    LineLink links[20];
+    fill_links(links, 20);
+    LineVecId id = line_vec_build(sys_of(&f), links, 20);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 18, 40, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 18u);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, ReplaceSpanDeletesSuffixAcrossLeaves) {
+    Fixture f = fresh();
+    LineLink links[40];
+    fill_links(links, 40);
+    LineVecId id = line_vec_build(sys_of(&f), links, 40);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 20, 39, nullptr, 0);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 20u);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, RebalanceMergesUnderfullInnerNodes) {
+    Fixture f = fresh();
+    LineLink links[512];
+    fill_links(links, 512);
+    LineVecId root = line_vec_build(sys_of(&f), links, 512);
+    ASSERT_NE(root.v, 0u);
+    U32 at = 0;
+    for (U32 leaf = 0; leaf < 32u; leaf++) {
+        root = line_vec_replace_span(sys_of(&f), root, at, at + 7u, nullptr, 0);
+        ASSERT_NE(root.v, 0u);
+        check_ok(&f, root);
+        at += 8u;
+    }
+    EXPECT_EQ(line_vec_lines(sys_of(&f), root), 256u);
+    for (U32 leaf = 0; leaf < 9u; leaf++) {
+        root = line_vec_replace_span(sys_of(&f), root, 0, 7, nullptr, 0);
+        ASSERT_NE(root.v, 0u);
+        check_ok(&f, root);
+    }
+    for (U32 leaf = 0; leaf < 8u; leaf++) {
+        U32 n = line_vec_lines(sys_of(&f), root);
+        root = line_vec_replace_span(sys_of(&f), root, n - 8u, n - 1u, nullptr, 0);
+        ASSERT_NE(root.v, 0u);
+        check_ok(&f, root);
+    }
+    root = line_vec_replace_span(sys_of(&f), root, 0, 0, nullptr, 0);
+    ASSERT_NE(root.v, 0u);
+    check_ok(&f, root);
+    drop(&f);
+}
+
+TEST(LineVecTree, ConcatTallTreeWithLeafWalksTheEdge) {
+    Fixture f = fresh();
+    LineLink tall_links[300];
+    LineLink leaf_links[4];
+    fill_links(tall_links, 300);
+    fill_links(leaf_links, 4);
+    LineVecId tall = line_vec_build(sys_of(&f), tall_links, 300);
+    LineVecId leaf = line_vec_build(sys_of(&f), leaf_links, 4);
+    LineVecId right = line_vec_concat(sys_of(&f), tall, leaf);
+    LineVecId left = line_vec_concat(sys_of(&f), leaf, tall);
+    ASSERT_NE(right.v, 0u);
+    ASSERT_NE(left.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), right), 304u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), left), 304u);
+    check_ok(&f, right);
+    check_ok(&f, left);
+    drop(&f);
+}
+
+TEST(LineVecTree, ConcatOverflowsFullInnerRoot) {
+    Fixture f = fresh();
+    LineLink links[256];
+    LineLink extra[16];
+    fill_links(links, 256);
+    fill_links(extra, 16);
+    LineVecId root = line_vec_build(sys_of(&f), links, 256);
+    LineVecId leaf = line_vec_build(sys_of(&f), extra, 16);
+    LineVecId joined = line_vec_concat(sys_of(&f), root, leaf);
+    ASSERT_NE(joined.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), joined), 272u);
+    check_ok(&f, joined);
+    drop(&f);
+}
+
+TEST(LineVecTree, SplitEveryCutKeepsBothSides) {
+    Fixture f = fresh();
+    LineLink links[40];
+    fill_links(links, 40);
+    LineVecId id = line_vec_build(sys_of(&f), links, 40);
+    for (U32 at = 1; at < 40u; at++) {
+        LineVecId left{};
+        LineVecId right{};
+        ASSERT_TRUE(line_vec_split(sys_of(&f), id, at, &left, &right));
+        EXPECT_EQ(line_vec_lines(sys_of(&f), left), at);
+        EXPECT_EQ(line_vec_lines(sys_of(&f), right), 40u - at);
+        check_ok(&f, left);
+        check_ok(&f, right);
+        LineVecId joined = line_vec_concat(sys_of(&f), left, right);
+        ASSERT_NE(joined.v, 0u);
+        expect_links(&f, joined, links, 40);
+    }
+    drop(&f);
+}
+
+TEST(LineVecTree, CollectWritesEveryLinkWhenCapFits) {
+    Fixture f = fresh();
+    LineLink links[20];
+    fill_links(links, 20);
+    LineVecId id = line_vec_build(sys_of(&f), links, 20);
+    LineLink got[20];
+    EXPECT_EQ(line_vec_collect(sys_of(&f), id, got, 20), 20u);
+    for (U32 i = 0; i < 20u; i++) EXPECT_EQ(line_link_eol(got[i]), line_link_eol(links[i]));
+    drop(&f);
+}
+
+TEST(LineVecTree, QueriesRejectForeignRecordKinds) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineRopeId rope = line_rope_leaf_create(sys_of(&f), 1, nullptr, 0);
+    LineVecId foreign{};
+    foreign.v = rope.v;
+    LineLink got{};
+    EXPECT_FALSE(line_vec_line_at(sys_of(&f), foreign, 0, &got, nullptr));
+    EXPECT_EQ(line_vec_collect(sys_of(&f), foreign, &got, 1), 0u);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), foreign, 0, 0, links, 2).v, 0u);
+    drop(&f);
+}
+
+TEST(LineVecTree, EmptyLeafQueriesAndReplaceBuildFromZeroLines) {
+    Fixture f = fresh();
+    LineVecId empty = line_vec_leaf_create(sys_of(&f), 2, nullptr, 0);
+    ASSERT_NE(empty.v, 0u);
+    U32 start = 9;
+    EXPECT_EQ(line_vec_line_of_units(sys_of(&f), empty, 0, &start), 0u);
+    EXPECT_EQ(start, 0u);
+    LineLink links[3];
+    fill_links(links, 3);
+    LineVecId built = line_vec_replace_span(sys_of(&f), empty, 0, 0, links, 3);
+    ASSERT_NE(built.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), built), 3u);
+    drop(&f);
+}
+
+TEST(LineVecTree, BuildRejectsCountPastMaxLines) {
+    Fixture f = fresh();
+    LineLink links[1] = {line_link_empty(LineEolNone)};
+    EXPECT_EQ(line_vec_build(sys_of(&f), links, 16385).v, 0u);
     drop(&f);
 }
 
