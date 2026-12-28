@@ -180,12 +180,11 @@ U32 segment_record_end(TextDocumentSystem* sys, SegmentId seg, U32 rec_off) {
     if (raw == nullptr || rec_off < kSegmentHeaderBytes) return kSegmentBytes;
     U32 off = kSegmentHeaderBytes;
     while (off + kMinWildBytes <= kSegmentBytes) {
-        U8 kind = (U8)segment_header_kind(raw + off);
         U32 bytes = rec_bytes_at(raw + off);
-        U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+        U32 min_bytes = segment_header_is_wild(raw + off) ? kMinWildBytes : kMinRecordBytes;
         if (bytes < min_bytes || off + bytes > kSegmentBytes) return kSegmentBytes;
         if (rec_off < off + bytes) return off + bytes;
-        if (kind == SegmentRecordWild) return kSegmentBytes;
+        if (segment_header_is_wild(raw + off)) return kSegmentBytes;
         off += bytes;
     }
     return kSegmentBytes;
@@ -194,15 +193,14 @@ U32 segment_record_end(TextDocumentSystem* sys, SegmentId seg, U32 rec_off) {
 U8* segment_record_next(TextDocumentSystem* sys, SegmentId seg, U8* body) {
     if (body == nullptr) return nullptr;
     U8* rec = body - kRecordHeaderBytes;
-    U8 kind = (U8)segment_header_kind(rec);
     U32 bytes = rec_bytes_at(rec);
-    U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+    U32 min_bytes = segment_header_is_wild(rec) ? kMinWildBytes : kMinRecordBytes;
     if (bytes < min_bytes) return nullptr;
     U8* next = rec + bytes;
     U8* base = segment_at(sys, seg, 0);
     if (base == nullptr) return nullptr;
     if (next < base + kSegmentHeaderBytes || next + kRecordHeaderBytes > base + kSegmentBytes) return nullptr;
-    if (kind == SegmentRecordWild) return nullptr;
+    if (segment_header_is_wild(rec)) return nullptr;
     return next + kRecordHeaderBytes;
 }
 
@@ -247,9 +245,9 @@ static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32 avoid, U32* seg_
             U8* rec = seg + off;
             U8 kind = (U8)segment_header_kind(rec);
             U32 bytes = rec_bytes_at(rec);
-            U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+            U32 min_bytes = segment_header_is_wild(rec) ? kMinWildBytes : kMinRecordBytes;
             if (bytes < min_bytes || off + bytes > kSegmentBytes) break;
-            if (kind == SegmentRecordFree && bytes >= rec_bytes) {
+            if (kind == SegmentRecordFree && !segment_header_is_wild(rec) && bytes >= rec_bytes) {
                 U32 rest = bytes - rec_bytes;
                 if (rest == 0 || rest >= kMinRecordBytes) {
                     *seg_id = id;
@@ -258,7 +256,7 @@ static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32 avoid, U32* seg_
                     return true;
                 }
             }
-            if (kind == SegmentRecordWild) break;
+            if (segment_header_is_wild(rec)) break;
             off += bytes;
         }
         id = seg_header(pool, id - 1u)->next;
@@ -358,12 +356,12 @@ bool segment_release_record(TextDocumentSystem* sys, SegmentId seg, U32 body_off
     U32 bytes = rec_bytes_at(raw + rec_off);
     if (bytes < kMinRecordBytes || rec_off + bytes > kSegmentBytes) return false;
     U8 kind = (U8)segment_header_kind(raw + rec_off);
-    if (kind == SegmentRecordWild || kind == SegmentRecordNone) return false;
+    if (segment_header_is_wild(raw + rec_off) || kind == SegmentRecordNone) return false;
     if (kind != SegmentRecordFree) write_sized(raw + rec_off, SegmentRecordFree, bytes);
     U32 prev_off = 0;
     U32 prev_bytes = 0;
     U8* prev = prev_record(raw, rec_off, &prev_off, &prev_bytes);
-    if (prev != nullptr && segment_header_kind(prev) == SegmentRecordFree) {
+    if (prev != nullptr && segment_header_kind(prev) == SegmentRecordFree && !segment_header_is_wild(prev)) {
         rec_off = prev_off;
         bytes += prev_bytes;
         write_sized(raw + rec_off, SegmentRecordFree, bytes);
@@ -372,7 +370,7 @@ bool segment_release_record(TextDocumentSystem* sys, SegmentId seg, U32 body_off
     if (next_off + kMinWildBytes <= kSegmentBytes) {
         U8 next_kind = (U8)segment_header_kind(raw + next_off);
         U32 next_bytes = rec_bytes_at(raw + next_off);
-        if (next_kind == SegmentRecordFree && next_bytes >= kMinRecordBytes) {
+        if (next_kind == SegmentRecordFree && !segment_header_is_wild(raw + next_off) && next_bytes >= kMinRecordBytes) {
             bytes += next_bytes;
             write_sized(raw + rec_off, SegmentRecordFree, bytes);
             next_off = rec_off + bytes;
@@ -384,7 +382,7 @@ bool segment_release_record(TextDocumentSystem* sys, SegmentId seg, U32 body_off
             next_kind = SegmentRecordNone;
             next_bytes = 0;
         }
-        if (next_kind == SegmentRecordWild && next_bytes >= kMinWildBytes) {
+        if (segment_header_is_wild(raw + rec_off + bytes) && next_bytes >= kMinWildBytes) {
             bytes += next_bytes;
             write_wild_at(h, raw, rec_off, bytes);
         }
@@ -464,19 +462,19 @@ bool segment_check(TextDocumentSystem* sys, char* err, U32 err_cap) {
             U32 hw = read_word(rec);
             U8 kind = (U8)segment_header_kind(rec);
             U32 bytes = rec_bytes_at(rec);
-            U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+            U32 min_bytes = segment_header_is_wild(rec) ? kMinWildBytes : kMinRecordBytes;
             if (bytes < min_bytes || (bytes & 3u) != 0 || off + bytes > kSegmentBytes) {
                 err_set(err, err_cap, "record span");
                 return false;
             }
-            if (kind != SegmentRecordWild) {
+            if (!segment_header_is_wild(rec)) {
                 U32 fw = read_word(rec + bytes - kRecordFooterBytes);
                 if (hw != fw) {
                     err_set(err, err_cap, "header footer");
                     return false;
                 }
             }
-            if (kind == SegmentRecordWild) {
+            if (segment_header_is_wild(rec)) {
                 wilds += 1u;
                 if (bytes == 0) {
                     err_set(err, err_cap, "wild size");

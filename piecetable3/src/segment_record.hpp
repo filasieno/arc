@@ -7,7 +7,6 @@ namespace piecetable3 {
 enum SegmentRecord : U8 {
     SegmentRecordNone = 0,
     SegmentRecordFree = 1,
-    SegmentRecordWild = 2,
     SegmentRecordLineVecLeaf2 = 3,
     SegmentRecordLineVecLeaf4 = 4,
     SegmentRecordLineVecLeaf8 = 5,
@@ -16,7 +15,7 @@ enum SegmentRecord : U8 {
     SegmentRecordLineVecInner4 = 8,
     SegmentRecordLineVecInner8 = 9,
     SegmentRecordLineVecInner16 = 10,
-    SegmentRecordLineRopeLeaf1 = 11,
+    SegmentRecordSealedLine = 11,
     SegmentRecordLineRopeLeaf2 = 12,
     SegmentRecordLineRopeLeaf3 = 13,
     SegmentRecordLineRopeInner2 = 14,

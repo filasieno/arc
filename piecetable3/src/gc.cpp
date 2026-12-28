@@ -206,7 +206,7 @@ static U32 sweep_step(ArcState* state, U32 budget) {
         }
         U8 kind = (U8)segment_header_kind(rec);
         U32 bytes = rec_bytes_from_header(rec);
-        U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+        U32 min_bytes = segment_header_is_wild(rec) ? kMinWildBytes : kMinRecordBytes;
         if (bytes < min_bytes) {
             state->text.sweep_off = kSegmentBytes;
             continue;
@@ -269,7 +269,7 @@ static U32 compact_step(ArcState* state, U32 budget) {
         }
         U8 kind = (U8)segment_header_kind(rec);
         U32 bytes = rec_bytes_from_header(rec);
-        U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+        U32 min_bytes = segment_header_is_wild(rec) ? kMinWildBytes : kMinRecordBytes;
         if (bytes < min_bytes) {
             state->text.compact_off = kSegmentBytes;
             continue;

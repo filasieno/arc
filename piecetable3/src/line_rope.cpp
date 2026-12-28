@@ -16,7 +16,7 @@ static bool rope_is_leaf(TextDocumentSystem* sys, LineRopeId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return false;
     SegmentRecord kind = segment_record_kind(body);
-    return kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3;
+    return kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3;
 }
 
 static bool rope_is_inner(TextDocumentSystem* sys, LineRopeId id) {

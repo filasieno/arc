@@ -786,7 +786,7 @@ TEST(LineVecTree, OwnedLeafRelocatesWhenClassGrows) {
     EXPECT_EQ(line_vec_cap(sys_of(&f), next), 4);
     EXPECT_NE(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
     SegmentRecord old_kind = segment_record_kind(segment_at(sys_of(&f), seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     check_ok(&f, next);
     drop(&f);
 }
@@ -808,7 +808,7 @@ TEST(LineVecTree, OwnedLeafRelocatesWhenClassShrinks) {
     EXPECT_EQ(line_vec_cap(sys_of(&f), next), 2);
     EXPECT_NE(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
     SegmentRecord old_kind = segment_record_kind(segment_at(sys_of(&f), seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     check_ok(&f, next);
     drop(&f);
 }
@@ -850,7 +850,7 @@ TEST(LineVecTree, OwnedInnerRelocatesWhenChildCountShrinks) {
     EXPECT_EQ(line_vec_cap(sys_of(&f), next), 2);
     EXPECT_NE(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
     SegmentRecord old_kind = segment_record_kind(segment_at(sys_of(&f), seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     check_ok(&f, next);
     drop(&f);
 }

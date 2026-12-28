@@ -219,7 +219,7 @@ static U32 node_stamp(TextRopeRec* rec) {
 }
 
 static bool is_leaf_kind(SegmentRecord kind) {
-    return kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3;
+    return kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3;
 }
 
 static bool is_internal_kind(SegmentRecord kind) {

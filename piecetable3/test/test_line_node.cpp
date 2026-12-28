@@ -89,7 +89,7 @@ TEST(LineRopeLeaf, CreateStoresRecordOffsetAndSize) {
     TextRecId rec = rec_with(f.state, "abcdef");
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 1, 3);
     ASSERT_NE(rope.v, 0u);
-    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordLineRopeLeaf1);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordSealedLine);
     EXPECT_EQ(line_rope_size(sys_of(&f), rope), 3u);
     EXPECT_EQ(line_rope_units(sys_of(&f), rope), 3u);
     char err[80];
@@ -475,6 +475,52 @@ TEST(LineRope, BuildFromFourSlicesMakesInner) {
     EXPECT_EQ(line_rope_collect(sys_of(&f), rope, got, 8), 4u);
     char err[80];
     EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, InsertSecondSliceLeavesSealedLine) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcd");
+    SliceLink first{};
+    first.rec = rec;
+    first.off = 0;
+    first.size = 2;
+    LineRopeId rope = line_rope_insert(sys_of(&f), LineRopeId{}, 0, first);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordSealedLine);
+    SliceLink second{};
+    second.rec = rec;
+    second.off = 2;
+    second.size = 2;
+    rope = line_rope_insert(sys_of(&f), rope, 2, second);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordLineRopeLeaf2);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, DeleteToOneSliceCollapsesToSealedLine) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcd");
+    SliceLink first{};
+    first.rec = rec;
+    first.off = 0;
+    first.size = 2;
+    LineRopeId rope = line_rope_insert(sys_of(&f), LineRopeId{}, 0, first);
+    SliceLink second{};
+    second.rec = rec;
+    second.off = 2;
+    second.size = 2;
+    rope = line_rope_insert(sys_of(&f), rope, 2, second);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordLineRopeLeaf2);
+    LineRopeId next = line_rope_delete(sys_of(&f), rope, 2, 2);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), next.v)), SegmentRecordSealedLine);
+    EXPECT_EQ(line_rope_size(sys_of(&f), next), 2u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
     drop(&f);
 }
 
