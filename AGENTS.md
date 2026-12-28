@@ -26,6 +26,10 @@ Follow Data-Oriented Design. Access paths first. Process homogeneous tables. Do 
 - Do not call `malloc` / `calloc` / `realloc` / `free`.
 - Header style: one line per function declaration, and every struct before any routine.
 
+## Public API
+
+The public-facing API must be minimal.
+
 ## Data structure internals
 
 Do not leak data structure internals. Container layout lives in private store headers. Public headers expose an incomplete type, the opaque pointer, and the API. ID types remain public value types so callers can keep them on the stack. Only the owning container may read or write layout fields, SoA columns, or raw ID indexes. External code uses typed IDs, accessors, and first/next/empty. Do not publish column pointers, count-as-ID cursors, or unwrap helpers that expose the internal index.

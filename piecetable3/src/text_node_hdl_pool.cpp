@@ -1,4 +1,4 @@
-#include "piecetable3/text_node_hdl_pool.hpp"
+#include "text_node_hdl_pool.hpp"
 #include "text_node_hdl_pool_store.hpp"
 
 #include "pe/mem.hpp"

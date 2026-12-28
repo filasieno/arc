@@ -1,8 +1,8 @@
 #pragma once
 
 #include "ecs/arena.hpp"
-#include "piecetable3/segment_pool.hpp"
-#include "piecetable3/text_node_hdl_pool.hpp"
+#include "segment_pool.hpp"
+#include "text_node_hdl_pool.hpp"
 #include "piecetable3/types.hpp"
 #include "text_node_hdl_pool_store.hpp"
 
@@ -30,6 +30,7 @@ struct TextLink {
 
 struct TextInlineNode {
     TextNodeHeader header;
+    // end of header
     U8 eol;
     U8 len;
     U16 units;
@@ -40,6 +41,7 @@ struct TextInlineNode {
 
 struct TextSliceNode {
     TextNodeHeader header;
+    // end of header
     TextRecId rec;
     U32 start;
     U32 len;
@@ -53,16 +55,18 @@ struct TextSliceNode {
 
 struct RopeNode2 {
     TextNodeHeader header;
+    // end of header
     U32 units;
-    U32 height;
+    U32 pad0;
     TextLink child[2];
     U8 pad[56];
 };
 
 struct RopeNode3 {
     TextNodeHeader header;
+    // end of header
     U32 units;
-    U32 height;
+    U32 pad0;
     TextLink child[3];
     U8 pad[32];
 };

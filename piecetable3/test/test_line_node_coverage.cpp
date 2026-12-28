@@ -1,8 +1,8 @@
-#include "piecetable3/line_node.hpp"
-#include "piecetable3/segment_pool.hpp"
+#include "line_node.hpp"
+#include "segment_pool.hpp"
 #include "piecetable3/state.hpp"
-#include "piecetable3/text_node_hdl_pool.hpp"
-#include "piecetable3/text_rec.hpp"
+#include "text_node_hdl_pool.hpp"
+#include "text_rec.hpp"
 #include "line_node_store.hpp"
 
 #include <gtest/gtest.h>
@@ -407,10 +407,12 @@ TEST(LineNodeCoverage, InvariantsDetectRopeLeafHeight) {
     kids[1].lines = 0;
     kids[1].units = 2;
     TextNodeHdl leaf = text_leaf_create(f.state, f.segs, f.hdls, kids, 2, 1);
-    ((TextLeafNode*)node_ptr(&f, leaf))->height = 2;
+    TextLeafNode* leaf_node = (TextLeafNode*)node_ptr(&f, leaf);
+    leaf_node->child[0].kind = LineLinkNode2;
+    leaf_node->child[0].target = leaf.v;
     char err[80];
     EXPECT_FALSE(text_leaf_check(f.state, f.segs, f.hdls, leaf, err, 80));
-    EXPECT_STREQ(err, "leaf height");
+    EXPECT_STREQ(err, "leaf child");
     drop(&f);
 }
 
@@ -631,7 +633,7 @@ TEST(LineNodeCoverage, InvariantsDetectInternalHeight) {
     kids[1].lines = 0;
     kids[1].units = 4;
     TextNodeHdl inner = text_internal_create(f.state, f.segs, f.hdls, kids, 2, 1);
-    ((TextInternalNode*)node_ptr(&f, inner))->height = 9;
+    ((TextLeafNode*)node_ptr(&f, leaves[1]))->header.flags = 0;
     char err[80];
     EXPECT_FALSE(text_internal_check(f.state, f.segs, f.hdls, inner, err, 80));
     EXPECT_STREQ(err, "internal height");

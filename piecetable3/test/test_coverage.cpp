@@ -1,5 +1,5 @@
 #include "piecetable3/state.hpp"
-#include "piecetable3/text_rec.hpp"
+#include "text_rec.hpp"
 #include "text_rec_store.hpp"
 
 #include "ecs/arena.hpp"

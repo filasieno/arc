@@ -1,10 +1,7 @@
 #pragma once
 
 #include "piecetable3/state.hpp"
-#include "piecetable3/text_doc.hpp"
 #include "piecetable3/text_document_system.hpp"
-#include "piecetable3/text_rec.hpp"
-#include "piecetable3/text_node_hdl_pool.hpp"
 #include "piecetable3/types.hpp"
 
 namespace piecetable3 {

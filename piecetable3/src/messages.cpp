@@ -1,5 +1,5 @@
 #include "piecetable3/messages.hpp"
-#include "piecetable3/line_node.hpp"
+#include "line_node.hpp"
 
 #include "pe/mem.hpp"
 

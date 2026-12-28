@@ -1,4 +1,4 @@
-#include "piecetable3/segment_pool.hpp"
+#include "segment_pool.hpp"
 #include "segment_pool_store.hpp"
 
 #include "pe/mem.hpp"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "piecetable3/segment_pool.hpp"
+#include "segment_pool.hpp"
 #include "piecetable3/types.hpp"
 
 namespace piecetable3 {
