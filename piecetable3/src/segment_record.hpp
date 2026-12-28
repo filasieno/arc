@@ -52,6 +52,10 @@ U32 line_link_units(LineLink link);
 bool line_link_is_none(LineLink link);
 
 SegmentRecord segment_record_kind(const U8* body);
+SegmentRecord segment_header_kind(const U8* rec);
+bool segment_header_is_wild(const U8* rec);
+bool segment_record_is_wild(const U8* body);
+U32 segment_header_bytes(const U8* rec);
 U32 segment_record_self(const U8* body);
 U32 segment_record_bytes(const U8* body);
 U32 segment_record_body_bytes(SegmentRecord kind);

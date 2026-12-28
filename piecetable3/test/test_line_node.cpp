@@ -268,6 +268,218 @@ TEST(LineRopeInner, EmptyInnerStoresZeroSumsAndVersion) {
     drop(&f);
 }
 
+TEST(LineVec, BuildRejectsPastSixteenLines) {
+    Fixture f = fresh();
+    LineLink links[17];
+    for (U32 i = 0; i < 17u; i++) links[i] = line_link_empty(LineEolLf);
+    EXPECT_EQ(line_vec_build(sys_of(&f), links, 17).v, 0u);
+    drop(&f);
+}
+
+TEST(LineVec, BasicLeafHoldsEightLines) {
+    Fixture f = fresh();
+    LineLink links[8];
+    for (U32 i = 0; i < 8u; i++) links[i] = line_link_empty(i == 7u ? LineEolNone : LineEolLf);
+    LineVecId id = line_vec_build(sys_of(&f), links, 8);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 8);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), id), 8u);
+    EXPECT_EQ(line_vec_units(sys_of(&f), id), 7u);
+    LineLink got{};
+    U32 start = 0;
+    ASSERT_TRUE(line_vec_line_at(sys_of(&f), id, 7, &got, &start));
+    EXPECT_EQ(start, 7u);
+    EXPECT_EQ(line_link_eol(got), LineEolNone);
+    check_ok(&f, id);
+    drop(&f);
+}
+
+TEST(LineVec, SplitAndConcatRestoresLineCount) {
+    Fixture f = fresh();
+    LineLink links[8];
+    for (U32 i = 0; i < 8u; i++) links[i] = line_link_empty(LineEolCr);
+    LineVecId id = line_vec_build(sys_of(&f), links, 8);
+    LineVecId left{};
+    LineVecId right{};
+    ASSERT_TRUE(line_vec_split(sys_of(&f), id, 3, &left, &right));
+    EXPECT_EQ(line_vec_lines(sys_of(&f), left), 3u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), right), 5u);
+    LineVecId joined = line_vec_concat(sys_of(&f), left, right);
+    ASSERT_NE(joined.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), joined), 8u);
+    check_ok(&f, joined);
+    drop(&f);
+}
+
+TEST(LineVec, ReplaceSpanInsertsAndDeletesLines) {
+    Fixture f = fresh();
+    LineLink links[4] = {
+        line_link_empty(LineEolLf),
+        line_link_empty(LineEolLf),
+        line_link_empty(LineEolLf),
+        line_link_empty(LineEolNone),
+    };
+    LineVecId id = line_vec_build(sys_of(&f), links, 4);
+    LineLink add[2] = {line_link_empty(LineEolCr), line_link_empty(LineEolCrLf)};
+    LineVecId grown = line_vec_replace_span(sys_of(&f), id, 1, 1, add, 2);
+    ASSERT_NE(grown.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), grown), 5u);
+    LineVecId shrunk = line_vec_replace_span(sys_of(&f), grown, 1, 2, nullptr, 0);
+    ASSERT_NE(shrunk.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), shrunk), 3u);
+    check_ok(&f, shrunk);
+    drop(&f);
+}
+
+TEST(LineVec, ConcatTwoLeavesKeepsSixteenLines) {
+    Fixture f = fresh();
+    LineLink left_links[8];
+    LineLink right_links[8];
+    for (U32 i = 0; i < 8u; i++) left_links[i] = line_link_empty(LineEolCr);
+    for (U32 i = 0; i < 8u; i++) right_links[i] = line_link_empty(LineEolLf);
+    LineVecId left = line_vec_build(sys_of(&f), left_links, 8);
+    LineVecId right = line_vec_build(sys_of(&f), right_links, 8);
+    LineVecId joined = line_vec_concat(sys_of(&f), left, right);
+    ASSERT_NE(joined.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), joined), 16);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), joined), 16u);
+    check_ok(&f, joined);
+    drop(&f);
+}
+
+TEST(LineVec, CollectAndLineOfUnitsWalkLeaf) {
+    Fixture f = fresh();
+    LineLink links[8];
+    for (U32 i = 0; i < 8u; i++) links[i] = line_link_empty(LineEolLf);
+    LineVecId id = line_vec_build(sys_of(&f), links, 8);
+    LineLink got[8];
+    EXPECT_EQ(line_vec_collect(sys_of(&f), id, got, 8), 8u);
+    U32 start = 99;
+    EXPECT_EQ(line_vec_line_of_units(sys_of(&f), id, 5, &start), 5u);
+    EXPECT_EQ(start, 5u);
+    drop(&f);
+}
+
+TEST(LineVec, ReplaceSpanOnLeafInsertsLine) {
+    Fixture f = fresh();
+    LineLink links[8];
+    for (U32 i = 0; i < 8u; i++) links[i] = line_link_empty(LineEolLf);
+    LineVecId id = line_vec_build(sys_of(&f), links, 8);
+    LineLink add = line_link_empty(LineEolCr);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 3, 3, &add, 1);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 8u);
+    LineLink got{};
+    ASSERT_TRUE(line_vec_line_at(sys_of(&f), next, 3, &got, nullptr));
+    EXPECT_EQ(line_link_eol(got), LineEolCr);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineRope, BuildRejectsEmptySliceList) {
+    Fixture f = fresh();
+    EXPECT_EQ(line_rope_build(sys_of(&f), nullptr, 0).v, 0u);
+    EXPECT_EQ(line_rope_collect(sys_of(&f), LineRopeId{}, nullptr, 0), 0u);
+    EXPECT_EQ(line_rope_read(sys_of(&f), LineRopeId{}, 0, nullptr, 0), 0u);
+    drop(&f);
+}
+
+TEST(LineRope, BuildFromFourSlicesMakesInner) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    SliceLink slices[4];
+    for (U32 i = 0; i < 4u; i++) {
+        slices[i].rec = rec;
+        slices[i].off = i * 2u;
+        slices[i].size = 2;
+    }
+    LineRopeId rope = line_rope_build(sys_of(&f), slices, 4);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(line_rope_size(sys_of(&f), rope), 8u);
+    U8 buf[8];
+    EXPECT_EQ(line_rope_read(sys_of(&f), rope, 0, buf, 8), 8u);
+    EXPECT_EQ(buf[0], (U8)'a');
+    EXPECT_EQ(buf[7], (U8)'h');
+    SliceLink got[8];
+    EXPECT_EQ(line_rope_collect(sys_of(&f), rope, got, 8), 4u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, InsertPastThreeSlicesMakesInner) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId rope{};
+    for (U32 i = 0; i < 4u; i++) {
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = i * 2u;
+        slice.size = 2;
+        rope = line_rope_insert(sys_of(&f), rope, line_rope_size(sys_of(&f), rope), slice);
+        ASSERT_NE(rope.v, 0u);
+        char err[80];
+        EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
+    }
+    EXPECT_EQ(text_node_hdl_kind(sys_of(&f), segment_record_hdl(sys_of(&f), rope.v)), SegmentRecordLineRopeInner2);
+    EXPECT_EQ(line_rope_size(sys_of(&f), rope), 8u);
+    U8 buf[8];
+    EXPECT_EQ(line_rope_read(sys_of(&f), rope, 0, buf, 8), 8u);
+    EXPECT_EQ(buf[0], (U8)'a');
+    EXPECT_EQ(buf[7], (U8)'h');
+    drop(&f);
+}
+
+TEST(LineRope, InsertInMiddleKeepsTwoThreeInvariants) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefghij");
+    SliceLink first{};
+    first.rec = rec;
+    first.off = 0;
+    first.size = 4;
+    LineRopeId rope = line_rope_insert(sys_of(&f), LineRopeId{}, 0, first);
+    SliceLink mid{};
+    mid.rec = rec;
+    mid.off = 4;
+    mid.size = 2;
+    rope = line_rope_insert(sys_of(&f), rope, 2, mid);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(line_rope_size(sys_of(&f), rope), 6u);
+    U8 buf[6];
+    EXPECT_EQ(line_rope_read(sys_of(&f), rope, 0, buf, 6), 6u);
+    EXPECT_EQ(buf[0], (U8)'a');
+    EXPECT_EQ(buf[2], (U8)'e');
+    EXPECT_EQ(buf[4], (U8)'c');
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
+    drop(&f);
+}
+
+TEST(LineRope, DeleteRangeKeepsTwoThreeInvariants) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId rope{};
+    for (U32 i = 0; i < 4u; i++) {
+        SliceLink slice{};
+        slice.rec = rec;
+        slice.off = i * 2u;
+        slice.size = 2;
+        rope = line_rope_insert(sys_of(&f), rope, line_rope_size(sys_of(&f), rope), slice);
+    }
+    LineRopeId next = line_rope_delete(sys_of(&f), rope, 2, 4);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_rope_size(sys_of(&f), next), 4u);
+    U8 buf[4];
+    EXPECT_EQ(line_rope_read(sys_of(&f), next, 0, buf, 4), 4u);
+    EXPECT_EQ(buf[0], (U8)'a');
+    EXPECT_EQ(buf[1], (U8)'b');
+    EXPECT_EQ(buf[2], (U8)'g');
+    EXPECT_EQ(buf[3], (U8)'h');
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
 TEST(TextNodeHdlPool, FromSlotReturnsLiveHandle) {
     Fixture f = fresh();
     LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};

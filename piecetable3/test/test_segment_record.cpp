@@ -19,6 +19,24 @@ static U32 word_at(const U8* p) {
     return (U32)p[0] | ((U32)p[1] << 8) | ((U32)p[2] << 16) | ((U32)p[3] << 24);
 }
 
+TEST(SegmentRecord, WildAndFreeShareKindAndWildBit) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    SegmentId seg = segment_first(&sys);
+    U8* wild = segment_record_first(&sys, seg);
+    ASSERT_NE(wild, nullptr);
+    EXPECT_EQ(wild[-4], (U8)SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(wild));
+    EXPECT_EQ(segment_record_kind(wild), SegmentRecordWild);
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+    ASSERT_TRUE(line_vec_leaf_delete(&sys, id));
+    U8* body = segment_record_first(&sys, seg);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
+    EXPECT_EQ(body[-4], (U8)SegmentRecordFree);
+    text_document_system_shutdown(&sys);
+}
+
 TEST(SegmentRecord, InitWritesOneWildBlock) {
     TextDocumentSystem sys;
     ASSERT_TRUE(text_document_system_boot(&sys));

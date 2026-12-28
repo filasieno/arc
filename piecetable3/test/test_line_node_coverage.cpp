@@ -228,6 +228,22 @@ TEST(LineNodeCoverage, InvariantsDetectRopeInnerCount) {
     drop(&f);
 }
 
+TEST(LineNodeCoverage, InvariantsDetectRopeUnbalanced) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcdefgh");
+    LineRopeId a = line_rope_from_slice(sys_of(&f), rec, 0, 2);
+    LineRopeId b = line_rope_from_slice(sys_of(&f), rec, 2, 2);
+    LineRopeId c = line_rope_from_slice(sys_of(&f), rec, 4, 2);
+    LineRopeId pair[2] = {a, b};
+    LineRopeId inner = line_rope_inner_create(sys_of(&f), 2, pair, 2, 4, 4);
+    LineRopeId kids[2] = {c, inner};
+    LineRopeId root = line_rope_inner_create(sys_of(&f), 2, kids, 2, 6, 6);
+    char err[80];
+    EXPECT_FALSE(line_rope_check(sys_of(&f), root, err, 80));
+    EXPECT_STREQ(err, "unbalanced");
+    drop(&f);
+}
+
 TEST(LineNodeCoverage, InvariantsDetectRopeInnerSums) {
     Fixture f = fresh();
     TextRecId rec = rec_with(f.state, "abcd");
