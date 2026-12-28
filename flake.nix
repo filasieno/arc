@@ -93,6 +93,7 @@
           llvmPackages.libcxx
           liburing
           gbenchmark
+          simdutf
         ];
 
         shellHook = ''

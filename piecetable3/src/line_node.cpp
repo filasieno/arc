@@ -7,6 +7,8 @@
 #include "text_rec.hpp"
 #include "text_rec_store.hpp"
 
+#include <simdutf.h>
+
 namespace piecetable3 {
 
 static void err_set(char* err, U32 err_cap, const char* msg) {
@@ -24,7 +26,7 @@ static bool fail(char* err, U32 err_cap, const char* msg) {
     return false;
 }
 
-static U32 utf16_units_of(const U8* s, U32 n) {
+static U32 utf16_units_scalar(const U8* s, U32 n) {
     U32 i = 0;
     U32 units = 0;
     while (i < n) {
@@ -78,6 +80,15 @@ static U32 utf16_units_of(const U8* s, U32 n) {
         i += need + 1u;
     }
     return units;
+}
+
+static U32 utf16_units_of(const U8* s, U32 n) {
+    if (s == nullptr || n == 0) return 0;
+    if (simdutf::validate_utf8((const char*)s, n)) {
+        size_t units = simdutf::utf16_length_from_utf8((const char*)s, n);
+        if (units <= 0xffffffffu) return (U32)units;
+    }
+    return utf16_units_scalar(s, n);
 }
 
 static bool span_has_break(const U8* s, U32 n) {
