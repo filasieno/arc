@@ -206,7 +206,6 @@ bool segment_header_is_wild(const U8* rec) {
 
 SegmentRecord segment_header_kind(const U8* rec) {
     if (rec == nullptr) return SegmentRecordNone;
-    if (segment_header_is_wild(rec)) return SegmentRecordWild;
     return (SegmentRecord)rec[0];
 }
 
@@ -223,7 +222,7 @@ SegmentRecord segment_record_kind(const U8* body) {
 U32 segment_header_bytes(const U8* rec) {
     if (rec == nullptr) return 0;
     SegmentRecord kind = segment_header_kind(rec);
-    if (kind == SegmentRecordFree || kind == SegmentRecordWild) return (read_word(rec) >> 8) & kFreeSizeMask;
+    if (kind == SegmentRecordFree) return (read_word(rec) >> 8) & kFreeSizeMask;
     U32 body = segment_record_body_bytes(kind);
     if (body == 0) return 0;
     return body + kRecordOverhead;
@@ -239,7 +238,7 @@ U32 segment_record_self(const U8* body) {
 U32 segment_record_bytes(const U8* body) {
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
-    if (kind == SegmentRecordFree || kind == SegmentRecordWild) return segment_record_self(body);
+    if (kind == SegmentRecordFree) return segment_record_self(body);
     U32 body_bytes = segment_record_body_bytes(kind);
     if (body_bytes == 0) return 0;
     return body_bytes + kRecordOverhead;
@@ -292,7 +291,7 @@ void free_seg_block_fini(U8* body) {
 }
 
 U32 free_seg_block_bytes(const U8* body) {
-    if (body == nullptr || segment_record_kind(body) != SegmentRecordFree) return 0;
+    if (body == nullptr || segment_record_kind(body) != SegmentRecordFree || segment_record_is_wild(body)) return 0;
     return segment_record_self(body);
 }
 
@@ -307,7 +306,7 @@ void wild_seg_block_fini(U8* body) {
 }
 
 U32 wild_seg_block_bytes(const U8* body) {
-    if (body == nullptr || segment_record_kind(body) != SegmentRecordWild) return 0;
+    if (body == nullptr || !segment_record_is_wild(body)) return 0;
     return segment_record_self(body);
 }
 
@@ -325,7 +324,7 @@ TextNodeHdl segment_record_hdl(TextDocumentSystem* sys, U32 self) {
 
 static U8 leaf_kind_for_cap(U8 cap, bool rope) {
     if (rope) {
-        if (cap == 1) return SegmentRecordLineRopeLeaf1;
+        if (cap == 1) return SegmentRecordSealedLine;
         if (cap == 2) return SegmentRecordLineRopeLeaf2;
         if (cap == 3) return SegmentRecordLineRopeLeaf3;
         return SegmentRecordNone;
@@ -592,7 +591,7 @@ bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* link
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr || count == nullptr) return false;
     SegmentRecord kind = segment_record_kind(body);
-    if (kind < SegmentRecordLineRopeLeaf1 || kind > SegmentRecordLineRopeLeaf3) return false;
+    if (kind < SegmentRecordSealedLine || kind > SegmentRecordLineRopeLeaf3) return false;
     U8 got_cap = cap_of_kind(kind);
     U32 n = segment_node_count(body);
     if (n > got_cap || n > cap) return false;

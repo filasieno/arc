@@ -106,7 +106,7 @@ TEST(TextNodeHdlPool, CreateNodeStoresBodyOffset) {
     EXPECT_EQ(text_node_hdl_segment(sys.hdls, hdl).v, 1u);
     EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), 68u);
     EXPECT_EQ(text_node_hdl_bytes(&sys, hdl), kLineRopeLeafBody1 + 8u);
-    EXPECT_EQ(text_node_hdl_kind(&sys, hdl), SegmentRecordLineRopeLeaf1);
+    EXPECT_EQ(text_node_hdl_kind(&sys, hdl), SegmentRecordSealedLine);
     EXPECT_EQ(text_node_hdl_color(sys.hdls, hdl), TextNodeWhite);
     check_sys(&sys);
     text_document_system_shutdown(&sys);

@@ -27,12 +27,14 @@ TEST(SegmentRecord, WildAndFreeShareKindAndWildBit) {
     ASSERT_NE(wild, nullptr);
     EXPECT_EQ(wild[-4], (U8)SegmentRecordFree);
     EXPECT_TRUE(segment_record_is_wild(wild));
-    EXPECT_EQ(segment_record_kind(wild), SegmentRecordWild);
+    EXPECT_EQ(segment_record_kind(wild), SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(wild));
     LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
     LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
     ASSERT_TRUE(line_vec_leaf_delete(&sys, id));
     U8* body = segment_record_first(&sys, seg);
-    EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(body));
     EXPECT_EQ(body[-4], (U8)SegmentRecordFree);
     text_document_system_shutdown(&sys);
 }
@@ -43,7 +45,8 @@ TEST(SegmentRecord, InitWritesOneWildBlock) {
     SegmentId seg = segment_first(&sys);
     U8* body = segment_record_first(&sys, seg);
     ASSERT_NE(body, nullptr);
-    EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(body));
     EXPECT_EQ(wild_seg_block_bytes(body), kSegmentPayloadBytes);
     EXPECT_NE(wild_seg_block_bytes(body), 0u);
     EXPECT_EQ(segment_record_bytes(body), kSegmentPayloadBytes);
@@ -92,6 +95,7 @@ TEST(SegmentRecord, FreeSegBlockCreateReadDelete) {
     SegmentId seg = segment_first(&sys);
     U8* body = segment_record_first(&sys, seg);
     EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
+    EXPECT_FALSE(segment_record_is_wild(body));
     EXPECT_EQ(free_seg_block_bytes(body), kLineVecLeafBody2 + 8u);
     EXPECT_NE(b.v, 0u);
     char err[80];
@@ -104,7 +108,8 @@ TEST(SegmentRecord, WildSegBlockHasNoFooter) {
     for (U32 i = 0; i < 32u; i++) rec[i] = 0xA5u;
     U8* body = rec + 4;
     wild_seg_block_init(body, 24);
-    EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(body));
     EXPECT_EQ(wild_seg_block_bytes(body), 24u);
     EXPECT_EQ(rec[20], 0xA5u);
     EXPECT_EQ(rec[21], 0xA5u);
@@ -136,7 +141,8 @@ TEST(SegmentRecord, WildSegBlockShrinksOnSplit) {
     U8* live = segment_record_first(&sys, seg);
     U8* next = segment_record_next(&sys, seg, live);
     ASSERT_NE(next, nullptr);
-    EXPECT_EQ(segment_record_kind(next), SegmentRecordWild);
+    EXPECT_EQ(segment_record_kind(next), SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(next));
     EXPECT_EQ(wild_seg_block_bytes(next), before - (kLineVecLeafBody2 + 8u));
     EXPECT_NE(wild_seg_block_bytes(next), 0u);
     text_document_system_shutdown(&sys);
@@ -262,7 +268,7 @@ TEST(SegmentRecord, LineVecLeafRewriteRelocatesWhenCapGrows) {
     EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
     EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecLeaf4);
     SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     LineLink got[4];
     U32 count = 0;
     ASSERT_TRUE(line_vec_leaf_read(&sys, id, got, 4, &count));
@@ -304,7 +310,7 @@ TEST(SegmentRecord, LineVecLeafRewriteRelocatesWhenCapShrinks) {
     EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
     EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecLeaf2);
     SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     LineLink got[2];
     U32 count = 0;
     ASSERT_TRUE(line_vec_leaf_read(&sys, id, got, 2, &count));
@@ -328,7 +334,7 @@ TEST(SegmentRecord, LineVecInnerRewriteRelocatesWhenCapGrows) {
     EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
     EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecInner4);
     SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     LineVecId got[4];
     U32 count = 0;
     U32 lines = 0;
@@ -354,7 +360,7 @@ TEST(SegmentRecord, LineVecInnerRewriteRelocatesWhenCapShrinks) {
     EXPECT_NE(text_node_hdl_offset(sys.hdls, hdl), off);
     EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordLineVecInner2);
     SegmentRecord old_kind = segment_record_kind(segment_at(&sys, seg, off));
-    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    EXPECT_EQ(old_kind, SegmentRecordFree);
     LineVecId got[2];
     U32 count = 0;
     ASSERT_TRUE(line_vec_inner_read(&sys, id, got, 2, &count, nullptr, nullptr, nullptr));
@@ -385,7 +391,7 @@ TEST(SegmentRecord, LineVecInnerRewriteKeepsRecordWhenCapUnchanged) {
     text_document_system_shutdown(&sys);
 }
 
-TEST(SegmentRecord, LineRopeLeaf1CreateReadDelete) {
+TEST(SegmentRecord, SealedLineCreateReadDelete) {
     TextDocumentSystem sys;
     ASSERT_TRUE(text_document_system_boot(&sys));
     SliceLink slice{};
@@ -393,6 +399,7 @@ TEST(SegmentRecord, LineRopeLeaf1CreateReadDelete) {
     slice.rec.gen = 1;
     slice.size = 3;
     LineRopeId id = line_rope_leaf_create(&sys, 1, &slice, 1);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&sys, id.v)), SegmentRecordSealedLine);
     SliceLink got{};
     U32 count = 0;
     ASSERT_TRUE(line_rope_leaf_read(&sys, id, &got, 1, &count));
@@ -472,6 +479,7 @@ TEST(SegmentRecord, DeleteCoalescesAdjacentFreeBlocks) {
     SegmentId seg = segment_first(&sys);
     U8* body = segment_record_first(&sys, seg);
     EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
+    EXPECT_FALSE(segment_record_is_wild(body));
     EXPECT_EQ(free_seg_block_bytes(body), 2u * (kLineVecLeafBody2 + 8u));
     EXPECT_NE(c.v, 0u);
     char err[80];
@@ -487,7 +495,8 @@ TEST(SegmentRecord, DeleteLastLiveCoalescesIntoWild) {
     ASSERT_TRUE(line_vec_leaf_delete(&sys, id));
     SegmentId seg = segment_first(&sys);
     U8* body = segment_record_first(&sys, seg);
-    EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
+    EXPECT_TRUE(segment_record_is_wild(body));
     EXPECT_EQ(wild_seg_block_bytes(body), kSegmentPayloadBytes);
     text_document_system_shutdown(&sys);
 }
@@ -520,7 +529,7 @@ TEST(SegmentRecord, RecordIteratorWalksHeaderBytes) {
     U32 wild = 0;
     for (U8* body = segment_record_first(&sys, seg); body != nullptr; body = segment_record_next(&sys, seg, body)) {
         SegmentRecord kind = segment_record_kind(body);
-        if (kind == SegmentRecordWild) wild += 1u;
+        if (segment_record_is_wild(body)) wild += 1u;
         if (segment_record_is_live(kind)) live += 1u;
     }
     EXPECT_EQ(live, 2u);

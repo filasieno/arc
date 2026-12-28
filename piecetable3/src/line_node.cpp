@@ -188,7 +188,7 @@ U32 line_rope_size(TextDocumentSystem* sys, LineRopeId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
-    if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
+    if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
         U32 n = segment_node_count(body);
         const SliceLink* links = segment_line_rope_leaf_links_c(body);
         U32 size = 0;
@@ -204,7 +204,7 @@ U32 line_rope_units(TextDocumentSystem* sys, LineRopeId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
-    if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
+    if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
         ArcState state{};
         state.text = *sys;
         state.text.table.arena = &state.text.recs;
@@ -309,7 +309,7 @@ U32 line_rope_emit(TextDocumentSystem* sys, LineRopeId id, U8* out, U32 cap) {
         U8* body = segment_record_body(sys, cur);
         if (body == nullptr) return n;
         SegmentRecord kind = segment_record_kind(body);
-        if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
+        if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
             U32 count = segment_node_count(body);
             const SliceLink* links = segment_line_rope_leaf_links_c(body);
             for (U32 i = 0; i < count; i++) {
@@ -368,9 +368,9 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
         if (segment_node_version(body) == 0) return fail(err, err_cap, "version");
         TextNodeHdl hdl = segment_record_hdl(sys, cur);
         if (text_node_hdl_is_none(hdl) || segment_node_version(body) != text_node_hdl_stamp(sys->hdls, hdl)) return fail(err, err_cap, "stamp");
-        if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
+        if (kind >= SegmentRecordSealedLine && kind <= SegmentRecordLineRopeLeaf3) {
             U32 count = segment_node_count(body);
-            U8 cap = kind == SegmentRecordLineRopeLeaf1 ? 1 : kind == SegmentRecordLineRopeLeaf2 ? 2 : 3;
+            U8 cap = kind == SegmentRecordSealedLine ? 1 : kind == SegmentRecordLineRopeLeaf2 ? 2 : 3;
             if (count > cap) return fail(err, err_cap, "leaf count");
             if (leaf_depth == 0xffffffffu) leaf_depth = frame.depth;
             else if (frame.depth != leaf_depth) return fail(err, err_cap, "unbalanced");

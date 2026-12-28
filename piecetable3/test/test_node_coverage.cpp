@@ -399,7 +399,7 @@ TEST(NodeCoverage, InitAndFiniCoverEveryNodeKind) {
     line_vec_inner_fini(body);
     line_vec_inner_fini(nullptr);
     line_rope_leaf_init(body, 3, 1);
-    EXPECT_EQ(segment_record_kind(body), SegmentRecordLineRopeLeaf1);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordSealedLine);
     line_rope_leaf_init(nullptr, 3, 1);
     line_rope_leaf_init(body, 3, 0);
     line_rope_leaf_fini(body);

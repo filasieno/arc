@@ -58,7 +58,7 @@ TEST(TextRopeInsert, EmptyRootBecomesOneLeaf) {
     TextRopeId id = text_system_rope_create(&sys);
     ASSERT_TRUE(text_system_rope_insert_leaf(&sys, id, 0, rope_rec(&sys, "A", 1), 0, 1));
     EXPECT_EQ(text_system_rope_leaves(&sys, id), 1u);
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeLeaf1);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordSealedLine);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }
@@ -316,7 +316,7 @@ TEST(TextRopeDelete, RootShrinksWhenOneChildRemains) {
     TextRopeId id = rope_from_leaves(&sys, "AB");
     ASSERT_TRUE(text_system_rope_delete_leaf(&sys, id, 0));
     EXPECT_EQ(text_system_rope_leaves(&sys, id), 1u);
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeLeaf1);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordSealedLine);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }

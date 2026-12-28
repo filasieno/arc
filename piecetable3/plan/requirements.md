@@ -202,7 +202,7 @@ The text system combined check covers every pool: the text record table, documen
 
 Live records keep a typed `U8` kind. Free blocks and the wild block share `SegmentRecordFree`. The inner/leaf bit in the header distinguishes them: a free block is a leaf with a matching footer, and the wild block is an inner record with a header and no footer. Wild size is never zero. Growth extends the existing wild block.
 
-`LineRopeLeaf1` stays the one-slice line leaf. A line with more slices uses LineRopeLeaf2, LineRopeLeaf3, and LineRope inner nodes.
+`SealedLine` is the one-slice line leaf. A `LineLink` may name a SealedLine or a LineRope root. A line with more slices uses LineRopeLeaf2, LineRopeLeaf3, and LineRope inner nodes. A one-slice line stays a SealedLine until an edit splits it. After a delete that leaves one slice, the line collapses back to a SealedLine.
 
 ## LineVec and LineRope
 
