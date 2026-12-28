@@ -1055,6 +1055,29 @@ TEST(Document, SharedRecordStaysLiveUntilLastVersionDrops) {
     arc_state_destroy(state);
 }
 
+TEST(Document, AllocFreeCompactUseByteSizeWhenUnitsDiffer) {
+    ArcState* state = fresh();
+    const U8 text[] = {'a', 0xF0, 0x90, 0x90, 0x80, 'b'};
+    TextDocId id = text_system_open(state, text, 6, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_bytes(state, id), 6u);
+    EXPECT_EQ(text_system_units(state, id), 4u);
+    TextRecId extra = text_rec_alloc(state, 6);
+    ASSERT_FALSE(text_rec_is_none(extra));
+    EXPECT_EQ(text_rec_size(state, extra), 6u);
+    ASSERT_EQ(text_rec_write(state, extra, 0, text, 6), 6u);
+    EXPECT_EQ(text_rec_code_point_size(state, extra), 4u);
+    ASSERT_TRUE(text_rec_free(state, extra));
+    EXPECT_EQ(text_rec_size(state, extra), 6u);
+    EXPECT_EQ(text_rec_refcount(state, extra), 0u);
+    ASSERT_TRUE(text_rec_compact(state));
+    EXPECT_EQ(text_system_bytes(state, id), 6u);
+    EXPECT_EQ(text_system_units(state, id), 4u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
 TEST(Document, CompactAfterCloseShrinksStorePage) {
     ArcState* state = fresh();
     U8 text[5000];

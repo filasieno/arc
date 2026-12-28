@@ -99,6 +99,32 @@ TEST(LineRopeLeaf, CreateStoresRecordOffsetAndSize) {
     drop(&f);
 }
 
+TEST(LineRope, TrimSliceOnCodePointBoundaryKeepsMeasures) {
+    Fixture f = fresh();
+    const char text[] = "a\xF0\x90\x90\x80" "b";
+    TextRecId rec = rec_with(f.state, text);
+    LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 6);
+    ASSERT_NE(rope.v, 0u);
+    LineRopeId next = line_rope_delete(sys_of(&f), rope, 1, 4);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_rope_size(sys_of(&f), next), 2u);
+    EXPECT_EQ(line_rope_code_point_size(sys_of(&f), next), 2u);
+    SliceLink got[4];
+    U32 n = line_rope_collect(sys_of(&f), next, got, 4);
+    ASSERT_GE(n, 1u);
+    U32 size = 0;
+    U32 units = 0;
+    for (U32 i = 0; i < n; i++) {
+        size += got[i].size;
+        units += got[i].code_point_size;
+    }
+    EXPECT_EQ(size, 2u);
+    EXPECT_EQ(units, 2u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), next, err, 80)) << err;
+    drop(&f);
+}
+
 TEST(LineRopeLeaf, SliceStoresCodePointSize) {
     Fixture f = fresh();
     const char text[] = "a\xF0\x90\x90\x80" "b";
