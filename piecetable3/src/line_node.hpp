@@ -6,6 +6,13 @@
 
 namespace piecetable3 {
 
+struct LineVecBulk {
+    LineVecId head;
+    LineVecId tail;
+    U32 count;
+    U32 tail_used;
+};
+
 LineLink line_link_empty(U8 eol);
 U32 line_eol_units(U8 eol);
 U32 text_utf16_units(const U8* s, U32 n);
@@ -13,6 +20,10 @@ LineRopeId line_rope_from_slice(TextDocumentSystem* sys, TextRecId rec, U32 offs
 LineVecId line_vec_leaf_from_links(TextDocumentSystem* sys, const LineLink* links, U32 count);
 LineVecId line_vec_inner_from_kids(TextDocumentSystem* sys, const LineVecId* kids, U32 count);
 LineVecId line_vec_build(TextDocumentSystem* sys, const LineLink* links, U32 count);
+void line_vec_bulk_init(LineVecBulk* bulk);
+bool line_vec_bulk_push(TextDocumentSystem* sys, LineVecBulk* bulk, LineVecId id);
+LineVecId line_vec_bulk_root(TextDocumentSystem* sys, LineVecBulk* bulk);
+void line_vec_bulk_drop(TextDocumentSystem* sys, LineVecBulk* bulk);
 bool line_vec_line_at(TextDocumentSystem* sys, LineVecId id, U32 line, LineLink* out, U32* start_units);
 U32 line_vec_line_of_units(TextDocumentSystem* sys, LineVecId id, U32 units, U32* line_start);
 U32 line_vec_collect(TextDocumentSystem* sys, LineVecId id, LineLink* out, U32 cap);

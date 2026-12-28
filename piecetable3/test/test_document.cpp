@@ -384,6 +384,51 @@ TEST(Document, OpenAcceptsSeventeenLines) {
     ASSERT_FALSE(text_doc_is_none(id));
     EXPECT_EQ(text_system_line_count(state, id), 17u);
     expect_text(state, id, text);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, OpenBuildsInnerFromTwoFullLeaves) {
+    ArcState* state = fresh();
+    char text[80];
+    U32 n = 0;
+    for (U32 i = 0; i < 31u; i++) {
+        text[n++] = (char)('a' + (i % 26u));
+        text[n++] = '\n';
+    }
+    TextDocId id = text_system_open(state, (const U8*)text, n, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 32u);
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    SegmentRecord kind = segment_record_kind(raw);
+    EXPECT_TRUE(kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, OpenBuildsSecondInnerLevel) {
+    ArcState* state = fresh();
+    char text[600];
+    U32 n = 0;
+    for (U32 i = 0; i < 256u; i++) {
+        text[n++] = 'x';
+        text[n++] = '\n';
+    }
+    TextDocId id = text_system_open(state, (const U8*)text, n, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 257u);
+    EXPECT_EQ(text_system_offset_at(state, id, TextPos{256, 0}), 512);
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    SegmentRecord kind = segment_record_kind(raw);
+    EXPECT_TRUE(kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
     arc_state_destroy(state);
 }
 

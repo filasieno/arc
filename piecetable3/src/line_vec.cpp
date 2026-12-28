@@ -695,4 +695,249 @@ LineVecId line_vec_replace_span(TextDocumentSystem* sys, LineVecId root, U32 sta
     return rebalance_at(sys, out, start_line < out_lines ? start_line : out_lines - 1u);
 }
 
+static constexpr U32 kBulkListIds = 15u;
+
+static bool bulk_read_list(TextDocumentSystem* sys, LineVecId node, LineVecId* ids, U32* used, LineVecId* next) {
+    LineVecId kids[16];
+    U32 n = 0;
+    if (!line_vec_inner_read(sys, node, kids, 16, &n, nullptr, nullptr, nullptr) || n != 16u) return false;
+    U32 got = 0;
+    for (U32 i = 0; i < kBulkListIds; i++) {
+        if (kids[i].v == 0) break;
+        ids[got++] = kids[i];
+    }
+    *used = got;
+    *next = kids[15];
+    return true;
+}
+
+static bool bulk_write_list(TextDocumentSystem* sys, LineVecId node, const LineVecId* ids, U32 used, LineVecId next) {
+    if (used > kBulkListIds) return false;
+    LineVecId kids[16]{};
+    for (U32 i = 0; i < used; i++) kids[i] = ids[i];
+    kids[15] = next;
+    return line_vec_inner_rewrite(sys, node, 16, kids, 16, 0, 0, 0);
+}
+
+static LineVecId bulk_new_list(TextDocumentSystem* sys, LineVecId first) {
+    LineVecId kids[16]{};
+    kids[0] = first;
+    return line_vec_inner_create(sys, 16, kids, 16, 0, 0, 0);
+}
+
+void line_vec_bulk_init(LineVecBulk* bulk) {
+    if (bulk == nullptr) return;
+    bulk->head = none_vec();
+    bulk->tail = none_vec();
+    bulk->count = 0;
+    bulk->tail_used = 0;
+}
+
+void line_vec_bulk_drop(TextDocumentSystem* sys, LineVecBulk* bulk) {
+    if (sys == nullptr || bulk == nullptr) return;
+    LineVecId cur = bulk->head;
+    while (cur.v != 0) {
+        LineVecId ids[15];
+        U32 used = 0;
+        LineVecId next{};
+        if (!bulk_read_list(sys, cur, ids, &used, &next)) break;
+        line_vec_inner_delete(sys, cur);
+        cur = next;
+    }
+    line_vec_bulk_init(bulk);
+}
+
+bool line_vec_bulk_push(TextDocumentSystem* sys, LineVecBulk* bulk, LineVecId id) {
+    if (sys == nullptr || bulk == nullptr || id.v == 0) return false;
+    if (bulk->head.v == 0) {
+        LineVecId node = bulk_new_list(sys, id);
+        if (node.v == 0) return false;
+        bulk->head = node;
+        bulk->tail = node;
+        bulk->count = 1;
+        bulk->tail_used = 1;
+        return true;
+    }
+    if (bulk->tail_used < kBulkListIds) {
+        LineVecId ids[15];
+        U32 used = 0;
+        LineVecId next{};
+        if (!bulk_read_list(sys, bulk->tail, ids, &used, &next) || used != bulk->tail_used) return false;
+        ids[used] = id;
+        if (!bulk_write_list(sys, bulk->tail, ids, used + 1u, next)) return false;
+        bulk->tail_used = used + 1u;
+        bulk->count += 1u;
+        return true;
+    }
+    LineVecId node = bulk_new_list(sys, id);
+    if (node.v == 0) return false;
+    LineVecId ids[15];
+    U32 used = 0;
+    LineVecId next{};
+    if (!bulk_read_list(sys, bulk->tail, ids, &used, &next) || !bulk_write_list(sys, bulk->tail, ids, used, node)) {
+        line_vec_inner_delete(sys, node);
+        return false;
+    }
+    bulk->tail = node;
+    bulk->tail_used = 1;
+    bulk->count += 1u;
+    return true;
+}
+
+static bool bulk_id_at(TextDocumentSystem* sys, LineVecBulk* bulk, U32 index, LineVecId* out, LineVecId* node_out, U32* slot_out) {
+    if (bulk == nullptr || index >= bulk->count || out == nullptr) return false;
+    LineVecId cur = bulk->head;
+    U32 seen = 0;
+    while (cur.v != 0) {
+        LineVecId ids[15];
+        U32 used = 0;
+        LineVecId next{};
+        if (!bulk_read_list(sys, cur, ids, &used, &next)) return false;
+        if (index < seen + used) {
+            U32 slot = index - seen;
+            *out = ids[slot];
+            if (node_out != nullptr) *node_out = cur;
+            if (slot_out != nullptr) *slot_out = slot;
+            return true;
+        }
+        seen += used;
+        cur = next;
+    }
+    return false;
+}
+
+static bool bulk_set_id(TextDocumentSystem* sys, LineVecId node, U32 slot, LineVecId id) {
+    LineVecId ids[15];
+    U32 used = 0;
+    LineVecId next{};
+    if (!bulk_read_list(sys, node, ids, &used, &next) || slot >= used) return false;
+    ids[slot] = id;
+    return bulk_write_list(sys, node, ids, used, next);
+}
+
+static LineVecId bulk_leaf_cap(TextDocumentSystem* sys, const LineLink* links, U32 count, bool max_cap) {
+    if (count == 0 || count > kLineVecCap) return none_vec();
+    if (max_cap) return line_vec_leaf_create(sys, 16, links, count);
+    return make_leaf(sys, links, count);
+}
+
+static LineVecId bulk_inner_cap(TextDocumentSystem* sys, const LineVecId* kids, U32 count, bool max_cap) {
+    if (count < 2u || count > kLineVecCap) return none_vec();
+    U32 size = 0;
+    U32 units = 0;
+    U32 lines = 0;
+    inner_sums(sys, kids, count, &size, &units, &lines);
+    U8 cap = max_cap ? 16 : cap_for_count(count);
+    return line_vec_inner_create(sys, cap, kids, count, size, units, lines);
+}
+
+static bool bulk_rebalance_leaves(TextDocumentSystem* sys, LineVecBulk* bulk) {
+    if (bulk->count <= 1u) return true;
+    LineVecId last{};
+    LineVecId last_node{};
+    U32 last_slot = 0;
+    if (!bulk_id_at(sys, bulk, bulk->count - 1u, &last, &last_node, &last_slot)) return false;
+    U32 last_n = line_vec_count(sys, last);
+    if (last_n >= 8u) return true;
+    LineVecId prev{};
+    LineVecId prev_node{};
+    U32 prev_slot = 0;
+    if (!bulk_id_at(sys, bulk, bulk->count - 2u, &prev, &prev_node, &prev_slot)) return false;
+    LineLink links[32];
+    U32 prev_n = 0;
+    U32 got_last = 0;
+    if (!line_vec_leaf_read(sys, prev, links, 16, &prev_n)) return false;
+    if (!line_vec_leaf_read(sys, last, links + prev_n, 16, &got_last)) return false;
+    U32 total = prev_n + got_last;
+    U32 left_n = total / 2u;
+    U32 right_n = total - left_n;
+    LineVecId left = bulk_leaf_cap(sys, links, left_n, true);
+    LineVecId right = bulk_leaf_cap(sys, links + left_n, right_n, true);
+    if (left.v == 0 || right.v == 0) return false;
+    if (!bulk_set_id(sys, prev_node, prev_slot, left) || !bulk_set_id(sys, last_node, last_slot, right)) return false;
+    line_vec_leaf_delete(sys, prev);
+    line_vec_leaf_delete(sys, last);
+    return true;
+}
+
+static bool bulk_rebalance_inners(TextDocumentSystem* sys, LineVecBulk* bulk) {
+    if (bulk->count <= 1u) return true;
+    LineVecId last{};
+    LineVecId last_node{};
+    U32 last_slot = 0;
+    if (!bulk_id_at(sys, bulk, bulk->count - 1u, &last, &last_node, &last_slot)) return false;
+    U32 last_n = line_vec_count(sys, last);
+    if (last_n >= 8u) return true;
+    LineVecId prev{};
+    LineVecId prev_node{};
+    U32 prev_slot = 0;
+    if (!bulk_id_at(sys, bulk, bulk->count - 2u, &prev, &prev_node, &prev_slot)) return false;
+    LineVecId kids[32];
+    U32 prev_n = 0;
+    U32 got_last = 0;
+    if (!line_vec_inner_read(sys, prev, kids, 16, &prev_n, nullptr, nullptr, nullptr)) return false;
+    if (!line_vec_inner_read(sys, last, kids + prev_n, 16, &got_last, nullptr, nullptr, nullptr)) return false;
+    U32 total = prev_n + got_last;
+    U32 left_n = total / 2u;
+    U32 right_n = total - left_n;
+    LineVecId left = bulk_inner_cap(sys, kids, left_n, true);
+    LineVecId right = bulk_inner_cap(sys, kids + left_n, right_n, true);
+    if (left.v == 0 || right.v == 0) return false;
+    if (!bulk_set_id(sys, prev_node, prev_slot, left) || !bulk_set_id(sys, last_node, last_slot, right)) return false;
+    line_vec_inner_delete(sys, prev);
+    line_vec_inner_delete(sys, last);
+    return true;
+}
+
+static bool bulk_build_parents(TextDocumentSystem* sys, LineVecBulk* src, LineVecBulk* dst) {
+    line_vec_bulk_init(dst);
+    U32 i = 0;
+    while (i < src->count) {
+        U32 left = src->count - i;
+        U32 take = left < kLineVecCap ? left : kLineVecCap;
+        if (left > kLineVecCap && left < kLineVecCap + 8u) take = left / 2u;
+        LineVecId kids[16];
+        for (U32 k = 0; k < take; k++) {
+            if (!bulk_id_at(sys, src, i + k, &kids[k], nullptr, nullptr)) return false;
+        }
+        bool root_only = src->count <= kLineVecCap;
+        bool max_cap = !root_only && take >= 8u;
+        LineVecId parent = bulk_inner_cap(sys, kids, take, max_cap);
+        if (parent.v == 0 || !line_vec_bulk_push(sys, dst, parent)) return false;
+        i += take;
+    }
+    return bulk_rebalance_inners(sys, dst);
+}
+
+LineVecId line_vec_bulk_root(TextDocumentSystem* sys, LineVecBulk* bulk) {
+    LineVecId none = none_vec();
+    if (sys == nullptr || bulk == nullptr || bulk->count == 0) return none;
+    if (bulk->count == 1u) {
+        LineVecId root{};
+        if (!bulk_id_at(sys, bulk, 0, &root, nullptr, nullptr)) return none;
+        line_vec_bulk_drop(sys, bulk);
+        return root;
+    }
+    if (!bulk_rebalance_leaves(sys, bulk)) return none;
+    LineVecBulk level = *bulk;
+    line_vec_bulk_init(bulk);
+    while (level.count > 1u) {
+        LineVecBulk next{};
+        if (!bulk_build_parents(sys, &level, &next)) {
+            line_vec_bulk_drop(sys, &next);
+            line_vec_bulk_drop(sys, &level);
+            return none;
+        }
+        line_vec_bulk_drop(sys, &level);
+        level = next;
+    }
+    LineVecId root{};
+    if (!bulk_id_at(sys, &level, 0, &root, nullptr, nullptr)) {
+        line_vec_bulk_drop(sys, &level);
+        return none;
+    }
+    line_vec_bulk_drop(sys, &level);
+    return root;
+}
+
 }
