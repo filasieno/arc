@@ -266,22 +266,44 @@ static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32 avoid, U32* seg_
     return false;
 }
 
+static bool carve_wild(SegmentPool* pool, U32 rec_bytes, SegmentId* seg, U32* body_off) {
+    if (pool->current == 0) return false;
+    SegmentHeader* h = seg_header(pool, pool->current - 1u);
+    U8* raw = seg_bytes(pool, pool->current);
+    if (h == nullptr || raw == nullptr) return false;
+    if (h->wild_body < kSegmentHeaderBytes + kRecordHeaderBytes) return false;
+    U32 wild_off = h->wild_body - kRecordHeaderBytes;
+    U32 wild_bytes = rec_bytes_at(raw + wild_off);
+    if (wild_bytes < rec_bytes + kMinWildBytes) return false;
+    U32 rest = wild_bytes - rec_bytes;
+    write_sized(raw + wild_off, SegmentRecordFree, rec_bytes);
+    write_wild_at(h, raw, wild_off + rec_bytes, rest);
+    seg->v = pool->current;
+    *body_off = wild_off + kRecordHeaderBytes;
+    h->node_count += 1u;
+    return true;
+}
+
+static bool carve_free_fit(SegmentPool* pool, U32 rec_bytes, U32 avoid, SegmentId* seg, U32* body_off) {
+    U32 fit_seg = 0;
+    U32 fit_off = 0;
+    U32 fit_have = 0;
+    if (!find_free_fit(pool, rec_bytes, avoid, &fit_seg, &fit_off, &fit_have)) return false;
+    U8* raw = seg_bytes(pool, fit_seg);
+    U32 rest = fit_have - rec_bytes;
+    write_sized(raw + fit_off, SegmentRecordFree, rec_bytes);
+    if (rest >= kMinRecordBytes) write_sized(raw + fit_off + rec_bytes, SegmentRecordFree, rest);
+    seg->v = fit_seg;
+    *body_off = fit_off + kRecordHeaderBytes;
+    return true;
+}
+
 static bool alloc_record_avoid(SegmentPool* pool, U32 rec_bytes, U32 avoid, SegmentId* seg, U32* body_off) {
     if (pool == nullptr || seg == nullptr || body_off == nullptr) return false;
     if (rec_bytes < kMinRecordBytes || (rec_bytes & 3u) != 0) return false;
     if (rec_bytes + kMinWildBytes > kSegmentPayloadBytes) return false;
-    U32 fit_seg = 0;
-    U32 fit_off = 0;
-    U32 fit_have = 0;
-    if (find_free_fit(pool, rec_bytes, avoid, &fit_seg, &fit_off, &fit_have)) {
-        U8* raw = seg_bytes(pool, fit_seg);
-        U32 rest = fit_have - rec_bytes;
-        write_sized(raw + fit_off, SegmentRecordFree, rec_bytes);
-        if (rest >= kMinRecordBytes) write_sized(raw + fit_off + rec_bytes, SegmentRecordFree, rest);
-        seg->v = fit_seg;
-        *body_off = fit_off + kRecordHeaderBytes;
-        return true;
-    }
+    if (pool->current != 0 && pool->current != avoid && carve_wild(pool, rec_bytes, seg, body_off)) return true;
+    if (carve_free_fit(pool, rec_bytes, avoid, seg, body_off)) return true;
     U32 guard = 0;
     while (guard < pool->seg_count + 2u) {
         guard += 1u;
@@ -292,20 +314,7 @@ static bool alloc_record_avoid(SegmentPool* pool, U32 rec_bytes, U32 avoid, Segm
             pool->current = next;
             continue;
         }
-        SegmentHeader* h = seg_header(pool, pool->current - 1u);
-        U8* raw = seg_bytes(pool, pool->current);
-        if (h->wild_body < kSegmentHeaderBytes + kRecordHeaderBytes) return false;
-        U32 wild_off = h->wild_body - kRecordHeaderBytes;
-        U32 wild_bytes = rec_bytes_at(raw + wild_off);
-        if (wild_bytes >= rec_bytes + kMinWildBytes) {
-            U32 rest = wild_bytes - rec_bytes;
-            write_sized(raw + wild_off, SegmentRecordFree, rec_bytes);
-            write_wild_at(h, raw, wild_off + rec_bytes, rest);
-            seg->v = pool->current;
-            *body_off = wild_off + kRecordHeaderBytes;
-            h->node_count += 1u;
-            return true;
-        }
+        if (carve_wild(pool, rec_bytes, seg, body_off)) return true;
         U32 next = 0;
         if (!take_free_or_grow(pool, &next)) return false;
         pool->current = next;
