@@ -21,6 +21,7 @@ bool text_document_system_init(TextDocumentSystem* sys) {
     if (sys == nullptr) return false;
     sys->gc_phase = 0;
     sys->grey_head = 0;
+    sys->paint_slot = 0;
     sys->root_doc = 0;
     sys->root_walk = 0;
     sys->root_left = 0;

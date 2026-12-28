@@ -64,6 +64,7 @@ struct TextDocumentSystem {
     U64 extent;
     U32 gc_phase;
     U32 grey_head;
+    U32 paint_slot;
     U32 root_doc;
     U32 root_walk;
     U32 root_left;
