@@ -7,9 +7,7 @@ namespace piecetable3 {
 
 constexpr U32 kLineTreeMaxDepth = 64u;
 constexpr U32 kLineRopeMaxSlices = 4096u;
-constexpr U32 kLineVecMaxLines = 16384u;
 constexpr U32 kLineVecCap = 16u;
-constexpr U32 kLineSliceBytes = 16u;
 
 struct LineHeightFrame {
     U32 node;

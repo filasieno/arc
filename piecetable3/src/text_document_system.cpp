@@ -29,6 +29,7 @@ bool text_document_system_init(TextDocumentSystem* sys) {
     sys->compact_seg = 0;
     sys->compact_off = 0;
     sys->write_version = 0;
+    sys->rec_visit = 0;
     sys->ready = 0;
     return true;
 }
@@ -106,16 +107,7 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
         pe::ecs_arena_destroy(&state->text.bytes);
         return false;
     }
-    if (pe::ecs_arena_create(&state->text.scratch, 4096) != pe::Status::Ok) {
-        pe::ecs_arena_destroy(&state->text.roots);
-        pe::ecs_arena_destroy(&state->text.docs);
-        pe::ecs_arena_destroy(&state->text.recs);
-        pe::ecs_arena_destroy(&state->text.bytes);
-        return false;
-    }
-    state->text.scratch.used = 0;
     if (!text_store_probe_alloc(text_rope_default_extent()) || pe::ecs_arena_create(&state->text.ropes, text_rope_default_extent()) != pe::Status::Ok) {
-        pe::ecs_arena_destroy(&state->text.scratch);
         pe::ecs_arena_destroy(&state->text.roots);
         pe::ecs_arena_destroy(&state->text.docs);
         pe::ecs_arena_destroy(&state->text.recs);
@@ -125,7 +117,6 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
     state->text.ropes.used = state->text.ropes.cap;
     if (!text_store_commit_pages(state->text.ropes.ptr, 0, state->text.ropes.cap) || !text_rope_table_init(&state->text.rope_table, &state->text.ropes)) {
         pe::ecs_arena_destroy(&state->text.ropes);
-        pe::ecs_arena_destroy(&state->text.scratch);
         pe::ecs_arena_destroy(&state->text.roots);
         pe::ecs_arena_destroy(&state->text.docs);
         pe::ecs_arena_destroy(&state->text.recs);
@@ -134,7 +125,6 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
     }
     if (!text_store_probe_alloc(text_rope_ver_default_extent()) || pe::ecs_arena_create(&state->text.rope_vers, text_rope_ver_default_extent()) != pe::Status::Ok) {
         pe::ecs_arena_destroy(&state->text.ropes);
-        pe::ecs_arena_destroy(&state->text.scratch);
         pe::ecs_arena_destroy(&state->text.roots);
         pe::ecs_arena_destroy(&state->text.docs);
         pe::ecs_arena_destroy(&state->text.recs);
@@ -145,7 +135,6 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
     if (!text_store_commit_pages(state->text.rope_vers.ptr, 0, state->text.rope_vers.cap) || !text_rope_ver_table_init(&state->text.rope_ver_table, &state->text.rope_vers)) {
         pe::ecs_arena_destroy(&state->text.rope_vers);
         pe::ecs_arena_destroy(&state->text.ropes);
-        pe::ecs_arena_destroy(&state->text.scratch);
         pe::ecs_arena_destroy(&state->text.roots);
         pe::ecs_arena_destroy(&state->text.docs);
         pe::ecs_arena_destroy(&state->text.recs);
@@ -160,7 +149,6 @@ bool text_system_init_store(ArcState* state, U64 size, U64 extent) {
         segment_store_fini(&state->text);
         pe::ecs_arena_destroy(&state->text.rope_vers);
         pe::ecs_arena_destroy(&state->text.ropes);
-        pe::ecs_arena_destroy(&state->text.scratch);
         pe::ecs_arena_destroy(&state->text.roots);
         pe::ecs_arena_destroy(&state->text.docs);
         pe::ecs_arena_destroy(&state->text.recs);
@@ -188,7 +176,6 @@ void text_system_fini(ArcState* state) {
     segment_store_fini(&state->text);
     pe::ecs_arena_destroy(&state->text.rope_vers);
     pe::ecs_arena_destroy(&state->text.ropes);
-    pe::ecs_arena_destroy(&state->text.scratch);
     pe::ecs_arena_destroy(&state->text.roots);
     pe::ecs_arena_destroy(&state->text.docs);
     pe::ecs_arena_destroy(&state->text.recs);

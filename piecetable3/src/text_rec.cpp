@@ -733,6 +733,25 @@ U32 text_rec_refcount(ArcState* state, TextRecId id) {
     return n;
 }
 
+void text_rec_visit_begin(ArcState* state) {
+    if (state == nullptr) return;
+    state->text.rec_visit += 1u;
+    if (state->text.rec_visit != 0) return;
+    TextRec* rec = recs(&state->text.table);
+    for (U32 i = 0; i < state->text.table.slots; i++) rec[i].pad = 0;
+    state->text.rec_visit = 1;
+}
+
+bool text_rec_visit_first(ArcState* state, TextRecId id) {
+    if (state == nullptr) return false;
+    U32 index = rec_index(&state->text.table, id);
+    if (index == text_rec_none_index()) return false;
+    TextRec* rec = &recs(&state->text.table)[index];
+    if (rec->refcount == 0 || rec->pad == state->text.rec_visit) return false;
+    rec->pad = state->text.rec_visit;
+    return true;
+}
+
 U64 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U64 out_size) {
     debug_enter(state);
     U64 n = 0;

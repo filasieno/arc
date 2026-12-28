@@ -450,7 +450,7 @@ static LineVecId rebalance_at(TextDocumentSystem* sys, LineVecId root, U32 line)
 }
 
 LineVecId line_vec_build(TextDocumentSystem* sys, const LineLink* links, U32 count) {
-    if (sys == nullptr || count == 0 || count > kLineVecMaxLines || links == nullptr) return none_vec();
+    if (sys == nullptr || count == 0 || links == nullptr) return none_vec();
     if (count <= kLineVecCap) return make_leaf(sys, links, count);
     U32 leaf_count = balanced_groups(count, kLineVecCap);
     U32 begin = 0;
@@ -609,7 +609,6 @@ LineVecId line_vec_concat(TextDocumentSystem* sys, LineVecId left, LineVecId rig
 LineVecId line_vec_replace_span(TextDocumentSystem* sys, LineVecId root, U32 start_line, U32 end_line, const LineLink* links, U32 count) {
     if (sys == nullptr) return none_vec();
     if (count != 0 && links == nullptr) return none_vec();
-    if (count > kLineVecMaxLines) return none_vec();
     if (root.v == 0) return line_vec_build(sys, links, count);
     if (!vec_ok(sys, root)) return none_vec();
     U32 n = line_vec_lines(sys, root);

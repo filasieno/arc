@@ -557,27 +557,56 @@ U32 line_rope_read(TextDocumentSystem* sys, LineRopeId id, U32 off, U8* out, U32
     if (off >= size) return 0;
     U32 want = size - off;
     if (want > cap) want = cap;
-    SliceLink slices[kLineRopeMaxSlices];
-    U32 n = line_rope_collect(sys, id, slices, kLineRopeMaxSlices);
+    U32 stack_id[kLineTreeMaxDepth];
+    U32 stack_i[kLineTreeMaxDepth];
+    U32 sp = 0;
+    stack_id[sp] = id.v;
+    stack_i[sp] = 0;
+    sp += 1u;
     U32 seen = 0;
     U32 wrote = 0;
     ArcState state{};
     state.text = *sys;
     state.text.table.arena = &state.text.recs;
-    for (U32 i = 0; i < n && wrote < want; i++) {
-        if (seen + slices[i].size <= off) {
-            seen += slices[i].size;
+    while (sp > 0 && wrote < want) {
+        LineRopeId cur{};
+        cur.v = stack_id[sp - 1u];
+        if (rope_is_leaf(sys, cur)) {
+            SliceLink links[3];
+            U32 count = 0;
+            if (!line_rope_leaf_read(sys, cur, links, 3, &count)) return wrote;
+            for (U32 i = 0; i < count && wrote < want; i++) {
+                if (seen + links[i].size <= off) {
+                    seen += links[i].size;
+                    continue;
+                }
+                U32 skip = off > seen ? off - seen : 0;
+                U32 take = links[i].size - skip;
+                if (take > want - wrote) take = want - wrote;
+                if (out != nullptr) {
+                    U64 got = text_rec_read(&state, links[i].rec, links[i].off + skip, out + wrote, take);
+                    if (got != take) return wrote;
+                }
+                wrote += take;
+                seen += links[i].size;
+            }
+            sp -= 1u;
             continue;
         }
-        U32 skip = off > seen ? off - seen : 0;
-        U32 take = slices[i].size - skip;
-        if (take > want - wrote) take = want - wrote;
-        if (out != nullptr) {
-            U64 got = text_rec_read(&state, slices[i].rec, slices[i].off + skip, out + wrote, take);
-            if (got != take) return wrote;
+        if (!rope_is_inner(sys, cur)) return wrote;
+        LineRopeId kids[3];
+        U32 count = 0;
+        if (!line_rope_inner_read(sys, cur, kids, 3, &count, nullptr, nullptr)) return wrote;
+        if (stack_i[sp - 1u] >= count) {
+            sp -= 1u;
+            continue;
         }
-        wrote += take;
-        seen += slices[i].size;
+        U32 child = kids[stack_i[sp - 1u]].v;
+        stack_i[sp - 1u] += 1u;
+        if (sp >= kLineTreeMaxDepth) return wrote;
+        stack_id[sp] = child;
+        stack_i[sp] = 0;
+        sp += 1u;
     }
     return wrote;
 }

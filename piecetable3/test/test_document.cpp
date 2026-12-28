@@ -121,8 +121,7 @@ TEST(Document, FourLineSetupHasEmptyLineAndRope) {
     EXPECT_EQ(line_link_rope(links[1]).v, 0u);
     LineRopeId line_rope = line_link_rope(links[2]);
     EXPECT_NE(line_rope.v, 0u);
-    SegmentRecord kind = segment_record_kind(segment_record_body(&state->text, line_rope.v));
-    EXPECT_TRUE(kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3);
+    EXPECT_EQ(segment_record_kind(segment_record_body(&state->text, line_rope.v)), SegmentRecordSealedLine);
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
     arc_state_destroy(state);
@@ -200,6 +199,7 @@ TEST(Document, SameLineInsertKeepsUnchangedSlice) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcdefghijklmnopqrstuvwxyz012345", 32, 0);
     ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 16, 0, 16}, (const U8*)"ZZ", 2, 1));
     TextNodeHdl tree = text_system_tree(state, id);
     LineVecId vec{};
     vec.v = tree.v;
@@ -209,8 +209,8 @@ TEST(Document, SameLineInsertKeepsUnchangedSlice) {
     U32 old_n = line_rope_collect(&state->text, line_link_rope(before), old_slices, 8);
     ASSERT_GE(old_n, 2u);
     SliceLink kept = old_slices[old_n - 1u];
-    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 2}, (const U8*)"XY", 2, 1));
-    expect_text(state, id, "abXYcdefghijklmnopqrstuvwxyz012345");
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 2}, (const U8*)"XY", 2, 2));
+    expect_text(state, id, "abXYcdefghijklmnopZZqrstuvwxyz012345");
     tree = text_system_tree(state, id);
     vec.v = tree.v;
     LineLink after{};
@@ -233,6 +233,7 @@ TEST(Document, SameLineEditKeepsUnchangedSlice) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcdefghijklmnopqrstuvwxyz012345", 32, 0);
     ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 16, 0, 16}, (const U8*)"ZZ", 2, 1));
     TextNodeHdl tree = text_system_tree(state, id);
     LineVecId vec{};
     vec.v = tree.v;
@@ -242,8 +243,8 @@ TEST(Document, SameLineEditKeepsUnchangedSlice) {
     U32 old_n = line_rope_collect(&state->text, line_link_rope(before), old_slices, 8);
     ASSERT_GE(old_n, 2u);
     SliceLink kept = old_slices[old_n - 1u];
-    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 4}, (const U8*)"XY", 2, 1));
-    expect_text(state, id, "abXYefghijklmnopqrstuvwxyz012345");
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 4}, (const U8*)"XY", 2, 2));
+    expect_text(state, id, "abXYefghijklmnopZZqrstuvwxyz012345");
     tree = text_system_tree(state, id);
     vec.v = tree.v;
     LineLink after{};
@@ -302,6 +303,7 @@ TEST(Document, ThreeChunkLineUsesLeaf3) {
     char text[48];
     memset(text, 'n', 48);
     TextDocId id = text_system_open(state, (const U8*)text, 48, 0);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 16, 0, 16}, (const U8*)"ZZ", 2, 1));
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_record_body(&state->text, tree.v);
     const LineLink* links = segment_line_vec_leaf_links_c(raw);
@@ -317,6 +319,8 @@ TEST(Document, FourChunkLineUsesInternalRope) {
     char text[64];
     memset(text, 'n', 64);
     TextDocId id = text_system_open(state, (const U8*)text, 64, 0);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 16, 0, 16}, (const U8*)"ZZ", 2, 1));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 34, 0, 34}, (const U8*)"YY", 2, 2));
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_record_body(&state->text, tree.v);
     const LineLink* links = segment_line_vec_leaf_links_c(raw);
@@ -325,8 +329,8 @@ TEST(Document, FourChunkLineUsesInternalRope) {
     EXPECT_TRUE(kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3);
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
-    U8 out[64];
-    EXPECT_EQ(text_system_get_text(state, id, out, 64), 64u);
+    U8 out[68];
+    EXPECT_EQ(text_system_get_text(state, id, out, 68), 68u);
     arc_state_destroy(state);
 }
 
@@ -452,7 +456,7 @@ TEST(Document, MaxLinesIsZeroWhenStateIsNull) {
 
 TEST(Document, OpenAcceptsMoreThanFourLines) {
     ArcState* state = fresh();
-    EXPECT_EQ(text_system_max_lines(state), 16384u);
+    EXPECT_EQ(text_system_max_lines(state), 0xffffffffu);
     TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd\ne", 9, 0);
     ASSERT_FALSE(text_doc_is_none(id));
     EXPECT_EQ(text_system_line_count(state, id), 5u);
@@ -494,6 +498,60 @@ TEST(Document, OpenBuildsInnerFromTwoFullLeaves) {
     ASSERT_NE(raw, nullptr);
     SegmentRecord kind = segment_record_kind(raw);
     EXPECT_TRUE(kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, OpenAcceptsTwentyThousandLines) {
+    ArcState* state = fresh();
+    U8 text[40000];
+    U32 n = 0;
+    for (U32 i = 0; i < 20000u; i++) {
+        text[n++] = (U8)'x';
+        text[n++] = (U8)'\n';
+    }
+    TextDocId id = text_system_open(state, text, n, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 20001u);
+    EXPECT_EQ(text_system_bytes(state, id), n);
+    EXPECT_EQ(text_system_offset_at(state, id, TextPos{19999, 0}), 39998);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, OpenAcceptsHundredThousandByteLine) {
+    ArcState* state = fresh();
+    U8 text[100000];
+    for (U32 i = 0; i < 100000u; i++) text[i] = (U8)'a';
+    TextDocId id = text_system_open(state, text, 100000, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 1u);
+    EXPECT_EQ(text_system_bytes(state, id), 100000u);
+    EXPECT_EQ(text_system_units(state, id), 100000u);
+    U8 got[100000];
+    EXPECT_EQ(text_system_get_text(state, id, got, 100000), 100000u);
+    EXPECT_EQ(memcmp(got, text, 100000), 0);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, EditInsideHundredThousandByteLine) {
+    ArcState* state = fresh();
+    U8 text[100000];
+    for (U32 i = 0; i < 100000u; i++) text[i] = (U8)'a';
+    TextDocId id = text_system_open(state, text, 100000, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 50000, 0, 50002}, (const U8*)"XY", 2, 1));
+    EXPECT_EQ(text_system_bytes(state, id), 100000u);
+    U8 mid[4];
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 49999, 0, 50003}, mid, 4), 4u);
+    EXPECT_EQ(mid[0], (U8)'a');
+    EXPECT_EQ(mid[1], (U8)'X');
+    EXPECT_EQ(mid[2], (U8)'Y');
+    EXPECT_EQ(mid[3], (U8)'a');
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
     arc_state_destroy(state);

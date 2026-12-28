@@ -416,7 +416,6 @@ TEST(LineVecTree, ReplaceSpanRejectsBadInputs) {
     fill_links(links, 4);
     LineVecId id = line_vec_build(sys_of(&f), links, 4);
     EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 0, nullptr, 1).v, 0u);
-    EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 0, links, 16385).v, 0u);
     EXPECT_EQ(line_vec_replace_span(sys_of(&f), LineVecId{99}, 0, 0, links, 1).v, 0u);
     EXPECT_EQ(line_vec_build(sys_of(&f), nullptr, 2).v, 0u);
     EXPECT_EQ(line_vec_build(sys_of(&f), links, 0).v, 0u);
@@ -761,10 +760,15 @@ TEST(LineVecTree, EmptyLeafQueriesAndReplaceBuildFromZeroLines) {
     drop(&f);
 }
 
-TEST(LineVecTree, BuildRejectsCountPastMaxLines) {
+TEST(LineVecTree, BuildAcceptsCountPastOldMaxLines) {
     Fixture f = fresh();
-    LineLink links[1] = {line_link_empty(LineEolNone)};
-    EXPECT_EQ(line_vec_build(sys_of(&f), links, 16385).v, 0u);
+    LineLink links[16385];
+    for (U32 i = 0; i < 16385u; i++) links[i] = line_link_empty(i + 1u == 16385u ? LineEolNone : LineEolLf);
+    LineVecId id = line_vec_build(sys_of(&f), links, 16385);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), id), 16385u);
+    char err[80];
+    EXPECT_TRUE(line_vec_check(sys_of(&f), id, true, err, 80)) << err;
     drop(&f);
 }
 
