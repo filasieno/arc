@@ -1094,6 +1094,16 @@ static bool change_same_line_doc(ArcState* state, TextDocId id, U32 line, LineLi
     U8 eol = line_link_eol(start_link);
     U32 size = (rope.v == 0) ? 0 : line_rope_size(&state->text, rope);
     U32 units = ((rope.v == 0) ? 0 : line_rope_code_point_size(&state->text, rope)) + line_eol_units(eol);
+    if (old->lines == 1 && size == 0 && eol == LineEolNone) {
+        root->tree = 0;
+        root->tree_gen = 0;
+        root->code_point_size = 0;
+        root->lines = 1;
+        root->size = 0;
+        root->rec = 0;
+        root->rec_gen = 0;
+        return hold_root_recs(state, root, text_rec_none());
+    }
     LineLink repl = size == 0 ? line_link_empty(eol) : line_link_make(eol, rope, size, units);
     LineVecId tree = line_vec_replace_span(&state->text, root_vec(old), line, line, &repl, 1);
     return finish_tree_root(state, id, root, old, tree, rec);
@@ -1277,6 +1287,18 @@ U32 text_system_lsp_version(ArcState* state, TextDocId id) {
     return version;
 }
 
+bool text_system_set_lsp_version(ArcState* state, TextDocId id, U32 version) {
+    text_system_debug_check(state, "before");
+    TextDocRoot* root = current_root(state, id);
+    bool ok = false;
+    if (root != nullptr) {
+        root->reserved[0] = version;
+        ok = true;
+    }
+    text_system_debug_check(state, "after");
+    return ok;
+}
+
 U32 text_system_line_count(ArcState* state, TextDocId id) {
     text_system_debug_check(state, "before");
     TextDocRoot* root = current_root(state, id);
@@ -1439,7 +1461,7 @@ static TextRange line_range_doc(ArcState* state, TextDocId id, I64 line) {
     TextRange range{};
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr) return range;
-    if (line < 0) line = 0;
+    if (line < 0) return range;
     if (root->lines == 0) return range;
     if (line >= (I64)root->lines) line = root->lines - 1;
     LineLink link{};

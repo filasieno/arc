@@ -1,0 +1,9 @@
+{
+  "name": "empty changes still set version",
+  "steps": [
+    { "op": "create", "id": 1, "version": 0, "text": "keep" },
+    { "op": "update", "id": 1, "version": 4, "changes": [] },
+    { "op": "getText", "id": 1 },
+    { "op": "lineCount", "id": 1 }
+  ]
+}

@@ -354,6 +354,45 @@ TEST(Messages, DidOpenCreatesDocument) {
     arc_state_destroy(state);
 }
 
+TEST(Messages, EmptyDidChangeSetsVersion) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"keep", 4, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    DidChangeTextDocumentParams did{};
+    did.text_document.id = id;
+    did.text_document.version = 4;
+    did.change_count = 0;
+    EXPECT_TRUE(text_system_did_change(state, did));
+    EXPECT_EQ(text_system_lsp_version(state, id), 4u);
+    expect_text(state, id, "keep");
+    arc_state_destroy(state);
+}
+
+TEST(Document, DeleteSoleLineContentLeavesEmptyDocument) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"hello", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 0, 0, 5}, (const U8*)"", 0, 1));
+    expect_text(state, id, "");
+    EXPECT_EQ(text_system_line_count(state, id), 1u);
+    EXPECT_EQ(text_system_bytes(state, id), 0u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80));
+    arc_state_destroy(state);
+}
+
+TEST(Document, LineRangeNegativeLineIsEmptyRange) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextRange r = text_system_line_range(state, id, -1);
+    EXPECT_EQ(r.start_line, 0);
+    EXPECT_EQ(r.start_char, 0);
+    EXPECT_EQ(r.end_line, 0);
+    EXPECT_EQ(r.end_char, 0);
+    arc_state_destroy(state);
+}
+
 TEST(Messages, DidChangeAppliesFullReplacement) {
     ArcState* state = fresh();
     DidOpenTextDocumentParams open{};

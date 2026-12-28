@@ -1,0 +1,25 @@
+{
+  "name": "document id zero stays distinct",
+  "steps": [
+    { "op": "create", "id": 0, "version": 0, "text": "zero" },
+    { "op": "create", "id": 1, "version": 0, "text": "one" },
+    { "op": "getText", "id": 0 },
+    { "op": "getText", "id": 1 },
+    {
+      "op": "update",
+      "id": 0,
+      "version": 1,
+      "changes": [
+        {
+          "range": {
+            "start": { "line": 0, "character": 4 },
+            "end": { "line": 0, "character": 4 }
+          },
+          "text": "!"
+        }
+      ]
+    },
+    { "op": "getText", "id": 0 },
+    { "op": "getText", "id": 1 }
+  ]
+}

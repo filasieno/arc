@@ -32,12 +32,10 @@ These files are new cases. They reuse edge ideas from the existing harnesses wit
 | `085`–`088` | 16-byte slice boundaries, a 2000-character line, many short lines |
 | `089`–`099` | Sequential versions, past-end UTF-16 queries, edits after mixed Unicode/EOL, ZWJ and combining-mark edge edits |
 | `100`–`115` | Follow-up cases around mid-pair cuts, lone-surrogate inserts, JSON `\u`/`\b`/`\f` escapes, and pair cuts combined with EOL joins |
+| `116`–`126` | Omitted update version, empty `changes`, `getLineRange` edges, more than eight changes, document id 0, two ids, surrogate-half join, trailing empty line, `didChange`/`didClose`, slash and euro text, delete the sole line of a one-line document |
 
-## Likely divergence points
+## Compare method
 
-A live compare of these 116 cases, including about 100 fuzz queries after each create and update, currently finds two difference families:
+Each case connects to both the Oracle and piecetable3. After every `create` or `update`, live compare asks about 100 query checks of `getText`, `positionAt`, and `offsetAt` against both servers.
 
-- JSON decode in the piecetable3 harness server leaves `\uXXXX`, `\b`, and `\f` as literal letters. The Oracle decodes them. The live compare parses each case and re-serializes it, so this shows up for escapes that `JSON.stringify` emits again: unpaired surrogates, C0 controls, `\b`, and `\f`. Examples: `032`–`036`, `039`, `104`–`105`, `108`–`109`.
-- `getText` of a range that cuts a UTF-16 surrogate pair: the store writes WTF-8 for the lone half, and the harness JSON encoder emits those bytes raw. Node then reads them as U+FFFD. The Oracle returns `\uDxxx`. Examples: `012`–`013`, `016`–`017`, `022`–`029`, `100`–`103`, `110`–`115`.
-
-CRLF join/split, reversed ranges, batched updates, and 16-byte slice edges currently match.
+JSON decode stores `\uXXXX`, `\b`, and `\f`. A stored WTF-8 unpaired surrogate is emitted as `\uXXXX`. Mid-pair `getText` therefore matches the Oracle `\uDxxx` form.

@@ -1,0 +1,24 @@
+{
+  "name": "didOpen didChange didClose lifecycle",
+  "steps": [
+    { "op": "create", "id": 1, "version": 1, "text": "open\nme" },
+    { "op": "getText", "id": 1 },
+    {
+      "op": "didChange",
+      "id": 1,
+      "version": 2,
+      "changes": [
+        {
+          "range": {
+            "start": { "line": 1, "character": 2 },
+            "end": { "line": 1, "character": 2 }
+          },
+          "text": "!"
+        }
+      ]
+    },
+    { "op": "getText", "id": 1 },
+    { "op": "didClose", "id": 1 },
+    { "op": "getText", "id": 1 }
+  ]
+}

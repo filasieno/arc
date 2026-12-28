@@ -219,9 +219,12 @@ struct Req {
     U32 text_len;
     U8 has_text;
     U8 has_range;
+    U8 has_version;
+    U8 has_changes;
+    U32 changes_at;
     TextRange range;
-    TextDocumentContentChangeEvent changes[8];
-    char change_text[8][4096];
+    TextDocumentContentChangeEvent changes[1];
+    char change_text[1][4096];
     U32 change_count;
 };
 
@@ -295,6 +298,9 @@ static bool parse_req(const char* body, U32 n, Req* req) {
     req->version = 0;
     req->has_text = 0;
     req->has_range = 0;
+    req->has_version = 0;
+    req->has_changes = 0;
+    req->changes_at = 0;
     req->change_count = 0;
     req->text_len = 0;
     req->declared = -1;
@@ -304,7 +310,10 @@ static bool parse_req(const char* body, U32 n, Req* req) {
         if (!parse_string(&j, key, 32, nullptr) || !eat(&j, ':')) return false;
         if (streq(key, "op")) parse_string(&j, req->op, 32, nullptr);
         else if (streq(key, "id")) req->id = parse_i64(&j);
-        else if (streq(key, "version")) req->version = parse_i64(&j);
+        else if (streq(key, "version")) {
+            req->version = parse_i64(&j);
+            req->has_version = 1;
+        }
         else if (streq(key, "offset")) req->offset = parse_i64(&j);
         else if (streq(key, "line")) req->line = parse_i64(&j);
         else if (streq(key, "character")) req->character = parse_i64(&j);
@@ -316,21 +325,46 @@ static bool parse_req(const char* body, U32 n, Req* req) {
             req->has_range = 1;
             parse_pos_range(&j, &req->range);
         } else if (streq(key, "changes")) {
-            if (!eat(&j, '[')) return false;
-            skip(&j);
-            if (!eat(&j, ']')) {
-                for (;;) {
-                    if (req->change_count < 8u) parse_change(&j, req, req->change_count++);
-                    else skip_value(&j);
-                    if (eat(&j, ']')) break;
-                    if (!eat(&j, ',')) return false;
-                }
-            }
+            req->has_changes = 1;
+            req->changes_at = j.i;
+            if (!skip_value(&j)) return false;
         } else if (!skip_value(&j)) {
             return false;
         }
         skip(&j);
         if (eat(&j, '}')) return true;
+        if (!eat(&j, ',')) return false;
+    }
+}
+
+static bool apply_changes(ArcState* state, TextDocId id, U32 version, const char* body, U32 n, const Req* req) {
+    if (!req->has_changes) {
+        DidChangeTextDocumentParams params{};
+        params.text_document.id = id;
+        params.text_document.version = version;
+        params.change_count = 0;
+        return text_system_did_change(state, params);
+    }
+    Json j{body, n, req->changes_at};
+    if (!eat(&j, '[')) return false;
+    skip(&j);
+    if (eat(&j, ']')) {
+        DidChangeTextDocumentParams params{};
+        params.text_document.id = id;
+        params.text_document.version = version;
+        params.change_count = 0;
+        return text_system_did_change(state, params);
+    }
+    Req one{};
+    for (;;) {
+        if (!parse_change(&j, &one, 0)) return false;
+        DidChangeTextDocumentParams params{};
+        params.text_document.id = id;
+        params.text_document.version = version;
+        params.changes = &one.changes[0];
+        params.change_count = 1;
+        if (!text_system_did_change(state, params)) return false;
+        if (eat(&j, ']')) return true;
         if (!eat(&j, ',')) return false;
     }
 }
@@ -430,7 +464,7 @@ int main() {
         Req req{};
         parse_req(body, len, &req);
         U32 n = 0;
-        U32 slot = req.id > 0 && req.id < 64 ? (U32)req.id : 1u;
+        U32 slot = req.id >= 0 && req.id < 64 ? (U32)req.id : 1u;
         auto fail = [&](const char* err) {
             n = 0;
             append_str(out, &n, "{\"ok\":false,\"error\":\"");
@@ -464,12 +498,8 @@ int main() {
         } else if (text_doc_is_none(ids[slot])) {
             fail("missing");
         } else if (streq(req.op, "update") || streq(req.op, "didChange")) {
-            DidChangeTextDocumentParams params{};
-            params.text_document.id = ids[slot];
-            params.text_document.version = (U32)req.version;
-            params.changes = req.changes;
-            params.change_count = req.change_count;
-            if (!text_system_did_change(state, params)) {
+            U32 version = req.has_version ? (U32)req.version : text_system_lsp_version(state, ids[slot]);
+            if (!apply_changes(state, ids[slot], version, body, len, &req)) {
                 fail("change_failed");
             } else {
                 U8 text[16384];
