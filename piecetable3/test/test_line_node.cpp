@@ -175,6 +175,61 @@ TEST(LineVec16Node, CountNineSelectsClassSixteen) {
     drop(&f);
 }
 
+TEST(LineVecLeaf, LeafHeightIsZero) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_from_links(sys_of(&f), links, 2);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_height(sys_of(&f), id), 0u);
+    drop(&f);
+}
+
+TEST(LineVecInner, ParentStoresHeightOverLeaves) {
+    Fixture f = fresh();
+    LineLink a[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineLink b[2] = {line_link_empty(LineEolCr), line_link_empty(LineEolCrLf)};
+    LineVecId kids[2] = {line_vec_leaf_from_links(sys_of(&f), a, 2), line_vec_leaf_from_links(sys_of(&f), b, 2)};
+    LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
+    ASSERT_NE(root.v, 0u);
+    EXPECT_EQ(line_vec_height(sys_of(&f), root), 1u);
+    check_ok(&f, root);
+    drop(&f);
+}
+
+TEST(LineVecInner, ParentStoresHeightOverInnerChildren) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};
+    LineVecId left_kids[2] = {line_vec_leaf_from_links(sys_of(&f), links, 2), line_vec_leaf_from_links(sys_of(&f), links, 2)};
+    LineVecId right_kids[2] = {line_vec_leaf_from_links(sys_of(&f), links, 2), line_vec_leaf_from_links(sys_of(&f), links, 2)};
+    LineVecId kids[2] = {line_vec_inner_from_kids(sys_of(&f), left_kids, 2), line_vec_inner_from_kids(sys_of(&f), right_kids, 2)};
+    LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
+    ASSERT_NE(root.v, 0u);
+    EXPECT_EQ(line_vec_height(sys_of(&f), root), 2u);
+    check_ok(&f, root);
+    drop(&f);
+}
+
+TEST(LineRopeLeaf, LeafHeightIsZero) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcd");
+    LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 4);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(line_rope_height(sys_of(&f), rope), 0u);
+    drop(&f);
+}
+
+TEST(LineRopeInner, ParentStoresHeightOverLeaves) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcd");
+    LineRopeId kids[2] = {line_rope_from_slice(sys_of(&f), rec, 0, 2), line_rope_from_slice(sys_of(&f), rec, 2, 2)};
+    LineRopeId rope = line_rope_inner_create(sys_of(&f), 2, kids, 2, 4, 4);
+    ASSERT_NE(rope.v, 0u);
+    EXPECT_EQ(line_rope_height(sys_of(&f), rope), 1u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), rope, err, 80)) << err;
+    drop(&f);
+}
+
 TEST(LineVecInner, ParentSumsChildLeaves) {
     Fixture f = fresh();
     LineLink a[2] = {line_link_empty(LineEolLf), line_link_empty(LineEolNone)};

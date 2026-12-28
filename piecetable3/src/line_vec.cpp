@@ -99,16 +99,7 @@ static void read_inner(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U
 }
 
 static U32 vec_height(TextDocumentSystem* sys, LineVecId id) {
-    U32 height = 0;
-    LineVecId cur = id;
-    while (vec_is_inner(sys, cur)) {
-        LineVecId kids[16];
-        U32 n = 0;
-        read_inner(sys, cur, kids, &n);
-        cur = kids[0];
-        height += 1u;
-    }
-    return height;
+    return line_vec_height(sys, id);
 }
 
 static LineVecId collapse_root(TextDocumentSystem* sys, LineVecId root) {

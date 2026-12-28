@@ -125,6 +125,11 @@ U32 segment_line_vec_inner_lines(const U8* body) {
     return *(const U32*)(body + kVecInnerLinesOff);
 }
 
+U32 segment_line_vec_inner_height(const U8* body) {
+    if (body == nullptr) return 0;
+    return *(const U32*)(body + kVecInnerHeightOff);
+}
+
 U32 segment_line_rope_inner_size(const U8* body) {
     if (body == nullptr) return 0;
     return *(const U32*)(body + kRopeInnerSizeOff);
@@ -135,6 +140,11 @@ U32 segment_line_rope_inner_units(const U8* body) {
     return *(const U32*)(body + kRopeInnerUnitsOff);
 }
 
+U32 segment_line_rope_inner_height(const U8* body) {
+    if (body == nullptr) return 0;
+    return *(const U32*)(body + kRopeInnerHeightOff);
+}
+
 void segment_line_vec_inner_set_sums(U8* body, U32 size, U32 units, U32 lines) {
     if (body == nullptr) return;
     *(U32*)(body + kVecInnerSizeOff) = size;
@@ -142,10 +152,50 @@ void segment_line_vec_inner_set_sums(U8* body, U32 size, U32 units, U32 lines) {
     *(U32*)(body + kVecInnerLinesOff) = lines;
 }
 
+void segment_line_vec_inner_set_height(U8* body, U32 height) {
+    if (body == nullptr) return;
+    *(U32*)(body + kVecInnerHeightOff) = height;
+}
+
 void segment_line_rope_inner_set_sums(U8* body, U32 size, U32 units) {
     if (body == nullptr) return;
     *(U32*)(body + kRopeInnerSizeOff) = size;
     *(U32*)(body + kRopeInnerUnitsOff) = units;
+}
+
+void segment_line_rope_inner_set_height(U8* body, U32 height) {
+    if (body == nullptr) return;
+    *(U32*)(body + kRopeInnerHeightOff) = height;
+}
+
+static U32 stored_node_height(TextDocumentSystem* sys, U32 self) {
+    if (self == 0) return 0;
+    U8* body = segment_record_body(sys, self);
+    if (body == nullptr) return 0;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_height(body);
+    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return segment_line_rope_inner_height(body);
+    return 0;
+}
+
+static U32 vec_kids_height(TextDocumentSystem* sys, const LineVecId* kids, U32 count) {
+    if (count == 0 || kids == nullptr) return 0;
+    U32 height = 0;
+    for (U32 i = 0; i < count; i++) {
+        U32 child = stored_node_height(sys, kids[i].v);
+        if (child > height) height = child;
+    }
+    return height + 1u;
+}
+
+static U32 rope_kids_height(TextDocumentSystem* sys, const LineRopeId* kids, U32 count) {
+    if (count == 0 || kids == nullptr) return 0;
+    U32 height = 0;
+    for (U32 i = 0; i < count; i++) {
+        U32 child = stored_node_height(sys, kids[i].v);
+        if (child > height) height = child;
+    }
+    return height + 1u;
 }
 
 bool segment_header_is_wild(const U8* rec) {
@@ -475,6 +525,7 @@ LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId
     if (!create_live(sys, kind, &self, &body)) return none;
     segment_node_set_count(body, count);
     segment_line_vec_inner_set_sums(body, size, units, lines);
+    segment_line_vec_inner_set_height(body, vec_kids_height(sys, kids, count));
     U32* slot = segment_line_vec_inner_kids(body);
     for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
     none.v = self;
@@ -496,6 +547,7 @@ bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const
     segment_node_set_version(body, write_stamp(sys));
     text_node_hdl_set_stamp(sys->hdls, segment_record_hdl(sys, id.v), write_stamp(sys));
     segment_line_vec_inner_set_sums(body, size, units, lines);
+    segment_line_vec_inner_set_height(body, vec_kids_height(sys, copy, count));
     U32* slot = segment_line_vec_inner_kids(body);
     U8 got_cap = cap_of_kind((SegmentRecord)kind);
     for (U32 i = 0; i < count; i++) slot[i] = copy[i].v;
@@ -561,6 +613,7 @@ LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRop
     if (!create_live(sys, kind, &self, &body)) return none;
     segment_node_set_count(body, count);
     segment_line_rope_inner_set_sums(body, size, units);
+    segment_line_rope_inner_set_height(body, rope_kids_height(sys, kids, count));
     U32* slot = segment_line_rope_inner_kids(body);
     for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
     none.v = self;

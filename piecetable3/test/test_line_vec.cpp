@@ -449,7 +449,7 @@ TEST(LineVecTree, CheckerRejectsUnbalancedInner) {
     LineVecId top = line_vec_inner_from_kids(sys_of(&f), top_kids, 2);
     char err[80];
     EXPECT_FALSE(line_vec_check(sys_of(&f), top, true, err, 80));
-    EXPECT_STREQ(err, "unbalanced");
+    EXPECT_STREQ(err, "height");
     drop(&f);
 }
 

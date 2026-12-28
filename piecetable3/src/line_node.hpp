@@ -41,6 +41,8 @@ U32 line_vec_size(TextDocumentSystem* sys, LineVecId id);
 U32 line_vec_units(TextDocumentSystem* sys, LineVecId id);
 U32 line_vec_lines(TextDocumentSystem* sys, LineVecId id);
 U32 line_vec_count(TextDocumentSystem* sys, LineVecId id);
+U32 line_vec_height(TextDocumentSystem* sys, LineVecId id);
+U32 line_rope_height(TextDocumentSystem* sys, LineRopeId id);
 U8 line_vec_cap(TextDocumentSystem* sys, LineVecId id);
 bool line_link_check(TextDocumentSystem* sys, LineLink link, char* err, U32 err_cap);
 bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_cap);
