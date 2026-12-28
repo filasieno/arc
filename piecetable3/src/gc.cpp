@@ -107,6 +107,7 @@ static bool next_root(ArcState* state, TextNodeHdl* out) {
 }
 
 void text_system_gc_begin(ArcState* state) {
+    text_system_debug_check(state, "before");
     if (state == nullptr) return;
     paint_all_white(state);
     state->text.gc_phase = GcMark;
@@ -118,6 +119,7 @@ void text_system_gc_begin(ArcState* state) {
     state->text.sweep_off = 0;
     state->text.compact_seg = 0;
     state->text.compact_off = 0;
+    text_system_debug_check(state, "after");
 }
 
 static U32 mark_step(ArcState* state, U32 budget) {
@@ -307,22 +309,32 @@ static U32 compact_step(ArcState* state, U32 budget) {
 }
 
 U32 text_system_gc_step(ArcState* state, U32 budget) {
-    if (state == nullptr || budget == 0) return 0;
-    if (state->text.gc_phase == GcIdle) text_system_gc_begin(state);
-    if (state->text.gc_phase == GcMark) return mark_step(state, budget);
-    if (state->text.gc_phase == GcSweep) return sweep_step(state, budget);
-    if (state->text.gc_phase == GcCompact) return compact_step(state, budget);
-    return 0;
+    text_system_debug_check(state, "before");
+    U32 spent = 0;
+    if (state != nullptr && budget != 0) {
+        if (state->text.gc_phase == GcIdle) text_system_gc_begin(state);
+        if (state->text.gc_phase == GcMark) spent = mark_step(state, budget);
+        else if (state->text.gc_phase == GcSweep) spent = sweep_step(state, budget);
+        else if (state->text.gc_phase == GcCompact) spent = compact_step(state, budget);
+    }
+    text_system_debug_check(state, "after");
+    return spent;
 }
 
 bool text_system_gc_pending(ArcState* state) {
-    return state != nullptr && state->text.gc_phase != GcIdle;
+    text_system_debug_check(state, "before");
+    bool pending = state != nullptr && state->text.gc_phase != GcIdle;
+    text_system_debug_check(state, "after");
+    return pending;
 }
 
 void text_system_collect(ArcState* state) {
-    if (state == nullptr) return;
-    text_system_gc_begin(state);
-    while (text_system_gc_pending(state)) text_system_gc_step(state, 32);
+    text_system_debug_check(state, "before");
+    if (state != nullptr) {
+        text_system_gc_begin(state);
+        while (text_system_gc_pending(state)) text_system_gc_step(state, 32);
+    }
+    text_system_debug_check(state, "after");
 }
 
 }

@@ -194,6 +194,8 @@ Generation 0 is reserved as an invalid id. Slot 0 stays free and is never added 
 
 `TextDocTable` and `TextDocRootTable` each have invariant checks. The checks cover arena geometry, reserved slot 0, live and free record fields, free-list membership, generation, version circles, and used/free counts. A live document version count equals the number of roots in its circle, the document version equals the pointed root version, and walking exactly that many previous roots returns to the current root. A combined check also requires every live root to belong to exactly one document. `TEXTDOC_DEBUG_SLOW` runs the combined check on public entry and exit.
 
+The text system combined check covers the text record table, document tables, segment pool, handle pool, and every live document version. Each version tree must pass LineVec and LineRope invariants, and the root line count, UTF-16 units, and bytes must match that tree. `TEXTDOC_DEBUG_SLOW` runs this combined check on every public `text_system` entry and exit.
+
 ## Segment records
 
 Live records keep a typed `U8` kind. Free blocks and the wild block share `SegmentRecordFree`. The inner/leaf bit in the header distinguishes them: a free block is a leaf with a matching footer, and the wild block is an inner record with a header and no footer. Wild size is never zero. Growth extends the existing wild block.

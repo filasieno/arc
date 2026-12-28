@@ -10,6 +10,7 @@
 #include "text_doc_store.hpp"
 #include "text_rec.hpp"
 #include "text_rec_store.hpp"
+#include "text_document_system_store.hpp"
 
 #include <gtest/gtest.h>
 #include <string.h>
@@ -543,6 +544,53 @@ TEST(Messages, BatchedIncrementalChangesApplyInOrder) {
     EXPECT_TRUE(text_system_did_change(state, did));
     expect_text(state, id, "aXYd");
     arc_state_destroy(state);
+}
+
+TEST(Document, CombinedCheckPassesAfterOpenAndRangeEdit) {
+    ArcState* state = fresh();
+    char err[80];
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    TextDocId id = text_system_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 1}, (const U8*)"X", 1, 1));
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    expect_text(state, id, "aXb\ncd");
+    arc_state_destroy(state);
+}
+
+TEST(Document, CombinedCheckRejectsNullState) {
+    char err[80];
+    EXPECT_FALSE(text_system_check_invariants(nullptr, err, 80));
+}
+
+TEST(Document, CombinedCheckRejectsBrokenLineUnits) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"ab\n", 3, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    LineLink* links = segment_line_vec_leaf_links(raw);
+    U32 units = links[0].units;
+    links[0].units = 99;
+    char err[80];
+    EXPECT_FALSE(text_system_check_invariants(state, err, 80));
+    links[0].units = units;
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, DebugSlowTrapsOnBrokenLineVec) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"ab\n", 3, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    LineLink* links = segment_line_vec_leaf_links(raw);
+    links[0].units = 99;
+    EXPECT_DEATH(text_system_line_count(state, id), "TEXTDOC_DEBUG_SLOW");
 }
 
 TEST(TextSystem, InitRejectsNullState) {

@@ -262,10 +262,16 @@ TEST(LineNodeCoverage, InvariantsDetectSelfHandle) {
     Fixture f = fresh();
     LineVecId id = leaf2_empty(&f);
     U8* body = body_of(&f, id.v);
+    U8 self0 = body[-3];
+    U8 self1 = body[-2];
+    U8 self2 = body[-1];
     body[-3] = 0;
     body[-2] = 0;
     body[-1] = 0;
     expect_tree_broken(&f, id, "self");
+    body[-3] = self0;
+    body[-2] = self1;
+    body[-1] = self2;
     drop(&f);
 }
 
@@ -316,8 +322,10 @@ TEST(LineNodeCoverage, InvariantsDetectEmptyInnerSums) {
 TEST(LineNodeCoverage, InvariantsDetectZeroVersion) {
     Fixture f = fresh();
     LineVecId id = leaf2_empty(&f);
+    U32 version = segment_node_version(body_of(&f, id.v));
     segment_node_set_version(body_of(&f, id.v), 0);
     expect_tree_broken(&f, id, "version");
+    segment_node_set_version(body_of(&f, id.v), version);
     drop(&f);
 }
 
