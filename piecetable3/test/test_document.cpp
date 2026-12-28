@@ -11,6 +11,7 @@
 #include "text_rec.hpp"
 #include "text_rec_store.hpp"
 #include "text_document_system_store.hpp"
+#include "text_rope_store.hpp"
 
 #include <gtest/gtest.h>
 #include <string.h>
@@ -562,6 +563,78 @@ TEST(Document, CombinedCheckPassesAfterOpenAndRangeEdit) {
 TEST(Document, CombinedCheckRejectsNullState) {
     char err[80];
     EXPECT_FALSE(text_system_check_invariants(nullptr, err, 80));
+}
+
+TEST(Document, CombinedCheckCoversRopePools) {
+    ArcState* state = fresh();
+    char err[80];
+    EXPECT_TRUE(text_rope_table_check_invariants(state, err, 80)) << err;
+    EXPECT_TRUE(text_rope_ver_table_check_invariants(state, err, 80)) << err;
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    TextDocId id = text_system_open(state, (const U8*)"ab\ncd", 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, RopeTableCheckRejectsReservedSlot) {
+    ArcState* state = fresh();
+    TextRopeRec* rec = (TextRopeRec*)state->text.ropes.ptr;
+    rec[0].gen = 1;
+    char err[80];
+    EXPECT_FALSE(text_rope_table_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, "rope reserved");
+    rec[0].gen = 0;
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, CombinedCheckRejectsBrokenRopeReserved) {
+    ArcState* state = fresh();
+    TextRopeRec* rec = (TextRopeRec*)state->text.ropes.ptr;
+    rec[0].gen = 1;
+    char err[80];
+    EXPECT_FALSE(text_system_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, "rope reserved");
+    rec[0].gen = 0;
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, RopeVerTableCheckRejectsReservedSlot) {
+    ArcState* state = fresh();
+    TextRopeVer* rec = (TextRopeVer*)state->text.rope_vers.ptr;
+    rec[0].gen = 1;
+    char err[80];
+    EXPECT_FALSE(text_rope_ver_table_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, "rope ver reserved");
+    rec[0].gen = 0;
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, CombinedCheckRejectsBrokenRopeVerReserved) {
+    ArcState* state = fresh();
+    TextRopeVer* rec = (TextRopeVer*)state->text.rope_vers.ptr;
+    rec[0].gen = 1;
+    char err[80];
+    EXPECT_FALSE(text_system_check_invariants(state, err, 80));
+    EXPECT_STREQ(err, "rope ver reserved");
+    rec[0].gen = 0;
+    EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, RopeTableCheckRejectsNullState) {
+    char err[80];
+    EXPECT_FALSE(text_rope_table_check_invariants(nullptr, err, 80));
+    EXPECT_STREQ(err, "null");
+}
+
+TEST(Document, RopeVerTableCheckRejectsNullState) {
+    char err[80];
+    EXPECT_FALSE(text_rope_ver_table_check_invariants(nullptr, err, 80));
+    EXPECT_STREQ(err, "null");
 }
 
 TEST(Document, CombinedCheckRejectsBrokenLineUnits) {

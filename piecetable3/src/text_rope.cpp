@@ -1827,4 +1827,173 @@ U64 text_system_rec_size(TextDocumentSystem* sys, TextRecId id) {
     return n;
 }
 
+static bool rope_arena_ok(const pe::EcsArena* arena, U32 cap, U32 slots, U32 rec_size, char* err, U32 err_cap, const char* arena_msg, const char* cap_msg) {
+    if (arena == nullptr || arena->ptr == nullptr) {
+        err_set(err, err_cap, arena_msg);
+        return false;
+    }
+    if (arena->fd < 0 || arena->cap < 4096u || (arena->cap & 4095u) != 0 || arena->used != arena->cap) {
+        err_set(err, err_cap, arena_msg);
+        return false;
+    }
+    if (cap == 0 || cap > (U32)(arena->cap / rec_size) || slots == 0 || slots > cap) {
+        err_set(err, err_cap, cap_msg);
+        return false;
+    }
+    return true;
+}
+
+bool text_rope_table_check_invariants(ArcState* state, char* err, U32 err_cap) {
+    if (err != nullptr && err_cap != 0) err[0] = 0;
+    if (state == nullptr) {
+        err_set(err, err_cap, "null");
+        return false;
+    }
+    const TextRopeTable* table = &state->text.rope_table;
+    if (!rope_arena_ok(table->arena, table->cap, table->slots, (U32)sizeof(TextRopeRec), err, err_cap, "rope arena", "rope cap")) return false;
+    const TextRopeRec* rec = rope_recs(table);
+    if (rec[0].gen != 0 || rec[0].live != 0 || rec[0].next_free != text_rope_none_index() || rec[0].ver_head != text_rope_none_index()) {
+        err_set(err, err_cap, "rope reserved");
+        return false;
+    }
+    U32 live_ropes = 0;
+    U32 free_ropes = 0;
+    for (U32 i = 1; i < table->slots; i++) {
+        if (rec[i].live != 0) {
+            live_ropes += 1u;
+            if (rec[i].gen == 0 || rec[i].next_free != text_rope_none_index()) {
+                err_set(err, err_cap, "rope live");
+                return false;
+            }
+            if (rec[i].versions == 0 && rec[i].ver_head != text_rope_none_index()) {
+                err_set(err, err_cap, "rope versions");
+                return false;
+            }
+            if (rec[i].versions != 0) {
+                if (rec[i].ver_head == text_rope_none_index() || rec[i].ver_head == text_rope_reserved_index() || rec[i].ver_head >= state->text.rope_ver_table.slots) {
+                    err_set(err, err_cap, "rope versions");
+                    return false;
+                }
+                TextRopeVer* vers = rope_vers(&state->text.rope_ver_table);
+                U32 cur = rec[i].ver_head;
+                for (U32 seen = 0; seen < rec[i].versions; seen++) {
+                    if (cur == 0 || cur >= state->text.rope_ver_table.slots || vers[cur].live == 0) {
+                        err_set(err, err_cap, "rope versions");
+                        return false;
+                    }
+                    if (vers[cur].next >= state->text.rope_ver_table.slots || vers[cur].prev >= state->text.rope_ver_table.slots) {
+                        err_set(err, err_cap, "rope versions");
+                        return false;
+                    }
+                    if (vers[vers[cur].next].prev != cur || vers[vers[cur].prev].next != cur) {
+                        err_set(err, err_cap, "rope versions");
+                        return false;
+                    }
+                    cur = vers[cur].next;
+                }
+                if (cur != rec[i].ver_head) {
+                    err_set(err, err_cap, "rope versions");
+                    return false;
+                }
+            }
+        } else if (rec[i].gen != 0) {
+            free_ropes += 1u;
+            if (rec[i].versions != 0 || rec[i].ver_head != text_rope_none_index()) {
+                err_set(err, err_cap, "rope free");
+                return false;
+            }
+        } else if (rec[i].versions != 0 || rec[i].ver_head != text_rope_none_index() || rec[i].next_free != text_rope_none_index()) {
+            err_set(err, err_cap, "rope retired");
+            return false;
+        }
+    }
+    U32 free_walk = 0;
+    U32 head = table->free_head;
+    while (head != text_rope_none_index()) {
+        if (head == 0 || head >= table->slots || rec[head].live != 0 || rec[head].gen == 0) {
+            err_set(err, err_cap, "rope free list");
+            return false;
+        }
+        free_walk += 1u;
+        if (free_walk > table->slots) {
+            err_set(err, err_cap, "rope free cycle");
+            return false;
+        }
+        head = rec[head].next_free;
+    }
+    if (live_ropes != table->used || free_walk != table->free || free_ropes != table->free) {
+        err_set(err, err_cap, "rope stats");
+        return false;
+    }
+    return true;
+}
+
+bool text_rope_ver_table_check_invariants(ArcState* state, char* err, U32 err_cap) {
+    if (err != nullptr && err_cap != 0) err[0] = 0;
+    if (state == nullptr) {
+        err_set(err, err_cap, "null");
+        return false;
+    }
+    TextRopeVerTable* table = &state->text.rope_ver_table;
+    if (!rope_arena_ok(table->arena, table->cap, table->slots, (U32)sizeof(TextRopeVer), err, err_cap, "rope ver arena", "rope ver cap")) return false;
+    TextRopeVer* rec = rope_vers(table);
+    if (rec[0].gen != 0 || rec[0].live != 0 || rec[0].next_free != text_rope_none_index() || rec[0].prev != text_rope_none_index() || rec[0].next != text_rope_none_index()) {
+        err_set(err, err_cap, "rope ver reserved");
+        return false;
+    }
+    U32 live_vers = 0;
+    U32 free_vers = 0;
+    for (U32 i = 1; i < table->slots; i++) {
+        if (rec[i].live != 0) {
+            live_vers += 1u;
+            if (rec[i].gen == 0 || rec[i].next_free != text_rope_none_index()) {
+                err_set(err, err_cap, "rope ver live");
+                return false;
+            }
+            if (rec[i].prev == 0 || rec[i].next == 0 || rec[i].prev >= table->slots || rec[i].next >= table->slots || rec[rec[i].prev].live == 0 || rec[rec[i].next].live == 0) {
+                err_set(err, err_cap, "rope ver links");
+                return false;
+            }
+        } else if (rec[i].gen != 0) {
+            free_vers += 1u;
+            if (rec[i].prev != text_rope_none_index() || rec[i].next != text_rope_none_index()) {
+                err_set(err, err_cap, "rope ver free");
+                return false;
+            }
+        } else if (rec[i].prev != text_rope_none_index() || rec[i].next != text_rope_none_index() || rec[i].next_free != text_rope_none_index()) {
+            err_set(err, err_cap, "rope ver retired");
+            return false;
+        }
+    }
+    U32 free_walk = 0;
+    U32 head = table->free_head;
+    while (head != text_rope_none_index()) {
+        if (head == 0 || head >= table->slots || rec[head].live != 0 || rec[head].gen == 0) {
+            err_set(err, err_cap, "rope ver free list");
+            return false;
+        }
+        free_walk += 1u;
+        if (free_walk > table->slots) {
+            err_set(err, err_cap, "rope ver free cycle");
+            return false;
+        }
+        head = rec[head].next_free;
+    }
+    if (live_vers != table->used || free_walk != table->free || free_vers != table->free) {
+        err_set(err, err_cap, "rope ver stats");
+        return false;
+    }
+    U32 owned = 0;
+    const TextRopeRec* ropes = rope_recs(&state->text.rope_table);
+    for (U32 i = 1; i < state->text.rope_table.slots; i++) {
+        if (ropes[i].live == 0) continue;
+        owned += ropes[i].versions;
+    }
+    if (owned != live_vers) {
+        err_set(err, err_cap, "rope ver owner");
+        return false;
+    }
+    return true;
+}
+
 }

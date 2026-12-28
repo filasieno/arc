@@ -1,6 +1,7 @@
 #include "piecetable3/document.hpp"
 #include "text_document_system_store.hpp"
 #include "line_node_store.hpp"
+#include "text_rope_store.hpp"
 #include "line_node.hpp"
 #include "segment_pool.hpp"
 #include "segment_record.hpp"
@@ -53,14 +54,44 @@ static U8 eol_of(const U8* text, U64 n, U64* i) {
     return LineEolNone;
 }
 
+static U32 utf8_need(U8 c) {
+    if (c < 0x80u) return 1;
+    if ((c & 0xE0u) == 0xC0u) return 2;
+    if ((c & 0xF0u) == 0xE0u) return 3;
+    if ((c & 0xF8u) == 0xF0u) return 4;
+    return 1;
+}
+
+static U32 slice_take(const U8* text, U32 start, U32 len) {
+    U32 max = len < kLineSliceBytes ? len : kLineSliceBytes;
+    U32 off = 0;
+    while (off < len) {
+        U32 need = utf8_need(text[start + off]);
+        if (need > 1u) {
+            if (off + need > len) need = 1;
+            else {
+                for (U32 k = 1; k < need; k++) {
+                    if ((text[start + off + k] & 0xC0u) != 0x80u) {
+                        need = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (off + need > max) break;
+        off += need;
+    }
+    if (off == 0) return len == 0 ? 0 : 1;
+    return off;
+}
+
 static LineLink make_line(ArcState* state, TextRecId rec, const U8* text, U32 start, U32 len, U8 eol) {
     if (len == 0) return line_link_empty(eol);
-    SliceLink slices[256];
+    SliceLink slices[kLineRopeMaxSlices];
     U32 n = 0;
     U32 off = 0;
-    while (off < len && n < 256u) {
-        U32 take = len - off;
-        if (take > 16u) take = 16u;
+    while (off < len && n < kLineRopeMaxSlices) {
+        U32 take = slice_take(text, start + off, len - off);
         slices[n].rec = rec;
         slices[n].off = start + off;
         slices[n].size = take;
@@ -359,6 +390,10 @@ bool text_system_check_invariants(ArcState* state, char* err, U32 err_cap) {
     if (state == nullptr || state->text.ready == 0) return check_fail(err, err_cap, "null");
     if (!text_rec_check_invariants(state, err, err_cap)) return false;
     if (!text_doc_check_invariants(state, err, err_cap)) return false;
+    if (!text_doc_table_check_invariants(state, err, err_cap)) return false;
+    if (!text_doc_root_table_check_invariants(state, err, err_cap)) return false;
+    if (!text_rope_table_check_invariants(state, err, err_cap)) return false;
+    if (!text_rope_ver_table_check_invariants(state, err, err_cap)) return false;
     if (!segment_check(&state->text, err, err_cap)) return false;
     if (!text_node_hdl_pool_check(&state->text, err, err_cap)) return false;
     TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;

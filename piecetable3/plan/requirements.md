@@ -194,7 +194,7 @@ Generation 0 is reserved as an invalid id. Slot 0 stays free and is never added 
 
 `TextDocTable` and `TextDocRootTable` each have invariant checks. The checks cover arena geometry, reserved slot 0, live and free record fields, free-list membership, generation, version circles, and used/free counts. A live document version count equals the number of roots in its circle, the document version equals the pointed root version, and walking exactly that many previous roots returns to the current root. A combined check also requires every live root to belong to exactly one document. `TEXTDOC_DEBUG_SLOW` runs the combined check on public entry and exit.
 
-The text system combined check covers the text record table, document tables, segment pool, handle pool, and every live document version. Each version tree must pass LineVec and LineRope invariants, and the root line count, UTF-16 units, and bytes must match that tree. `TEXTDOC_DEBUG_SLOW` runs this combined check on every public `text_system` entry and exit.
+The text system combined check covers every pool: the text record table, document table, root table, rope table, rope version table, segment pool, and handle pool. It also checks every live document version. Each version tree must pass LineVec and LineRope invariants, and the root line count, UTF-16 units, and bytes must match that tree. `TEXTDOC_DEBUG_SLOW` runs this combined check on every public `text_system` entry and exit.
 
 ## Segment records
 
@@ -206,7 +206,7 @@ Live records keep a typed `U8` kind. Free blocks and the wild block share `Segme
 
 The document line index is a basic LineVec leaf. Leaves hold `LineLink`s. Capacities are 2/4/8/16. A document holds at most 16 lines. Split, concat, and span replace stay on that leaf.
 
-Each non-empty line is a 2-3 LineRope of `SliceLink`s. A leaf holds 1, 2, or 3 slices. An inner node holds 2 or 3 children. All leaves sit at the same depth. Parent size and UTF-16 units equal the child sums. Insert splits an overflowed leaf or inner node and walks the path with an explicit stack. Delete trims slices and rebuilds a balanced 2-3 rope. Empty lines keep rope id 0.
+Each non-empty line is a 2-3 LineRope of `SliceLink`s. A leaf holds 1, 2, or 3 slices. An inner node holds 2 or 3 children. All leaves sit at the same depth. Parent size and UTF-16 units equal the child sums. Insert splits an overflowed leaf or inner node and walks the path with an explicit stack. Delete trims slices and rebuilds a balanced 2-3 rope. Empty lines keep rope id 0. Line slices stay on UTF-8 code-point boundaries so UTF-16 units stay correct across a 10000-character line.
 
 ## Incremental document update
 

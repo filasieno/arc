@@ -166,10 +166,10 @@ static LineRopeId leaf_with_insert(TextDocumentSystem* sys, LineRopeId leaf, U32
 LineRopeId line_rope_build(TextDocumentSystem* sys, const SliceLink* slices, U32 count) {
     if (sys == nullptr || slices == nullptr || count == 0) return none_rope();
     if (count <= 3u) return make_leaf(sys, slices, count);
-    LineRopeId level[256];
+    LineRopeId level[kLineRopeMaxSlices];
     U32 n = 0;
     U32 i = 0;
-    while (i < count && n < 256u) {
+    while (i < count && n < kLineRopeMaxSlices) {
         U32 take = 3;
         if (count - i == 4u) take = 2;
         if (count - i < take) take = count - i;
@@ -182,16 +182,18 @@ LineRopeId line_rope_build(TextDocumentSystem* sys, const SliceLink* slices, U32
     U32 guard = 0;
     while (n > 1u && guard < kLineTreeMaxDepth) {
         guard += 1u;
-        LineRopeId parents[256];
+        LineRopeId parents[kLineRopeMaxSlices];
         U32 parent_n = 0;
         U32 at = 0;
-        while (at < n && parent_n < 256u) {
+        while (at < n && parent_n < kLineRopeMaxSlices) {
             U32 take = 3;
-            if (n - at == 4u) take = 2;
             if (n - at < take) take = n - at;
             if (take == 1u && parent_n > 0) {
-                take = 2;
-                parents[parent_n - 1u] = make_inner(sys, level + at - 1u, 2);
+                parents[parent_n - 1u] = make_inner(sys, level + at - 3u, 2);
+                if (parents[parent_n - 1u].v == 0) return none_rope();
+                parents[parent_n] = make_inner(sys, level + at - 1u, 2);
+                if (parents[parent_n].v == 0) return none_rope();
+                parent_n += 1u;
                 at += 1u;
                 continue;
             }
@@ -234,10 +236,10 @@ LineRopeId line_rope_delete(TextDocumentSystem* sys, LineRopeId rope, U32 off, U
     U32 size = line_rope_size(sys, rope);
     if (off > size || len > size - off) return none_rope();
     if (len == 0) return rope;
-    SliceLink have[512];
-    U32 n = line_rope_collect(sys, rope, have, 512);
-    if (n > 512u) return none_rope();
-    SliceLink next[512];
+    SliceLink have[kLineRopeMaxSlices];
+    U32 n = line_rope_collect(sys, rope, have, kLineRopeMaxSlices);
+    if (n > kLineRopeMaxSlices) return none_rope();
+    SliceLink next[kLineRopeMaxSlices];
     U32 m = 0;
     U32 seen = 0;
     U32 end = off + len;
@@ -310,8 +312,8 @@ U32 line_rope_read(TextDocumentSystem* sys, LineRopeId id, U32 off, U8* out, U32
     if (off >= size) return 0;
     U32 want = size - off;
     if (want > cap) want = cap;
-    SliceLink slices[256];
-    U32 n = line_rope_collect(sys, id, slices, 256);
+    SliceLink slices[kLineRopeMaxSlices];
+    U32 n = line_rope_collect(sys, id, slices, kLineRopeMaxSlices);
     U32 seen = 0;
     U32 wrote = 0;
     ArcState state{};
