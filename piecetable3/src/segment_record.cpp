@@ -423,6 +423,7 @@ static bool create_live(TextDocumentSystem* sys, U8 kind, U32* self, U8** body) 
     U32 version = sys->write_version == 0 ? 1u : sys->write_version;
     segment_node_set_version(raw, version);
     text_node_hdl_set_stamp(sys->hdls, hdl, version);
+    text_gc_on_alloc(sys, hdl.v);
     *self = hdl.v;
     *body = raw;
     return true;
@@ -493,7 +494,10 @@ LineVecId line_vec_leaf_create(TextDocumentSystem* sys, U8 cap, const LineLink* 
     for (U32 i = 0; i < count; i++) {
         slot[i] = links[i];
         LineRopeId rope = line_link_rope(slot[i]);
-        if (rope.v != 0) slot[i].pad = segment_live_node_gen(sys, rope.v);
+        if (rope.v != 0) {
+            slot[i].pad = segment_live_node_gen(sys, rope.v);
+            text_gc_write_barrier(sys, self, rope.v);
+        }
     }
     none.v = self;
     none.gen = segment_live_node_gen(sys, self);
@@ -552,7 +556,10 @@ bool line_vec_leaf_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const 
     for (U32 i = 0; i < count; i++) {
         slot[i] = copy[i];
         LineRopeId rope = line_link_rope(slot[i]);
-        if (rope.v != 0) slot[i].pad = segment_live_node_gen(sys, rope.v);
+        if (rope.v != 0) {
+            slot[i].pad = segment_live_node_gen(sys, rope.v);
+            text_gc_write_barrier(sys, id.v, rope.v);
+        }
     }
     for (U32 i = count; i < got_cap; i++) slot[i] = line_link_none();
     return true;
@@ -589,6 +596,7 @@ LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId
     for (U32 i = 0; i < count; i++) {
         slot[i] = kids[i].v;
         gens[i] = segment_live_node_gen(sys, kids[i].v);
+        text_gc_write_barrier(sys, self, kids[i].v);
     }
     none.v = self;
     none.gen = segment_live_node_gen(sys, self);
@@ -617,6 +625,7 @@ bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const
     for (U32 i = 0; i < count; i++) {
         slot[i] = copy[i].v;
         gens[i] = segment_live_node_gen(sys, copy[i].v);
+        text_gc_write_barrier(sys, id.v, copy[i].v);
     }
     for (U32 i = count; i < got_cap; i++) {
         slot[i] = 0;
@@ -731,6 +740,7 @@ LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRop
     for (U32 i = 0; i < count; i++) {
         slot[i] = kids[i].v;
         gens[i] = segment_live_node_gen(sys, kids[i].v);
+        text_gc_write_barrier(sys, self, kids[i].v);
     }
     none.v = self;
     none.gen = segment_live_node_gen(sys, self);
@@ -759,6 +769,7 @@ bool line_rope_inner_rewrite(TextDocumentSystem* sys, LineRopeId id, U8 cap, con
     for (U32 i = 0; i < count; i++) {
         slot[i] = copy[i].v;
         gens[i] = segment_live_node_gen(sys, copy[i].v);
+        text_gc_write_barrier(sys, id.v, copy[i].v);
     }
     for (U32 i = count; i < got_cap; i++) {
         slot[i] = 0;
@@ -795,6 +806,7 @@ bool segment_live_delete(TextDocumentSystem* sys, U32 self) {
     SegmentId seg = text_node_hdl_segment(sys->hdls, hdl);
     U32 off = text_node_hdl_offset(sys->hdls, hdl);
     if (!segment_release_record(sys, seg, off)) return false;
+    text_gc_on_free(sys, self);
     return text_node_hdl_free(sys->hdls, hdl);
 }
 

@@ -235,11 +235,12 @@ static TextNodeHdl child_hdl_of(TextDocumentSystem* sys, U8* bytes, U32 index) {
     return text_rope_hdl_from_v(sys, segment_line_rope_inner_kids(bytes)[index]);
 }
 
-static void set_child_hdl(U8* bytes, U32 index, TextNodeHdl child) {
+static void set_child_hdl(TextDocumentSystem* sys, U8* bytes, U32 index, TextNodeHdl child) {
     if (bytes == nullptr) return;
     segment_line_rope_inner_kids(bytes)[index] = child.v;
     U32* gens = segment_line_rope_inner_gens(bytes);
     if (gens != nullptr) gens[index] = child.v == 0 ? 0 : child.gen;
+    text_gc_write_barrier(sys, segment_record_self(bytes), child.v);
 }
 
 static U32 leaf_len(U8* bytes) {
@@ -366,6 +367,7 @@ static bool fill_internal(TextDocumentSystem* sys, U8* bytes, TextNodeHdl* kids,
     for (U32 i = 0; i < count; i++) {
         slot[i] = kids[i].v;
         if (gens != nullptr) gens[i] = kids[i].gen;
+        text_gc_write_barrier(sys, segment_record_self(bytes), kids[i].v);
         units += node_units_of(sys, kids[i]);
     }
     segment_line_rope_inner_set_sums(bytes, units, units);
@@ -530,7 +532,7 @@ static bool path_make_writable(TextDocumentSystem* sys, TextRopeRec* rec, TextRo
         if (!writable_node(sys, rec, &node)) return false;
         path->frames[i].node = node;
         if (i == 0) rec->root = node;
-        else set_child_hdl(text_rope_node_bytes(sys, parent), path->frames[i - 1u].child, node);
+        else set_child_hdl(sys, text_rope_node_bytes(sys, parent), path->frames[i - 1u].child, node);
         parent = node;
     }
     return true;
@@ -575,7 +577,7 @@ static bool insert_child_up(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
         if (!writable_node(sys, rec, &node)) return false;
         path->frames[depth - 1u].node = node;
         if (depth == 1) rec->root = node;
-        else set_child_hdl(text_rope_node_bytes(sys, path->frames[depth - 2u].node), path->frames[depth - 2u].child, node);
+        else set_child_hdl(sys, text_rope_node_bytes(sys, path->frames[depth - 2u].node), path->frames[depth - 2u].child, node);
         U8* bytes = text_rope_node_bytes(sys, node);
         U32 count = live_child_count(bytes);
         TextNodeHdl kids[4];
@@ -589,7 +591,7 @@ static bool insert_child_up(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
             if (!rewrite_internal(sys, rec, &node, kids, n)) return false;
             path->frames[depth - 1u].node = node;
             if (depth == 1) rec->root = node;
-            else set_child_hdl(text_rope_node_bytes(sys, path->frames[depth - 2u].node), path->frames[depth - 2u].child, node);
+            else set_child_hdl(sys, text_rope_node_bytes(sys, path->frames[depth - 2u].node), path->frames[depth - 2u].child, node);
             refresh_path(sys, path);
             return true;
         }
@@ -607,7 +609,7 @@ static bool insert_child_up(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
             rec->root = new_root;
             return true;
         }
-        set_child_hdl(text_rope_node_bytes(sys, path->frames[depth - 2u].node), path->frames[depth - 2u].child, left);
+        set_child_hdl(sys, text_rope_node_bytes(sys, path->frames[depth - 2u].node), path->frames[depth - 2u].child, left);
         extra = right;
         at = path->frames[depth - 2u].child + 1u;
         depth -= 1u;
@@ -752,7 +754,7 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
     if (!writable_node(sys, rec, &parent)) return false;
     path->frames[parent_i].node = parent;
     if (parent_i == 0) rec->root = parent;
-    else set_child_hdl(text_rope_node_bytes(sys, path->frames[parent_i - 1u].node), path->frames[parent_i - 1u].child, parent);
+    else set_child_hdl(sys, text_rope_node_bytes(sys, path->frames[parent_i - 1u].node), path->frames[parent_i - 1u].child, parent);
     U32 child = path->frames[parent_i].child;
     U8* pbytes = text_rope_node_bytes(sys, parent);
     U32 pcount = live_child_count(pbytes);
@@ -761,18 +763,18 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
     TextNodeHdl node = path->frames[depth - 1u].node;
     if (!writable_node(sys, rec, &node)) return false;
     path->frames[depth - 1u].node = node;
-    set_child_hdl(pbytes, child, node);
+    set_child_hdl(sys, pbytes, child, node);
     if (left != 0xffffffffu) {
         TextNodeHdl sib = child_hdl_of(sys, pbytes, left);
         if (text_rope_child_count(sys, sib) == 3) {
             if (!writable_node(sys, rec, &sib)) return false;
-            set_child_hdl(pbytes, left, sib);
+            set_child_hdl(sys, pbytes, left, sib);
             TextNodeHdl sl[2] = {text_rope_child(sys, sib, 0), text_rope_child(sys, sib, 1)};
             TextNodeHdl nk[2] = {text_rope_child(sys, sib, 2), text_rope_child(sys, node, 0)};
             if (!rewrite_internal(sys, rec, &sib, sl, 2)) return false;
             if (!rewrite_internal(sys, rec, &node, nk, 2)) return false;
-            set_child_hdl(pbytes, left, sib);
-            set_child_hdl(pbytes, child, node);
+            set_child_hdl(sys, pbytes, left, sib);
+            set_child_hdl(sys, pbytes, child, node);
             refresh_path(sys, path);
             rec->units = node_units_of(sys, rec->root);
             return true;
@@ -782,13 +784,13 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
         TextNodeHdl sib = child_hdl_of(sys, pbytes, right);
         if (text_rope_child_count(sys, sib) == 3) {
             if (!writable_node(sys, rec, &sib)) return false;
-            set_child_hdl(pbytes, right, sib);
+            set_child_hdl(sys, pbytes, right, sib);
             TextNodeHdl nk[2] = {text_rope_child(sys, node, 0), text_rope_child(sys, sib, 0)};
             TextNodeHdl sr[2] = {text_rope_child(sys, sib, 1), text_rope_child(sys, sib, 2)};
             if (!rewrite_internal(sys, rec, &node, nk, 2)) return false;
             if (!rewrite_internal(sys, rec, &sib, sr, 2)) return false;
-            set_child_hdl(pbytes, child, node);
-            set_child_hdl(pbytes, right, sib);
+            set_child_hdl(sys, pbytes, child, node);
+            set_child_hdl(sys, pbytes, right, sib);
             refresh_path(sys, path);
             rec->units = node_units_of(sys, rec->root);
             return true;
@@ -1384,7 +1386,7 @@ static void replace_path_leaf(TextDocumentSystem* sys, TextRopeRec* rec, TextRop
         return;
     }
     TextNodeHdl parent = path->frames[path->depth - 1u].node;
-    set_child_hdl(text_rope_node_bytes(sys, parent), path->frames[path->depth - 1u].child, leaf);
+    set_child_hdl(sys, text_rope_node_bytes(sys, parent), path->frames[path->depth - 1u].child, leaf);
 }
 
 

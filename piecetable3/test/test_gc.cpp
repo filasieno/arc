@@ -23,9 +23,66 @@ TEST(Gc, BeginPaintsLiveHandlesWhite) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcd", 4, 0);
     TextNodeHdl tree = text_system_tree(state, id);
+    text_system_collect(state);
+    EXPECT_EQ(text_node_hdl_color(state->text.hdls, tree), TextNodeBlack);
     text_system_gc_begin(state);
-    EXPECT_EQ(text_node_hdl_color(state->text.hdls, tree), TextNodeWhite);
+    EXPECT_EQ(text_node_hdl_color(state->text.hdls, tree), TextNodeBlack);
     EXPECT_TRUE(text_system_gc_pending(state));
+    U32 guard = 0;
+    while (text_node_hdl_color(state->text.hdls, tree) != TextNodeWhite && guard < 10000u) {
+        text_system_gc_step(state, 1);
+        guard += 1u;
+    }
+    EXPECT_EQ(text_node_hdl_color(state->text.hdls, tree), TextNodeWhite);
+    arc_state_destroy(state);
+}
+
+TEST(Gc, BeginStaysWithinOneBudgetStep) {
+    ArcState* state = fresh();
+    text_system_open(state, (const U8*)"abcd", 4, 0);
+    text_system_collect(state);
+    text_system_gc_begin(state);
+    EXPECT_EQ(text_system_gc_step(state, 1), 1u);
+    EXPECT_TRUE(text_system_gc_pending(state));
+    arc_state_destroy(state);
+}
+
+TEST(Gc, MutateLiveTreeBetweenMarkStepsKeepsNewNodes) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"abcd\nefgh\nijkl", 14, 0);
+    text_system_gc_begin(state);
+    for (U32 i = 0; i < 4u && text_system_gc_pending(state); i++) text_system_gc_step(state, 1);
+    ASSERT_TRUE(text_system_change_full(state, id, (const U8*)"zzzz\nyyyy\nxxxx", 14, 1));
+    TextNodeHdl tree = text_system_tree(state, id);
+    while (text_system_gc_pending(state)) text_system_gc_step(state, 8);
+    EXPECT_TRUE(text_node_hdl_live(state->text.hdls, tree));
+    U8 out[32];
+    EXPECT_EQ(text_system_get_text(state, id, out, 32), 14u);
+    EXPECT_EQ(memcmp(out, "zzzz\nyyyy\nxxxx", 14), 0);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Gc, DroppedVersionIsCollectedAfterMutateDuringMark) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"abcd", 4, 0);
+    TextNodeHdl old = text_system_tree(state, id);
+    text_system_gc_begin(state);
+    U32 guard = 0;
+    while (text_system_gc_pending(state) && state->text.gc_phase != 1u && guard < 10000u) {
+        text_system_gc_step(state, 1);
+        guard += 1u;
+    }
+    ASSERT_EQ(state->text.gc_phase, 1u);
+    ASSERT_TRUE(text_system_change_full(state, id, (const U8*)"zzzz", 4, 1));
+    ASSERT_TRUE(text_system_drop_old_versions(state, id));
+    TextNodeHdl now = text_system_tree(state, id);
+    while (text_system_gc_pending(state)) text_system_gc_step(state, 8);
+    EXPECT_TRUE(text_node_hdl_live(state->text.hdls, now));
+    text_system_collect(state);
+    EXPECT_TRUE(text_node_hdl_live(state->text.hdls, now));
+    EXPECT_FALSE(text_node_hdl_live(state->text.hdls, old));
     arc_state_destroy(state);
 }
 
