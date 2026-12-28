@@ -238,6 +238,8 @@ static TextNodeHdl child_hdl_of(TextDocumentSystem* sys, U8* bytes, U32 index) {
 static void set_child_hdl(U8* bytes, U32 index, TextNodeHdl child) {
     if (bytes == nullptr) return;
     segment_line_rope_inner_kids(bytes)[index] = child.v;
+    U32* gens = segment_line_rope_inner_gens(bytes);
+    if (gens != nullptr) gens[index] = child.v == 0 ? 0 : child.gen;
 }
 
 static U32 leaf_len(U8* bytes) {
@@ -355,10 +357,15 @@ static bool fill_internal(TextDocumentSystem* sys, U8* bytes, TextNodeHdl* kids,
     U32 units = 0;
     segment_node_set_count(bytes, count);
     U32* slot = segment_line_rope_inner_kids(bytes);
+    U32* gens = segment_line_rope_inner_gens(bytes);
     U32 cap = segment_record_kind(bytes) == SegmentRecordLineRopeInner3 ? 3u : 2u;
-    for (U32 i = 0; i < cap; i++) slot[i] = 0;
+    for (U32 i = 0; i < cap; i++) {
+        slot[i] = 0;
+        if (gens != nullptr) gens[i] = 0;
+    }
     for (U32 i = 0; i < count; i++) {
         slot[i] = kids[i].v;
+        if (gens != nullptr) gens[i] = kids[i].gen;
         units += node_units_of(sys, kids[i]);
     }
     segment_line_rope_inner_set_sums(bytes, units, units);
@@ -428,6 +435,7 @@ static TextNodeHdl make_internal(TextDocumentSystem* sys, TextRopeRec* rec, Text
     U32 units = 0;
     for (U32 i = 0; i < count; i++) {
         ids[i].v = kids[i].v;
+        ids[i].gen = kids[i].gen;
         units += node_units_of(sys, kids[i]);
     }
     LineRopeId rope = line_rope_inner_create(sys, (U8)count, ids, count, units, units);
@@ -447,7 +455,11 @@ static bool clear_internal(TextDocumentSystem* sys, TextRopeRec* rec, TextNodeHd
     segment_line_rope_inner_set_height(live, 0);
     U32 cap = segment_record_kind(live) == SegmentRecordLineRopeInner3 ? 3u : 2u;
     U32* slot = segment_line_rope_inner_kids(live);
-    for (U32 i = 0; i < cap; i++) slot[i] = 0;
+    U32* gens = segment_line_rope_inner_gens(live);
+    for (U32 i = 0; i < cap; i++) {
+        slot[i] = 0;
+        if (gens != nullptr) gens[i] = 0;
+    }
     return true;
 }
 

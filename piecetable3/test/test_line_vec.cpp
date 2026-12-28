@@ -416,7 +416,9 @@ TEST(LineVecTree, ReplaceSpanRejectsBadInputs) {
     fill_links(links, 4);
     LineVecId id = line_vec_build(sys_of(&f), links, 4);
     EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 0, nullptr, 1).v, 0u);
-    EXPECT_EQ(line_vec_replace_span(sys_of(&f), LineVecId{99}, 0, 0, links, 1).v, 0u);
+    LineVecId missing{};
+    missing.v = 99;
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), missing, 0, 0, links, 1).v, 0u);
     EXPECT_EQ(line_vec_build(sys_of(&f), nullptr, 2).v, 0u);
     EXPECT_EQ(line_vec_build(sys_of(&f), links, 0).v, 0u);
     drop(&f);
@@ -434,7 +436,9 @@ TEST(LineVecTree, QueriesAcceptNullStartsAndEmptyCollect) {
     EXPECT_EQ(line_vec_collect(sys_of(&f), id, nullptr, 0), 20u);
     LineVecId left{};
     LineVecId right{};
-    EXPECT_FALSE(line_vec_split(sys_of(&f), LineVecId{99}, 1, &left, &right));
+    LineVecId missing{};
+    missing.v = 99;
+    EXPECT_FALSE(line_vec_split(sys_of(&f), missing, 1, &left, &right));
     drop(&f);
 }
 
