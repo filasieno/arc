@@ -148,11 +148,13 @@ ASCII pieces are the fast path: byte length equals UTF-16 unit length.
 
 In `a𐐀b`, UTF-16 offsets are `0,1,2,3,4`. Offset `2` sits between the two UTF-16 units of `𐐀`. Valid UTF-8 stores `𐐀` as four bytes and has no byte address for that midpoint.
 
-When an edit cuts a 4-byte character between its UTF-16 units:
+When a range or edit cuts a 4-byte character between its UTF-16 units:
 
-1. Leave the original UTF-8 piece bytes unchanged.
-2. Replace only the cut character with the two WTF-8 surrogate units.
-3. Index each of those units as 1 UTF-16 unit.
+1. Keep every uncut UTF-8 character as its original bytes.
+2. Replace only the cut character with the WTF-8 encoding of the UTF-16 units that remain in the result.
+3. Index each of those surrogate units as 1 UTF-16 unit.
+
+`text_system_offset_at`, `text_system_position_at`, `text_system_get_range`, and `text_system_change_range` all address UTF-16 units. A mid-pair `get_range` emits the WTF-8 bytes of the selected surrogate unit.
 
 That rewrite is local to the cut character. It is not an open-time conversion of the document.
 

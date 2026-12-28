@@ -304,27 +304,44 @@ TEST(DocumentUtf8, InsertAtFourByteBoundary) {
     arc_state_destroy(state);
 }
 
-TEST(DocumentUtf8, InsertAtSurrogatePairInteriorSnapsToStart) {
+TEST(DocumentUtf8, InsertAtSurrogatePairInteriorSplitsWtf8) {
     ArcState* state = fresh();
     const U8 text[] = {0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'A'};
     TextDocId id = text_system_open(state, text, 5, 0);
     ASSERT_FALSE(text_doc_is_none(id));
     EXPECT_EQ(text_system_offset_at(state, id, TextPos{0, 1}), 1);
     ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 1}, (const U8*)"Q", 1, 1));
-    const U8 want[] = {(U8)'Q', 0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'A'};
-    expect_bytes(state, id, want, 6);
+    const U8 want[] = {0xEDu, 0xA0u, 0xBDu, (U8)'Q', 0xEDu, 0xB8u, 0x80u, (U8)'A'};
+    expect_bytes(state, id, want, 8);
+    EXPECT_EQ(text_system_units(state, id), 4u);
+    expect_pos(state, id, 0, 1);
+    expect_pos(state, id, 0, 2);
     expect_invariants(state, id);
     arc_state_destroy(state);
 }
 
-TEST(DocumentUtf8, DeleteFromSurrogateInteriorSnapsToStart) {
+TEST(DocumentUtf8, DeleteLowSurrogateKeepsHighWtf8) {
     ArcState* state = fresh();
     const U8 text[] = {(U8)'A', 0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'B'};
     TextDocId id = text_system_open(state, text, 6, 0);
     ASSERT_FALSE(text_doc_is_none(id));
     ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 2, 0, 3}, (const U8*)"", 0, 1));
-    expect_bytes(state, id, (const U8*)"AB", 2);
-    EXPECT_EQ(text_system_units(state, id), 2u);
+    const U8 want[] = {(U8)'A', 0xEDu, 0xA0u, 0xBDu, (U8)'B'};
+    expect_bytes(state, id, want, 5);
+    EXPECT_EQ(text_system_units(state, id), 3u);
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, DeleteHighSurrogateKeepsLowWtf8) {
+    ArcState* state = fresh();
+    const U8 text[] = {(U8)'A', 0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'B'};
+    TextDocId id = text_system_open(state, text, 6, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 2}, (const U8*)"", 0, 1));
+    const U8 want[] = {(U8)'A', 0xEDu, 0xB8u, 0x80u, (U8)'B'};
+    expect_bytes(state, id, want, 5);
+    EXPECT_EQ(text_system_units(state, id), 3u);
     expect_invariants(state, id);
     arc_state_destroy(state);
 }
@@ -379,18 +396,149 @@ TEST(DocumentUtf8, GetRangeReadsUtf8Span) {
     arc_state_destroy(state);
 }
 
-TEST(DocumentUtf8, GetRangeAtSurrogateInteriorIncludesPair) {
+TEST(DocumentUtf8, GetRangeAtSurrogateInteriorEmitsWtf8) {
     ArcState* state = fresh();
     const U8 text[] = {(U8)'A', 0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'B'};
     TextDocId id = text_system_open(state, text, 6, 0);
     ASSERT_FALSE(text_doc_is_none(id));
     U8 buf[8];
     U64 n = text_system_get_range(state, id, TextRange{0, 2, 0, 3}, buf, sizeof(buf));
-    EXPECT_EQ(n, 0u);
+    EXPECT_EQ(n, 3u);
+    EXPECT_EQ(buf[0], 0xEDu);
+    EXPECT_EQ(buf[1], 0xB8u);
+    EXPECT_EQ(buf[2], 0x80u);
     n = text_system_get_range(state, id, TextRange{0, 1, 0, 2}, buf, sizeof(buf));
+    EXPECT_EQ(n, 3u);
+    EXPECT_EQ(buf[0], 0xEDu);
+    EXPECT_EQ(buf[1], 0xA0u);
+    EXPECT_EQ(buf[2], 0xBDu);
+    n = text_system_get_range(state, id, TextRange{0, 1, 0, 3}, buf, sizeof(buf));
     EXPECT_EQ(n, 4u);
     EXPECT_EQ(buf[0], 0xF0u);
     EXPECT_EQ(buf[3], 0x80u);
+    n = text_system_get_range(state, id, TextRange{0, 2, 0, 4}, buf, sizeof(buf));
+    EXPECT_EQ(n, 4u);
+    EXPECT_EQ(buf[0], 0xEDu);
+    EXPECT_EQ(buf[1], 0xB8u);
+    EXPECT_EQ(buf[2], 0x80u);
+    EXPECT_EQ(buf[3], (U8)'B');
+    n = text_system_get_range(state, id, TextRange{0, 0, 0, 2}, buf, sizeof(buf));
+    EXPECT_EQ(n, 4u);
+    EXPECT_EQ(buf[0], (U8)'A');
+    EXPECT_EQ(buf[1], 0xEDu);
+    EXPECT_EQ(buf[2], 0xA0u);
+    EXPECT_EQ(buf[3], 0xBDu);
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, ReplaceHighSurrogateUnitWithAscii) {
+    ArcState* state = fresh();
+    const U8 text[] = {(U8)'A', 0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'B'};
+    TextDocId id = text_system_open(state, text, 6, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 2}, (const U8*)"Q", 1, 1));
+    const U8 want[] = {(U8)'A', (U8)'Q', 0xEDu, 0xB8u, 0x80u, (U8)'B'};
+    expect_bytes(state, id, want, 6);
+    EXPECT_EQ(text_system_units(state, id), 4u);
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, InsertAtSurrogateInteriorOnSecondLine) {
+    ArcState* state = fresh();
+    const U8 text[] = {(U8)'A', (U8)'\n', 0xF0u, 0x9Fu, 0x98u, 0x80u, (U8)'B'};
+    TextDocId id = text_system_open(state, text, 7, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_offset_at(state, id, TextPos{1, 1}), 3);
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{1, 1, 1, 1}, (const U8*)"Q", 1, 1));
+    const U8 want[] = {(U8)'A', (U8)'\n', 0xEDu, 0xA0u, 0xBDu, (U8)'Q', 0xEDu, 0xB8u, 0x80u, (U8)'B'};
+    expect_bytes(state, id, want, 10);
+    EXPECT_EQ(text_system_units(state, id), 6u);
+    expect_pos(state, id, 1, 1);
+    expect_pos(state, id, 1, 2);
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, GetRangeKeepsStoredWtf8AndInvalidBytes) {
+    ArcState* state = fresh();
+    const U8 text[] = {0xEDu, 0xA0u, 0xBDu, 0xC3u, (U8)'Z'};
+    TextDocId id = text_system_open(state, text, 5, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_units(state, id), 3u);
+    U8 buf[8];
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 0, 0, 1}, buf, sizeof(buf)), 3u);
+    EXPECT_EQ(buf[0], 0xEDu);
+    EXPECT_EQ(buf[1], 0xA0u);
+    EXPECT_EQ(buf[2], 0xBDu);
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 1, 0, 3}, buf, sizeof(buf)), 2u);
+    EXPECT_EQ(buf[0], 0xC3u);
+    EXPECT_EQ(buf[1], (U8)'Z');
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, GetRangeAcrossLinesUsesUtf16Units) {
+    ArcState* state = fresh();
+    const U8 text[] = {0xC3u, 0xA9u, (U8)'\n', 0xF0u, 0x9Fu, 0x98u, 0x80u};
+    TextDocId id = text_system_open(state, text, 7, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    U8 buf[8];
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 0, 1, 1}, buf, sizeof(buf)), 6u);
+    EXPECT_EQ(buf[0], 0xC3u);
+    EXPECT_EQ(buf[2], (U8)'\n');
+    EXPECT_EQ(buf[3], 0xEDu);
+    EXPECT_EQ(buf[4], 0xA0u);
+    EXPECT_EQ(buf[5], 0xBDu);
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{1, 1, 1, 2}, buf, sizeof(buf)), 3u);
+    EXPECT_EQ(buf[0], 0xEDu);
+    EXPECT_EQ(buf[1], 0xB8u);
+    EXPECT_EQ(buf[2], 0x80u);
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, GetRangeOfInvalidUtf8KeepsOriginalBytes) {
+    ArcState* state = fresh();
+    const U8 text[] = {0x80u, 0xC0u, 0x80u, 0xE0u, 0x80u, 0x80u, 0xF0u, 0x80u, 0x80u, 0x80u, 0xFFu, 0xC3u};
+    EXPECT_EQ(text_utf16_units(text, sizeof(text)), (U32)sizeof(text));
+    TextDocId id = text_system_open(state, text, sizeof(text), 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_units(state, id), (U32)sizeof(text));
+    U8 buf[16];
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 0, 0, (I64)sizeof(text)}, buf, sizeof(buf)), sizeof(text));
+    EXPECT_EQ(memcmp(buf, text, sizeof(text)), 0);
+    for (I64 u = 0; u < (I64)sizeof(text); u++) {
+        EXPECT_EQ(text_system_get_range(state, id, TextRange{0, u, 0, u + 1}, buf, sizeof(buf)), 1u);
+        EXPECT_EQ(buf[0], text[u]);
+        expect_pos(state, id, 0, u);
+    }
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, GetRangeNullBufferReturnsUtf16SpanLength) {
+    ArcState* state = fresh();
+    const U8 text[] = {(U8)'A', 0xC3u, 0xA9u, 0xF0u, 0x9Fu, 0x98u, 0x80u};
+    TextDocId id = text_system_open(state, text, sizeof(text), 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 0, 0, 4}, nullptr, 0), 7u);
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 2, 0, 3}, nullptr, 0), 3u);
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 1, 0, 1}, nullptr, 0), 0u);
+    expect_invariants(state, id);
+    arc_state_destroy(state);
+}
+
+TEST(DocumentUtf8, InsertAfterTruncatedLeadByte) {
+    ArcState* state = fresh();
+    const U8 text[] = {(U8)'A', 0xC3u};
+    TextDocId id = text_system_open(state, text, 2, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 1}, (const U8*)"X", 1, 1));
+    const U8 want[] = {(U8)'A', (U8)'X', 0xC3u};
+    expect_bytes(state, id, want, 3);
+    EXPECT_EQ(text_system_units(state, id), 3u);
     expect_invariants(state, id);
     arc_state_destroy(state);
 }
@@ -701,11 +849,13 @@ TEST(DocumentUtf8, InsertIntoLongFourByteLineAtSurrogateInterior) {
     TextDocId id = text_system_open(state, text, n, 0);
     ASSERT_FALSE(text_doc_is_none(id));
     ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 1, 0, 1}, (const U8*)"Q", 1, 1));
-    EXPECT_EQ(text_system_bytes(state, id), 40001u);
+    EXPECT_EQ(text_system_units(state, id), 20001u);
+    EXPECT_EQ(text_system_bytes(state, id), 40003u);
     U8 got[8];
-    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 0, 0, 3}, got, sizeof(got)), 5u);
-    EXPECT_EQ(got[0], (U8)'Q');
-    EXPECT_EQ(got[1], 0xF0u);
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{0, 0, 0, 3}, got, sizeof(got)), 7u);
+    EXPECT_EQ(got[0], 0xEDu);
+    EXPECT_EQ(got[3], (U8)'Q');
+    EXPECT_EQ(got[4], 0xEDu);
     expect_invariants(state, id);
     arc_state_destroy(state);
 }
@@ -736,8 +886,10 @@ TEST(DocumentUtf8, SingleDocManyUtf8Edits) {
     EXPECT_EQ(text_system_units(state, id), 7u);
     ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 3, 0, 4}, (const U8*)"\xF0\x9F\x98\x81", 4, 2));
     EXPECT_EQ(text_system_units(state, id), 8u);
-    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 6, 0, 7}, (const U8*)"", 0, 3));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{0, 5, 0, 7}, (const U8*)"", 0, 3));
     EXPECT_EQ(text_system_units(state, id), 6u);
+    const U8 want[] = {(U8)'A', 0xC2u, 0xA0u, 0xC3u, 0xA9u, 0xF0u, 0x9Fu, 0x98u, 0x81u, (U8)'Z'};
+    expect_bytes(state, id, want, 10);
     for (I64 u = 0; u <= 6; u++) expect_pos(state, id, 0, u);
     expect_invariants(state, id);
     arc_state_destroy(state);
