@@ -1029,3 +1029,53 @@ TEST(Document, CompactAfterCloseShrinksStorePage) {
     EXPECT_EQ(textdoc_doc_store_size(state), 4096u);
     arc_state_destroy(state);
 }
+
+static TextDocId open_twenty_thousand_lines(ArcState* state) {
+    U8 text[40000];
+    U32 n = 0;
+    for (U32 i = 0; i < 20000u; i++) {
+        text[n++] = (U8)'x';
+        text[n++] = (U8)'\n';
+    }
+    return text_system_open(state, text, n, 0);
+}
+
+TEST(Document, PositionAtFirstUnitOfTwentyThousandLines) {
+    ArcState* state = fresh();
+    TextDocId id = open_twenty_thousand_lines(state);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextPos p = text_system_position_at(state, id, 0);
+    EXPECT_EQ(p.line, 0);
+    EXPECT_EQ(p.character, 0);
+    arc_state_destroy(state);
+}
+
+TEST(Document, PositionAtMiddleUnitOfTwentyThousandLines) {
+    ArcState* state = fresh();
+    TextDocId id = open_twenty_thousand_lines(state);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextPos p = text_system_position_at(state, id, 20000);
+    EXPECT_EQ(p.line, 10000);
+    EXPECT_EQ(p.character, 0);
+    arc_state_destroy(state);
+}
+
+TEST(Document, PositionAtLastUnitOfTwentyThousandLines) {
+    ArcState* state = fresh();
+    TextDocId id = open_twenty_thousand_lines(state);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextPos p = text_system_position_at(state, id, 39999);
+    EXPECT_EQ(p.line, 19999);
+    EXPECT_EQ(p.character, 1);
+    arc_state_destroy(state);
+}
+
+TEST(Document, GetRangeShortSpanNearEndOfTwentyThousandLines) {
+    ArcState* state = fresh();
+    TextDocId id = open_twenty_thousand_lines(state);
+    ASSERT_FALSE(text_doc_is_none(id));
+    U8 buf[4];
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{19999, 0, 19999, 1}, buf, 4), 1u);
+    EXPECT_EQ(buf[0], (U8)'x');
+    arc_state_destroy(state);
+}

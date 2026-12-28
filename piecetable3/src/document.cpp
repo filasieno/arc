@@ -1380,14 +1380,13 @@ static U64 get_range_doc(ArcState* state, TextDocId id, TextRange range, U8* out
     U32 cap32 = cap > 0xffffffffu ? 0xffffffffu : (U32)cap;
     U32 wrote = 0;
     if (root->tree == 0) return 0;
-    for (U32 line = 0; line < root->lines; line++) {
+    U32 line = line_vec_line_of_units(&state->text, root_vec(root), (U32)start_u, nullptr);
+    for (; line < root->lines; line++) {
         LineLink link{};
         U32 base = 0;
         if (!line_vec_line_at(&state->text, root_vec(root), line, &link, &base)) break;
         U8 eol = line_link_eol(link);
         U32 content_u = link.code_point_size - line_eol_units(eol);
-        U32 line_end = base + link.code_point_size;
-        if (line_end <= (U32)start_u) continue;
         if (base >= (U32)end_u) break;
         U32 c0 = (U32)start_u > base ? (U32)start_u - base : 0;
         U32 c1 = (U32)end_u < base + content_u ? (U32)end_u - base : content_u;
@@ -1409,25 +1408,16 @@ static TextPos position_at_doc(ArcState* state, TextDocId id, I64 offset) {
     TextDocRoot* root = current_root(state, id);
     if (root == nullptr || root->tree == 0) return pos;
     if (offset < 0) offset = 0;
-    I64 left = offset;
-    for (U32 i = 0; i < root->lines; i++) {
-        LineLink link{};
-        if (!line_vec_line_at(&state->text, root_vec(root), i, &link, nullptr)) break;
-        U32 content = link.code_point_size - line_eol_units(line_link_eol(link));
-        if (left <= (I64)content) {
-            pos.line = i;
-            pos.character = left;
-            return pos;
-        }
-        if (left < (I64)link.code_point_size) {
-            pos.line = i;
-            pos.character = content;
-            return pos;
-        }
-        left -= link.code_point_size;
-        pos.line = i;
-        pos.character = content;
-    }
+    if (offset > (I64)root->code_point_size) offset = (I64)root->code_point_size;
+    U32 start = 0;
+    U32 line = line_vec_line_of_units(&state->text, root_vec(root), (U32)offset, &start);
+    LineLink link{};
+    if (!line_vec_line_at(&state->text, root_vec(root), line, &link, nullptr)) return pos;
+    U32 content = link.code_point_size - line_eol_units(line_link_eol(link));
+    U32 col = (U32)offset - start;
+    if (col > content) col = content;
+    pos.line = line;
+    pos.character = col;
     return pos;
 }
 
