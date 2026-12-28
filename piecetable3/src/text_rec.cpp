@@ -1,4 +1,4 @@
-#include "piecetable3/text_rec.hpp"
+#include "text_rec.hpp"
 #include "text_rec_store.hpp"
 
 #include "pe/mem.hpp"

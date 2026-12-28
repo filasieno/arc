@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ecs/arena.hpp"
-#include "piecetable3/text_node_hdl_pool.hpp"
+#include "text_node_hdl_pool.hpp"
 
 namespace piecetable3 {
 

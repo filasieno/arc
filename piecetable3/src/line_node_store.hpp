@@ -1,6 +1,6 @@
 #pragma once
 
-#include "piecetable3/line_node.hpp"
+#include "line_node.hpp"
 #include "text_node_hdl_pool_store.hpp"
 
 namespace piecetable3 {
@@ -16,6 +16,7 @@ constexpr U32 kLineTreeMaxDepth = 64u;
 
 struct TextSlice {
     TextNodeHeader header;
+    // end of header
     TextRecId rec;
     U32 offset;
     U32 size;
@@ -29,6 +30,7 @@ struct TextSlice {
 
 struct TextInline {
     TextNodeHeader header;
+    // end of header
     U8 eol;
     U8 len;
     U16 units;
@@ -39,22 +41,25 @@ struct TextInline {
 
 struct TextLeafNode {
     TextNodeHeader header;
+    // end of header
     U32 units;
-    U32 height;
+    U32 pad0;
     LineLink child[3];
     U8 pad[8];
 };
 
 struct TextInternalNode {
     TextNodeHeader header;
+    // end of header
     U32 units;
-    U32 height;
+    U32 pad0;
     LineLink child[3];
     U8 pad[8];
 };
 
 struct LineVec4Node {
     TextNodeHeader header;
+    // end of header
     U8 cls;
     U8 count;
     U16 pad0;
@@ -67,6 +72,7 @@ struct LineVec4Node {
 
 struct LineVec8Node {
     TextNodeHeader header;
+    // end of header
     U8 cls;
     U8 count;
     U16 pad0;
@@ -79,6 +85,7 @@ struct LineVec8Node {
 
 struct LineVec16Node {
     TextNodeHeader header;
+    // end of header
     U8 cls;
     U8 count;
     U16 pad0;
@@ -91,6 +98,7 @@ struct LineVec16Node {
 
 struct LineVec4InnerNode {
     TextNodeHeader header;
+    // end of header
     U8 cls;
     U8 count;
     U16 pad0;
@@ -103,6 +111,7 @@ struct LineVec4InnerNode {
 
 struct LineVec8InnerNode {
     TextNodeHeader header;
+    // end of header
     U8 cls;
     U8 count;
     U16 pad0;
@@ -115,6 +124,7 @@ struct LineVec8InnerNode {
 
 struct LineVec16InnerNode {
     TextNodeHeader header;
+    // end of header
     U8 cls;
     U8 count;
     U16 pad0;
@@ -123,6 +133,19 @@ struct LineVec16InnerNode {
     U32 pad1;
     LineLink links[16];
     U8 pad2[224];
+};
+
+struct LineHeightFrame {
+    TextNodeHdl node;
+    U32 depth;
+};
+
+struct LineVecCheckFrame {
+    TextNodeHdl node;
+    U32 depth;
+    U8 is_root;
+    U8 next;
+    U8 entered;
 };
 
 static_assert(sizeof(TextNodeHeader) == 16u);

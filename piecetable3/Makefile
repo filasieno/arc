@@ -14,7 +14,7 @@ all: build/test_piecetable3 build/piecetable3-server
 build:
 	mkdir -p build
 
-HDRS = include/piecetable3/state.hpp include/piecetable3/text_rec.hpp include/piecetable3/text_doc.hpp include/piecetable3/text_rope.hpp include/piecetable3/types.hpp include/piecetable3/segment_pool.hpp include/piecetable3/text_node_hdl_pool.hpp include/piecetable3/line_node.hpp include/piecetable3/document.hpp include/piecetable3/messages.hpp include/piecetable3/text_document_system.hpp src/text_rec_store.hpp src/text_doc_store.hpp src/text_rope_store.hpp src/segment_pool_store.hpp src/text_node_hdl_pool_store.hpp src/line_node_store.hpp src/text_document_system_store.hpp
+HDRS = include/piecetable3/state.hpp include/piecetable3/types.hpp include/piecetable3/document.hpp include/piecetable3/messages.hpp include/piecetable3/text_document_system.hpp src/text_rec.hpp src/text_doc.hpp src/text_rope.hpp src/segment_pool.hpp src/text_node_hdl_pool.hpp src/line_node.hpp src/text_rec_store.hpp src/text_doc_store.hpp src/text_rope_store.hpp src/segment_pool_store.hpp src/text_node_hdl_pool_store.hpp src/line_node_store.hpp src/text_document_system_store.hpp
 
 build/%.o: src/%.cpp $(HDRS) | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@

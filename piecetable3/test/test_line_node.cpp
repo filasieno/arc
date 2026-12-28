@@ -1,8 +1,8 @@
-#include "piecetable3/line_node.hpp"
-#include "piecetable3/segment_pool.hpp"
+#include "line_node.hpp"
+#include "segment_pool.hpp"
 #include "piecetable3/state.hpp"
-#include "piecetable3/text_node_hdl_pool.hpp"
-#include "piecetable3/text_rec.hpp"
+#include "text_node_hdl_pool.hpp"
+#include "text_rec.hpp"
 #include "line_node_store.hpp"
 
 #include <gtest/gtest.h>

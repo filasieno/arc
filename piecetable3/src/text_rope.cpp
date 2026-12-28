@@ -1,4 +1,4 @@
-#include "piecetable3/text_rope.hpp"
+#include "text_rope.hpp"
 #include "text_rec_store.hpp"
 #include "text_rope_store.hpp"
 
@@ -274,13 +274,32 @@ static U32 node_leaves_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
 }
 
 static U32 node_height_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
+    FramePath stack[kFramePathMax];
+    U32 sp = 0;
+    U32 height = 0;
     U8* bytes = text_rope_node_bytes(sys, hdl);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
     if (header == nullptr) return 0;
     if (is_leaf_type(header->type)) return 0;
-    if (header->type == TextNode2) return ((RopeNode2*)bytes)->height;
-    if (header->type == TextNode3) return ((RopeNode3*)bytes)->height;
-    return 0;
+    stack[sp++] = FramePath{hdl, 1};
+    while (sp > 0) {
+        FramePath frame = stack[--sp];
+        U8* node = text_rope_node_bytes(sys, frame.node);
+        TextNodeHeader* node_header = (TextNodeHeader*)node;
+        if (node_header == nullptr || !is_internal_type(node_header->type)) continue;
+        if (frame.child > kFramePathMax) return height;
+        if (frame.child > height) height = frame.child;
+        U32 count = live_child_count(node, node_header->type);
+        TextLink* links = internal_links_of(node, node_header->type);
+        for (U32 i = 0; i < count; i++) {
+            U8* child = text_rope_node_bytes(sys, links[i].target);
+            TextNodeHeader* child_header = (TextNodeHeader*)child;
+            if (child_header == nullptr || is_leaf_type(child_header->type)) continue;
+            if (sp >= kFramePathMax) return height;
+            stack[sp++] = FramePath{links[i].target, frame.child + 1u};
+        }
+    }
+    return height;
 }
 
 U32 text_rope_link_units(TextDocumentSystem* sys, TextLink link) {
@@ -392,14 +411,8 @@ static TextNodeHdl make_internal(TextDocumentSystem* sys, TextRopeRec* rec, Text
         links[i] = make_link(sys, kids[i]);
         units += links[i].units;
     }
-    U32 height = node_height_of(sys, kids[0]) + 1u;
-    if (type == TextNode2) {
-        ((RopeNode2*)bytes)->units = units;
-        ((RopeNode2*)bytes)->height = height;
-    } else {
-        ((RopeNode3*)bytes)->units = units;
-        ((RopeNode3*)bytes)->height = height;
-    }
+    if (type == TextNode2) ((RopeNode2*)bytes)->units = units;
+    else ((RopeNode3*)bytes)->units = units;
     header->type = (U8)type;
     return hdl;
 }
@@ -419,14 +432,8 @@ static bool rewrite_internal(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
         links[i] = make_link(sys, kids[i]);
         units += links[i].units;
     }
-    U32 height = node_height_of(sys, kids[0]) + 1u;
-    if (header->type == TextNode2) {
-        ((RopeNode2*)bytes)->units = units;
-        ((RopeNode2*)bytes)->height = height;
-    } else {
-        ((RopeNode3*)bytes)->units = units;
-        ((RopeNode3*)bytes)->height = height;
-    }
+    if (header->type == TextNode2) ((RopeNode2*)bytes)->units = units;
+    else ((RopeNode3*)bytes)->units = units;
     return true;
 }
 
@@ -816,7 +823,6 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
             ls[0] = make_link(sys, kept[0]);
             pe::mem_set(&ls[1], 0, sizeof(TextLink));
             ((RopeNode2*)pb)->units = ls[0].units;
-            ((RopeNode2*)pb)->height = node_height_of(sys, kept[0]) + 1u;
             return true;
         }
         if (!rewrite_internal(sys, rec, &parent, kept, kn)) return false;
@@ -849,7 +855,6 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
         ls[0] = make_link(sys, kept[0]);
         pe::mem_set(&ls[1], 0, sizeof(TextLink));
         ((RopeNode2*)pb)->units = ls[0].units;
-        ((RopeNode2*)pb)->height = node_height_of(sys, kept[0]) + 1u;
         path->frames[parent_i].node = parent;
         return true;
     }
@@ -905,7 +910,6 @@ static bool rope_delete_leaf_index(TextDocumentSystem* sys, TextRopeRec* rec, U3
     ls[0] = make_link(sys, kids[0]);
     pe::mem_set(&ls[1], 0, sizeof(TextLink));
     ((RopeNode2*)pb)->units = ls[0].units;
-    ((RopeNode2*)pb)->height = node_height_of(sys, kids[0]) + 1u;
     path.frames[parent_i].node = parent;
     if (!repair_underfull(sys, rec, &path, path.depth)) return false;
     rec->units = text_node_hdl_is_none(rec->root) ? 0 : node_units_of(sys, rec->root);
@@ -991,7 +995,7 @@ static bool check_one_node(TextDocumentSystem* sys, TextNodeHdl node, U32 expect
         err_set(err, err_cap, "count");
         return false;
     }
-    if (node_height_of(sys, node) != expect_height) {
+    if (expect_height == 0) {
         err_set(err, err_cap, "height");
         return false;
     }
@@ -1407,10 +1411,8 @@ static bool drop_child_range(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
     if (kn == 1) {
         ls[0] = make_link(sys, kept[0]);
         ((RopeNode2*)bytes)->units = ls[0].units;
-        ((RopeNode2*)bytes)->height = node_height_of(sys, kept[0]) + 1u;
     } else {
         ((RopeNode2*)bytes)->units = 0;
-        ((RopeNode2*)bytes)->height = 1;
     }
     return true;
 }

@@ -1,8 +1,9 @@
 #include "piecetable3/document.hpp"
 #include "text_document_system_store.hpp"
 #include "line_node_store.hpp"
-#include "piecetable3/line_node.hpp"
-#include "piecetable3/text_rec.hpp"
+#include "line_node.hpp"
+#include "text_rec.hpp"
+#include "text_doc.hpp"
 #include "text_doc_store.hpp"
 #include "text_rec_store.hpp"
 

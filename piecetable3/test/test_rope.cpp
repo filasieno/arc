@@ -1,4 +1,4 @@
-#include "piecetable3/text_rope.hpp"
+#include "text_rope.hpp"
 #include "text_rec_store.hpp"
 #include "text_rope_store.hpp"
 

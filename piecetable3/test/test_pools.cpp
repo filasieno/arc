@@ -1,5 +1,5 @@
-#include "piecetable3/segment_pool.hpp"
-#include "piecetable3/text_node_hdl_pool.hpp"
+#include "segment_pool.hpp"
+#include "text_node_hdl_pool.hpp"
 
 #include <gtest/gtest.h>
 
