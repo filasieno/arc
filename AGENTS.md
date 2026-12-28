@@ -38,6 +38,10 @@ Do not leak data structure internals. Container layout lives in private store he
 
 Never use an integer as an ID. Always use a specific type such as `NodeId` or `AstId`. That type contains an integer or a pointer.
 
+## Enums
+
+All enums must be typed. Write the underlying type on the enum, as in `enum LineEol : U8`. Never use a `U32` as an enum.
+
 ## Tree algorithms
 
 Forbid recursion in tree algorithms. Walk, search, insert, delete, split, merge, rebalance, and validate with an explicit stack.
