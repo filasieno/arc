@@ -37,7 +37,7 @@ static LineRopeId make_inner(TextDocumentSystem* sys, const LineRopeId* kids, U3
     U32 units = 0;
     for (U32 i = 0; i < count; i++) {
         size += line_rope_size(sys, kids[i]);
-        units += line_rope_units(sys, kids[i]);
+        units += line_rope_code_point_size(sys, kids[i]);
     }
     return line_rope_inner_create(sys, (U8)count, kids, count, size, units);
 }
@@ -138,6 +138,7 @@ static LineRopeId leaf_with_insert(TextDocumentSystem* sys, LineRopeId leaf, U32
             if (prefix != 0) {
                 next[n] = have[i];
                 next[n].size = prefix;
+                next[n].code_point_size = 0;
                 n += 1u;
             }
             next[n++] = slice;
@@ -145,6 +146,7 @@ static LineRopeId leaf_with_insert(TextDocumentSystem* sys, LineRopeId leaf, U32
                 next[n] = have[i];
                 next[n].off = have[i].off + prefix;
                 next[n].size = suffix;
+                next[n].code_point_size = 0;
                 n += 1u;
             }
             placed = true;
@@ -251,12 +253,14 @@ LineRopeId line_rope_delete(TextDocumentSystem* sys, LineRopeId rope, U32 off, U
             if (seen < off) {
                 next[m] = have[i];
                 next[m].size = off - seen;
+                next[m].code_point_size = 0;
                 m += 1u;
             }
             if (slice_end > end) {
                 next[m] = have[i];
                 next[m].off = have[i].off + (end - seen);
                 next[m].size = slice_end - end;
+                next[m].code_point_size = 0;
                 m += 1u;
             }
         }

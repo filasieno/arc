@@ -277,6 +277,8 @@ static void rec_slot_free(TextRecTable* table, U32 id) {
     rec->live = 0;
     rec->off = 0;
     rec->size = 0;
+    rec->code_point_size = 0;
+    rec->pad = 0;
     rec->gen += 1u;
     rec->next_free = text_rec_none_index();
     if (rec->gen == 0) return;
@@ -338,6 +340,8 @@ bool text_rec_table_init(TextRecTable* table, pe::EcsArena* arena, U64 cover) {
     rec->refcount = 0;
     rec->off = 0;
     rec->size = cover;
+    rec->code_point_size = 0;
+    rec->pad = 0;
     rec_insert(table, id);
     table->used = 1;
     rec_stats_refresh(table);
@@ -441,6 +445,7 @@ static bool rec_split_live(TextRecTable* table, U32 hole, U64 size, U32* live) {
     rec[id].refcount = 1;
     rec[id].off = rec[hole].off;
     rec[id].size = size;
+    rec[id].code_point_size = 0;
     rec[hole].off += size;
     rec[hole].size -= size;
     rec_remove(table, hole);
@@ -629,6 +634,96 @@ U64 text_rec_size(ArcState* state, TextRecId id) {
     return size;
 }
 
+U32 text_rec_code_point_size(ArcState* state, TextRecId id) {
+    debug_enter(state);
+    U32 code_point_size = 0;
+    U32 index = state == nullptr ? text_rec_none_index() : rec_index(&state->text.table, id);
+    if (index != text_rec_none_index()) code_point_size = recs(&state->text.table)[index].code_point_size;
+    debug_exit(state);
+    return code_point_size;
+}
+
+static U32 rec_scan_code_points(ArcState* state, U32 index) {
+    U64 size = recs(&state->text.table)[index].size;
+    U64 off = 0;
+    U32 total = 0;
+    U8 buf[260];
+    U32 carry = 0;
+    while (off < size) {
+        U64 chunk = size - off;
+        if (chunk > 256u) chunk = 256u;
+        if (textdoc_doc_store_read(state, recs(&state->text.table)[index].off + off, buf + carry, chunk) != chunk) return total;
+        U32 have = carry + (U32)chunk;
+        U32 keep = 0;
+        if (off + chunk < size && have > 0) {
+            U32 start = have - 1u;
+            while (start > 0 && (buf[start] & 0xC0u) == 0x80u) start -= 1u;
+            U8 c = buf[start];
+            U32 need = 1;
+            if ((c & 0xE0u) == 0xC0u) need = 2;
+            else if ((c & 0xF0u) == 0xE0u) need = 3;
+            else if ((c & 0xF8u) == 0xF0u) need = 4;
+            if (have - start < need) keep = have - start;
+        }
+        U32 scan = have - keep;
+        U32 i = 0;
+        while (i < scan) {
+            U8 c = buf[i];
+            if (c < 0x80u) {
+                total += 1u;
+                i += 1u;
+                continue;
+            }
+            U32 need = 0;
+            U32 cp = 0;
+            if ((c & 0xE0u) == 0xC0u) {
+                need = 1;
+                cp = c & 0x1Fu;
+            } else if ((c & 0xF0u) == 0xE0u) {
+                need = 2;
+                cp = c & 0x0Fu;
+            } else if ((c & 0xF8u) == 0xF0u) {
+                need = 3;
+                cp = c & 0x07u;
+            } else {
+                total += 1u;
+                i += 1u;
+                continue;
+            }
+            if (i + need >= scan) {
+                total += 1u;
+                i += 1u;
+                continue;
+            }
+            bool bad = false;
+            for (U32 k = 1; k <= need; k++) {
+                U8 cc = buf[i + k];
+                if ((cc & 0xC0u) != 0x80u) {
+                    bad = true;
+                    break;
+                }
+                cp = (cp << 6) | (cc & 0x3Fu);
+            }
+            if (c == 0xEDu && need == 2 && buf[i + 1] >= 0xA0u && buf[i + 1] <= 0xBFu && (buf[i + 2] & 0xC0u) == 0x80u) {
+                total += 1u;
+                i += 3u;
+                continue;
+            }
+            if (bad || (need == 1 && cp < 0x80u) || (need == 2 && cp < 0x800u) || (need == 3 && cp < 0x10000u) || cp > 0x10FFFFu) {
+                total += 1u;
+                i += 1u;
+                continue;
+            }
+            total += cp >= 0x10000u ? 2u : 1u;
+            i += need + 1u;
+        }
+        for (U32 k = 0; k < keep; k++) buf[k] = buf[scan + k];
+        carry = keep;
+        off += chunk;
+    }
+    return total;
+}
+
 U32 text_rec_refcount(ArcState* state, TextRecId id) {
     debug_enter(state);
     U32 n = 0;
@@ -666,6 +761,7 @@ U64 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U64 i
             n = in_size;
             if (n > avail) n = avail;
             n = textdoc_doc_store_write(state, recs(&state->text.table)[index].off + off, in, n);
+            recs(&state->text.table)[index].code_point_size = rec_scan_code_points(state, index);
         }
     }
     debug_exit(state);

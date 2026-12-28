@@ -18,7 +18,7 @@ static TextNodeHdl leaf_suffix(TextDocumentSystem* sys, TextRopeRec* rec, TextNo
 static void replace_path_leaf(TextDocumentSystem* sys, TextRopeRec* rec, TextRopePath* path, TextNodeHdl leaf);
 
 static_assert(sizeof(TextLink) == 24, "TextLink");
-static_assert(sizeof(SliceLink) == 16, "SliceLink");
+static_assert(sizeof(SliceLink) == 24, "SliceLink");
 
 static TextRopeRec* rope_recs(TextRopeTable* table) {
     return (TextRopeRec*)table->arena->ptr;
@@ -271,7 +271,7 @@ static U32 node_units_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
     if (bytes == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(bytes);
     if (is_leaf_kind(kind)) return leaf_len(bytes);
-    if (is_internal_kind(kind)) return segment_line_rope_inner_units(bytes);
+    if (is_internal_kind(kind)) return segment_line_rope_inner_code_point_size(bytes);
     return 0;
 }
 

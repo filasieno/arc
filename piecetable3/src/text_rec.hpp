@@ -25,6 +25,7 @@ TextRecId text_rec_leftmost(ArcState* state);
 TextRecId text_rec_rightmost(ArcState* state);
 U64 text_rec_off(ArcState* state, TextRecId id);
 U64 text_rec_size(ArcState* state, TextRecId id);
+U32 text_rec_code_point_size(ArcState* state, TextRecId id);
 U32 text_rec_refcount(ArcState* state, TextRecId id);
 U64 text_rec_read(ArcState* state, TextRecId id, U64 off, void* out, U64 out_size);
 U64 text_rec_write(ArcState* state, TextRecId id, U64 off, const void* in, U64 in_size);

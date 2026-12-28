@@ -122,7 +122,7 @@ TEST(LineVecTree, BuildFortyLinesWalksInnerSums) {
     LineVecId id = line_vec_build(sys_of(&f), links, 40);
     ASSERT_NE(id.v, 0u);
     expect_links(&f, id, links, 40);
-    EXPECT_EQ(line_vec_units(sys_of(&f), id), 39u);
+    EXPECT_EQ(line_vec_code_point_size(sys_of(&f), id), 39u);
     check_ok(&f, id);
     drop(&f);
 }

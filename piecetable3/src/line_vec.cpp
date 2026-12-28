@@ -62,7 +62,7 @@ static void inner_sums(TextDocumentSystem* sys, const LineVecId* kids, U32 count
     *lines = 0;
     for (U32 i = 0; i < count; i++) {
         *size += line_vec_size(sys, kids[i]);
-        *units += line_vec_units(sys, kids[i]);
+        *units += line_vec_code_point_size(sys, kids[i]);
         *lines += line_vec_lines(sys, kids[i]);
     }
 }
@@ -477,7 +477,7 @@ bool line_vec_line_at(TextDocumentSystem* sys, LineVecId id, U32 line, LineLink*
         U32 i = 0;
         while (i + 1u < n && line >= line_vec_lines(sys, kids[i])) {
             line -= line_vec_lines(sys, kids[i]);
-            units += line_vec_units(sys, kids[i]);
+            units += line_vec_code_point_size(sys, kids[i]);
             i += 1u;
         }
         cur = kids[i];
@@ -485,7 +485,7 @@ bool line_vec_line_at(TextDocumentSystem* sys, LineVecId id, U32 line, LineLink*
     LineLink links[16];
     U32 count = 0;
     read_leaf(sys, cur, links, &count);
-    for (U32 i = 0; i < line; i++) units += links[i].units;
+    for (U32 i = 0; i < line; i++) units += links[i].code_point_size;
     *out = links[line];
     if (start_units != nullptr) *start_units = units;
     return true;
@@ -504,8 +504,8 @@ U32 line_vec_line_of_units(TextDocumentSystem* sys, LineVecId id, U32 units, U32
         U32 n = 0;
         read_inner(sys, cur, kids, &n);
         U32 i = 0;
-        while (i + 1u < n && units >= line_vec_units(sys, kids[i])) {
-            U32 cu = line_vec_units(sys, kids[i]);
+        while (i + 1u < n && units >= line_vec_code_point_size(sys, kids[i])) {
+            U32 cu = line_vec_code_point_size(sys, kids[i]);
             units -= cu;
             start += cu;
             line += line_vec_lines(sys, kids[i]);
@@ -518,8 +518,8 @@ U32 line_vec_line_of_units(TextDocumentSystem* sys, LineVecId id, U32 units, U32
     read_leaf(sys, cur, links, &count);
     U32 local = 0;
     U32 i = 0;
-    while (i + 1u < count && units >= local + links[i].units) {
-        local += links[i].units;
+    while (i + 1u < count && units >= local + links[i].code_point_size) {
+        local += links[i].code_point_size;
         i += 1u;
     }
     if (line_start != nullptr) *line_start = start + local;

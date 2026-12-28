@@ -215,9 +215,9 @@ bool text_doc_add_version(ArcState* state, TextDocId id) {
                     if (src != nullptr && dst != nullptr) {
                         dst->tree = src->tree;
                         dst->tree_gen = src->tree_gen;
-                        dst->units = src->units;
+                        dst->code_point_size = src->code_point_size;
                         dst->lines = src->lines;
-                        dst->bytes = src->bytes;
+                        dst->size = src->size;
                         dst->rec = src->rec;
                         dst->rec_gen = src->rec_gen;
                         dst->reserved[0] = src->reserved[0];

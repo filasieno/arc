@@ -47,6 +47,29 @@ TEST(Document, NonEmptyRootPointsAtLineVec) {
     arc_state_destroy(state);
 }
 
+TEST(Document, OpenStoresRootSizeAndCodePointSize) {
+    ArcState* state = fresh();
+    const U8 text[] = {'a', 0xF0, 0x90, 0x90, 0x80, 'b'};
+    TextDocId id = text_system_open(state, text, 6, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_bytes(state, id), 6u);
+    EXPECT_EQ(text_system_units(state, id), 4u);
+    TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
+    TextDocRoot* root = text_doc_root_ptr(&state->text.root_table, docs[id.v].root);
+    EXPECT_EQ(root->size, 6u);
+    EXPECT_EQ(root->code_point_size, 4u);
+    TextNodeHdl tree = text_system_tree(state, id);
+    LineVecId vec{};
+    vec.v = tree.v;
+    LineLink link{};
+    ASSERT_TRUE(line_vec_line_at(&state->text, vec, 0, &link, nullptr));
+    EXPECT_EQ(line_link_size(link), 6u);
+    EXPECT_EQ(line_link_code_point_size(link), 4u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
 TEST(Document, OpenStoresTreeHandleOnRoot) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"ab\n", 3, 0);
@@ -775,11 +798,11 @@ TEST(Document, CombinedCheckRejectsBrokenLineUnits) {
     U8* raw = segment_record_body(&state->text, tree.v);
     ASSERT_NE(raw, nullptr);
     LineLink* links = segment_line_vec_leaf_links(raw);
-    U32 units = links[0].units;
-    links[0].units = 99;
+    U32 units = links[0].code_point_size;
+    links[0].code_point_size = 99;
     char err[80];
     EXPECT_FALSE(text_system_check_invariants(state, err, 80));
-    links[0].units = units;
+    links[0].code_point_size = units;
     EXPECT_TRUE(text_system_check_invariants(state, err, 80)) << err;
     arc_state_destroy(state);
 }
@@ -792,7 +815,7 @@ TEST(Document, DebugSlowTrapsOnBrokenLineVec) {
     U8* raw = segment_record_body(&state->text, tree.v);
     ASSERT_NE(raw, nullptr);
     LineLink* links = segment_line_vec_leaf_links(raw);
-    links[0].units = 99;
+    links[0].code_point_size = 99;
     EXPECT_DEATH(text_system_line_count(state, id), "TEXTDOC_DEBUG_SLOW");
 }
 

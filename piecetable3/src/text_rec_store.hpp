@@ -19,6 +19,8 @@ struct TextRec {
     U32 live;
     U64 off;
     U64 size;
+    U32 code_point_size;
+    U32 pad;
 };
 
 struct TextRecTable {
