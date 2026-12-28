@@ -267,6 +267,22 @@ U32 line_vec_count(TextDocumentSystem* sys, LineVecId id) {
     return segment_node_count(body);
 }
 
+U32 line_vec_height(TextDocumentSystem* sys, LineVecId id) {
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return 0;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_height(body);
+    return 0;
+}
+
+U32 line_rope_height(TextDocumentSystem* sys, LineRopeId id) {
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr) return 0;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return segment_line_rope_inner_height(body);
+    return 0;
+}
+
 U8 line_vec_cap(TextDocumentSystem* sys, LineVecId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
@@ -391,8 +407,20 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
         for (U32 i = count; i < cap; i++) {
             if (kids[i] != 0) return fail(err, err_cap, "unused child");
         }
-        if (count == 0 && (segment_line_rope_inner_size(body) != 0 || segment_line_rope_inner_units(body) != 0)) return fail(err, err_cap, "empty sums");
+        if (count == 0 && (segment_line_rope_inner_size(body) != 0 || segment_line_rope_inner_units(body) != 0 || segment_line_rope_inner_height(body) != 0)) return fail(err, err_cap, "empty sums");
         if (size != segment_line_rope_inner_size(body) || units != segment_line_rope_inner_units(body)) return fail(err, err_cap, "inner sums");
+        U32 expect_h = 0;
+        if (count != 0) {
+            LineRopeId first{};
+            first.v = kids[0];
+            expect_h = line_rope_height(sys, first) + 1u;
+            for (U32 i = 1; i < count; i++) {
+                LineRopeId child{};
+                child.v = kids[i];
+                if (line_rope_height(sys, child) + 1u != expect_h) return fail(err, err_cap, "height");
+            }
+        }
+        if (segment_line_rope_inner_height(body) != expect_h) return fail(err, err_cap, "height");
     }
     return true;
 }
@@ -477,7 +505,7 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         for (U32 i = n; i < cap; i++) {
             if (raw_kids[i] != 0) return fail(err, err_cap, "unused child");
         }
-        if (n == 0 && (size != 0 || units != 0 || lines != 0)) return fail(err, err_cap, "empty sums");
+        if (n == 0 && (size != 0 || units != 0 || lines != 0 || segment_line_vec_inner_height(body) != 0)) return fail(err, err_cap, "empty sums");
         U32 sum_s = 0;
         U32 sum_u = 0;
         U32 sum_l = 0;
@@ -492,6 +520,14 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         if (sum_s != size) return fail(err, err_cap, "vec size");
         if (sum_u != units) return fail(err, err_cap, "vec units");
         if (sum_l != lines) return fail(err, err_cap, "vec lines");
+        U32 expect_h = 0;
+        if (n != 0) {
+            expect_h = line_vec_height(sys, kids[0]) + 1u;
+            for (U32 i = 1; i < n; i++) {
+                if (line_vec_height(sys, kids[i]) + 1u != expect_h) return fail(err, err_cap, "height");
+            }
+        }
+        if (segment_line_vec_inner_height(body) != expect_h) return fail(err, err_cap, "height");
     }
     return true;
 }

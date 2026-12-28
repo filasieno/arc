@@ -349,7 +349,8 @@ TEST(NodeCoverage, OccupancyMinRejectsSparseInnerFour) {
     LineVecId kids[4];
     for (U32 i = 0; i < 4u; i++) kids[i] = line_vec_leaf_create(sys_of(&f), 2, links, 2);
     LineVecId inner = line_vec_inner_create(sys_of(&f), 4, kids, 4, 0, 0, 8);
-    LineVecId parent[2] = {inner, kids[0]};
+    LineVecId sibling = line_vec_inner_create(sys_of(&f), 4, kids, 4, 0, 0, 8);
+    LineVecId parent[2] = {inner, sibling};
     LineVecId top = line_vec_inner_from_kids(sys_of(&f), parent, 2);
     segment_node_set_count(segment_record_body(sys_of(&f), inner.v), 1);
     char err[80];
@@ -651,7 +652,8 @@ TEST(NodeCoverage, OccupancyMinRejectsSparseInnerEight) {
     LineVecId kids[8];
     for (U32 i = 0; i < 8u; i++) kids[i] = line_vec_leaf_create(sys_of(&f), 2, links, 2);
     LineVecId inner = line_vec_inner_create(sys_of(&f), 8, kids, 8, 0, 0, 16);
-    LineVecId parent[2] = {inner, kids[0]};
+    LineVecId sibling = line_vec_inner_create(sys_of(&f), 8, kids, 8, 0, 0, 16);
+    LineVecId parent[2] = {inner, sibling};
     LineVecId top = line_vec_inner_from_kids(sys_of(&f), parent, 2);
     segment_node_set_count(segment_record_body(sys_of(&f), inner.v), 3);
     char err[80];
@@ -666,7 +668,8 @@ TEST(NodeCoverage, OccupancyMinRejectsSparseInnerSixteen) {
     LineVecId kids[16];
     for (U32 i = 0; i < 16u; i++) kids[i] = line_vec_leaf_create(sys_of(&f), 2, links, 2);
     LineVecId inner = line_vec_inner_create(sys_of(&f), 16, kids, 16, 0, 0, 32);
-    LineVecId parent[2] = {inner, kids[0]};
+    LineVecId sibling = line_vec_inner_create(sys_of(&f), 16, kids, 16, 0, 0, 32);
+    LineVecId parent[2] = {inner, sibling};
     LineVecId top = line_vec_inner_from_kids(sys_of(&f), parent, 2);
     segment_node_set_count(segment_record_body(sys_of(&f), inner.v), 7);
     char err[80];

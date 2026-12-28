@@ -298,29 +298,11 @@ static U32 node_leaves_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
 }
 
 static U32 node_height_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
-    FramePath stack[kFramePathMax];
-    U32 sp = 0;
-    U32 height = 0;
     U8* bytes = text_rope_node_bytes(sys, hdl);
     if (bytes == nullptr) return 0;
     if (is_leaf_kind(segment_record_kind(bytes))) return 0;
-    stack[sp++] = FramePath{hdl, 1};
-    while (sp > 0) {
-        FramePath frame = stack[--sp];
-        U8* node = text_rope_node_bytes(sys, frame.node);
-        if (node == nullptr || !is_internal_kind(segment_record_kind(node))) continue;
-        if (frame.child > kFramePathMax) return height;
-        if (frame.child > height) height = frame.child;
-        U32 count = live_child_count(node);
-        for (U32 i = 0; i < count; i++) {
-            TextNodeHdl child = child_hdl_of(sys, node, i);
-            U8* child_bytes = text_rope_node_bytes(sys, child);
-            if (child_bytes == nullptr || is_leaf_kind(segment_record_kind(child_bytes))) continue;
-            if (sp >= kFramePathMax) return height;
-            stack[sp++] = FramePath{child, frame.child + 1u};
-        }
-    }
-    return height;
+    if (!is_internal_kind(segment_record_kind(bytes))) return 0;
+    return segment_line_rope_inner_height(bytes);
 }
 
 U32 text_rope_link_units(TextDocumentSystem* sys, TextLink link) {
@@ -380,6 +362,12 @@ static bool fill_internal(TextDocumentSystem* sys, U8* bytes, TextNodeHdl* kids,
         units += node_units_of(sys, kids[i]);
     }
     segment_line_rope_inner_set_sums(bytes, units, units);
+    U32 height = 0;
+    for (U32 i = 0; i < count; i++) {
+        U32 child = node_height_of(sys, kids[i]);
+        if (child > height) height = child;
+    }
+    segment_line_rope_inner_set_height(bytes, count == 0 ? 0 : height + 1u);
     TextNodeHdl hdl = segment_record_hdl(sys, segment_record_self(bytes));
     if (!text_node_hdl_is_none(hdl)) segment_node_set_version(bytes, text_node_hdl_stamp(sys->hdls, hdl));
     return true;
@@ -456,6 +444,7 @@ static bool clear_internal(TextDocumentSystem* sys, TextRopeRec* rec, TextNodeHd
     if (live == nullptr || !is_internal_kind(segment_record_kind(live))) return false;
     segment_node_set_count(live, 0);
     segment_line_rope_inner_set_sums(live, 0, 0);
+    segment_line_rope_inner_set_height(live, 0);
     U32 cap = segment_record_kind(live) == SegmentRecordLineRopeInner3 ? 3u : 2u;
     U32* slot = segment_line_rope_inner_kids(live);
     for (U32 i = 0; i < cap; i++) slot[i] = 0;
@@ -542,8 +531,15 @@ static void refresh_path(TextDocumentSystem* sys, TextRopePath* path) {
         if (bytes == nullptr || !is_internal_kind(segment_record_kind(bytes))) continue;
         U32 count = live_child_count(bytes);
         U32 units = 0;
-        for (U32 c = 0; c < count; c++) units += node_units_of(sys, child_hdl_of(sys, bytes, c));
+        U32 height = 0;
+        for (U32 c = 0; c < count; c++) {
+            TextNodeHdl child = child_hdl_of(sys, bytes, c);
+            units += node_units_of(sys, child);
+            U32 child_h = node_height_of(sys, child);
+            if (child_h > height) height = child_h;
+        }
         segment_line_rope_inner_set_sums(bytes, units, units);
+        segment_line_rope_inner_set_height(bytes, count == 0 ? 0 : height + 1u);
     }
 }
 
@@ -997,6 +993,10 @@ static bool check_one_node(TextDocumentSystem* sys, TextNodeHdl node, U32 expect
         return false;
     }
     if (expect_height == 0) {
+        err_set(err, err_cap, "height");
+        return false;
+    }
+    if (segment_line_rope_inner_height(bytes) != expect_height) {
         err_set(err, err_cap, "height");
         return false;
     }

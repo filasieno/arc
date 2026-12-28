@@ -75,10 +75,14 @@ const U32* segment_line_rope_inner_kids_c(const U8* body);
 U32 segment_line_vec_inner_size(const U8* body);
 U32 segment_line_vec_inner_units(const U8* body);
 U32 segment_line_vec_inner_lines(const U8* body);
+U32 segment_line_vec_inner_height(const U8* body);
 U32 segment_line_rope_inner_size(const U8* body);
 U32 segment_line_rope_inner_units(const U8* body);
+U32 segment_line_rope_inner_height(const U8* body);
 void segment_line_vec_inner_set_sums(U8* body, U32 size, U32 units, U32 lines);
+void segment_line_vec_inner_set_height(U8* body, U32 height);
 void segment_line_rope_inner_set_sums(U8* body, U32 size, U32 units);
+void segment_line_rope_inner_set_height(U8* body, U32 height);
 
 void free_seg_block_init(U8* body, U32 rec_bytes);
 void free_seg_block_fini(U8* body);

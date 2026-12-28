@@ -189,10 +189,21 @@ TEST(LineNodeCoverage, InvariantsDetectInnerOccupancyMin) {
     Fixture f = fresh();
     LineVecId kids[4] = {leaf2_empty(&f), leaf2_empty(&f), leaf2_empty(&f), leaf2_empty(&f)};
     LineVecId inner = line_vec_inner_create(sys_of(&f), 4, kids, 4, 0, 4, 8);
-    LineVecId parent_kids[2] = {inner, leaf2_empty(&f)};
+    LineVecId sibling_kids[4] = {leaf2_empty(&f), leaf2_empty(&f), leaf2_empty(&f), leaf2_empty(&f)};
+    LineVecId sibling = line_vec_inner_create(sys_of(&f), 4, sibling_kids, 4, 0, 4, 8);
+    LineVecId parent_kids[2] = {inner, sibling};
     LineVecId top = line_vec_inner_from_kids(sys_of(&f), parent_kids, 2);
     segment_node_set_count(body_of(&f, inner.v), 1);
     expect_tree_broken(&f, top, "occupancy min");
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectInnerHeight) {
+    Fixture f = fresh();
+    LineVecId kids[2] = {leaf2_empty(&f), leaf2_empty(&f)};
+    LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
+    segment_line_vec_inner_set_height(body_of(&f, root.v), 9);
+    expect_tree_broken(&f, root, "height");
     drop(&f);
 }
 
@@ -240,7 +251,21 @@ TEST(LineNodeCoverage, InvariantsDetectRopeUnbalanced) {
     LineRopeId root = line_rope_inner_create(sys_of(&f), 2, kids, 2, 6, 6);
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), root, err, 80));
-    EXPECT_STREQ(err, "unbalanced");
+    EXPECT_STREQ(err, "height");
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectRopeInnerHeight) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcd");
+    LineRopeId a = line_rope_from_slice(sys_of(&f), rec, 0, 2);
+    LineRopeId b = line_rope_from_slice(sys_of(&f), rec, 2, 2);
+    LineRopeId kids[2] = {a, b};
+    LineRopeId inner = line_rope_inner_create(sys_of(&f), 2, kids, 2, 4, 4);
+    segment_line_rope_inner_set_height(body_of(&f, inner.v), 9);
+    char err[80];
+    EXPECT_FALSE(line_rope_check(sys_of(&f), inner, err, 80));
+    EXPECT_STREQ(err, "height");
     drop(&f);
 }
 
