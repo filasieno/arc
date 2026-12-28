@@ -32,14 +32,14 @@ constexpr U32 kLineVecLeafBody2 = 40u;
 constexpr U32 kLineVecLeafBody4 = 72u;
 constexpr U32 kLineVecLeafBody8 = 136u;
 constexpr U32 kLineVecLeafBody16 = 264u;
-constexpr U32 kLineVecInnerBody2 = 32u;
-constexpr U32 kLineVecInnerBody4 = 40u;
-constexpr U32 kLineVecInnerBody8 = 56u;
-constexpr U32 kLineVecInnerBody16 = 88u;
+constexpr U32 kLineVecInnerBody2 = 40u;
+constexpr U32 kLineVecInnerBody4 = 56u;
+constexpr U32 kLineVecInnerBody8 = 88u;
+constexpr U32 kLineVecInnerBody16 = 152u;
 constexpr U32 kLineRopeLeafBody1 = 32u;
 constexpr U32 kLineRopeLeafBody2 = 56u;
 constexpr U32 kLineRopeLeafBody3 = 80u;
-constexpr U32 kLineRopeInnerBody2 = 28u;
-constexpr U32 kLineRopeInnerBody3 = 32u;
+constexpr U32 kLineRopeInnerBody2 = 36u;
+constexpr U32 kLineRopeInnerBody3 = 44u;
 
 }

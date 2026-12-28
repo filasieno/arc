@@ -1074,6 +1074,38 @@ TEST(LineRope, BuildTwentyEightSlicesRebalancesLeftoverParent) {
     drop(&f);
 }
 
+TEST(LineLink, StaleRopeGenerationFailsCheck) {
+    Fixture f = fresh();
+    TextRecId rec = rec_with(f.state, "abcd");
+    LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 4);
+    ASSERT_NE(rope.v, 0u);
+    ASSERT_NE(rope.gen, 0u);
+    LineLink link = line_link_make(LineEolNone, rope, 4, 4);
+    LineLink links[2] = {link, line_link_empty(LineEolNone)};
+    LineVecId leaf = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    ASSERT_NE(leaf.v, 0u);
+    ASSERT_TRUE(line_rope_leaf_delete(sys_of(&f), rope));
+    char err[80];
+    EXPECT_FALSE(line_vec_check(sys_of(&f), leaf, true, err, 80));
+    EXPECT_STREQ(err, "link gen");
+    drop(&f);
+}
+
+TEST(LineVecInner, StaleChildGenerationFailsCheck) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId a = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineVecId b = line_vec_leaf_create(sys_of(&f), 2, links, 2);
+    LineVecId kids[2] = {a, b};
+    LineVecId inner = line_vec_inner_create(sys_of(&f), 2, kids, 2, 0, 0, 4);
+    ASSERT_NE(inner.v, 0u);
+    ASSERT_TRUE(line_vec_leaf_delete(sys_of(&f), b));
+    char err[80];
+    EXPECT_FALSE(line_vec_check(sys_of(&f), inner, true, err, 80));
+    EXPECT_STREQ(err, "child gen");
+    drop(&f);
+}
+
 TEST(TextNodeHdlPool, FromSlotReturnsLiveHandle) {
     Fixture f = fresh();
     LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
