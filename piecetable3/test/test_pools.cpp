@@ -1,148 +1,153 @@
 #include "segment_pool.hpp"
+#include "segment_pool_store.hpp"
+#include "segment_record.hpp"
+#include "segment_record_store.hpp"
+#include "line_node.hpp"
 #include "text_node_hdl_pool.hpp"
+#include "piecetable3/text_document_system.hpp"
+#include "text_document_system_store.hpp"
 
 #include <gtest/gtest.h>
 
 using namespace piecetable3;
 
-static void check_pools(SegmentPool* segs, TextNodeHdlPool* hdls) {
+static void check_sys(TextDocumentSystem* sys) {
     char err[80];
     err[0] = 0;
-    EXPECT_TRUE(segment_pool_check(segs, err, 80)) << err;
+    EXPECT_TRUE(segment_check(sys, err, 80)) << err;
     err[0] = 0;
-    EXPECT_TRUE(text_node_hdl_pool_check(hdls, segs, err, 80)) << err;
+    EXPECT_TRUE(text_node_hdl_pool_check(sys, err, 80)) << err;
 }
 
 TEST(SegmentPool, CreateStartsWithOneUsedSegment) {
-    SegmentPool* segs = segment_pool_create();
-    ASSERT_NE(segs, nullptr);
-    EXPECT_EQ(segment_pool_count(segs), 1u);
-    EXPECT_EQ(segment_pool_used_count(segs), 1u);
-    EXPECT_EQ(segment_pool_free_count(segs), 0u);
-    EXPECT_EQ(segment_pool_current(segs).v, 1u);
-    EXPECT_EQ(segment_pool_offset(segs), 64u);
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    EXPECT_EQ(segment_count(&sys), 1u);
+    EXPECT_EQ(segment_used_count(&sys), 1u);
+    EXPECT_EQ(segment_free_count(&sys), 0u);
+    EXPECT_EQ(segment_current(&sys).v, 1u);
+    EXPECT_EQ(segment_first(&sys).v, 1u);
     char err[80];
-    EXPECT_TRUE(segment_pool_check(segs, err, 80)) << err;
-    segment_pool_destroy(segs);
+    EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
+    text_document_system_shutdown(&sys);
 }
 
-TEST(SegmentPool, NodeAllocAdvancesOffsetInsideSegment) {
-    SegmentPool* segs = segment_pool_create();
-    ASSERT_NE(segs, nullptr);
-    SegmentId seg{};
-    U32 off = 0;
-    ASSERT_TRUE(segment_pool_alloc_node(segs, 48, &seg, &off));
-    EXPECT_EQ(seg.v, 1u);
-    EXPECT_EQ(off, 64u);
-    EXPECT_EQ(segment_pool_offset(segs), 112u);
-    char err[80];
-    EXPECT_TRUE(segment_pool_check(segs, err, 80)) << err;
-    segment_pool_destroy(segs);
+TEST(SegmentPool, NodeAllocSplitsWildAndLeavesBodyOffset) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolLf)};
+    LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    EXPECT_EQ(text_node_hdl_segment(sys.hdls, hdl).v, 1u);
+    EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), 68u);
+    check_sys(&sys);
+    text_document_system_shutdown(&sys);
 }
 
 TEST(SegmentPool, FullTailOpensNextTwoMiBSegment) {
-    SegmentPool* segs = segment_pool_create();
-    ASSERT_NE(segs, nullptr);
-    SegmentId seg{};
-    U32 off = 0;
-    U32 room = (2u * 1024u * 1024u) - 64u;
-    ASSERT_TRUE(segment_pool_alloc_node(segs, room - 16u, &seg, &off));
-    ASSERT_TRUE(segment_pool_alloc_node(segs, 48, &seg, &off));
-    EXPECT_EQ(seg.v, 2u);
-    EXPECT_EQ(off, 64u);
-    EXPECT_EQ(segment_pool_count(segs), 2u);
-    char err[80];
-    EXPECT_TRUE(segment_pool_check(segs, err, 80)) << err;
-    segment_pool_destroy(segs);
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[16];
+    for (U32 i = 0; i < 16u; i++) links[i] = line_link_empty(LineEolLf);
+    U32 guard = 0;
+    while (segment_count(&sys) < 2u && guard < 20000u) {
+        LineVecId id = line_vec_leaf_create(&sys, 16, links, 16);
+        ASSERT_NE(id.v, 0u);
+        guard += 1u;
+    }
+    EXPECT_EQ(segment_count(&sys), 2u);
+    EXPECT_EQ(segment_current(&sys).v, 2u);
+    check_sys(&sys);
+    text_document_system_shutdown(&sys);
 }
 
 TEST(SegmentPool, ReleaseMovesSegmentToFreeList) {
-    SegmentPool* segs = segment_pool_create();
-    ASSERT_NE(segs, nullptr);
-    SegmentId seg{};
-    U32 off = 0;
-    U32 room = (2u * 1024u * 1024u) - 64u;
-    ASSERT_TRUE(segment_pool_alloc_node(segs, room, &seg, &off));
-    ASSERT_TRUE(segment_pool_alloc_node(segs, 48, &seg, &off));
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[16];
+    for (U32 i = 0; i < 16u; i++) links[i] = line_link_empty(LineEolLf);
+    U32 guard = 0;
+    while (segment_count(&sys) < 2u && guard < 20000u) {
+        LineVecId id = line_vec_leaf_create(&sys, 16, links, 16);
+        ASSERT_NE(id.v, 0u);
+        guard += 1u;
+    }
     SegmentId first{};
     first.v = 1;
-    ASSERT_TRUE(segment_pool_release(segs, first));
-    EXPECT_EQ(segment_pool_free_count(segs), 1u);
-    EXPECT_EQ(segment_pool_used_count(segs), 1u);
+    ASSERT_TRUE(segment_free(&sys, first));
+    EXPECT_EQ(segment_free_count(&sys), 1u);
+    EXPECT_EQ(segment_used_count(&sys), 1u);
     char err[80];
-    EXPECT_TRUE(segment_pool_check(segs, err, 80)) << err;
-    segment_pool_destroy(segs);
+    EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
+    text_document_system_shutdown(&sys);
 }
 
 TEST(TextNodeHdlPool, CreateKeepsSlotZeroFree) {
-    SegmentPool* segs = segment_pool_create();
-    TextNodeHdlPool* hdls = text_node_hdl_pool_create();
-    ASSERT_NE(segs, nullptr);
-    ASSERT_NE(hdls, nullptr);
-    EXPECT_EQ(text_node_hdl_pool_live_count(hdls), 0u);
-    check_pools(segs, hdls);
-    text_node_hdl_pool_destroy(hdls);
-    segment_pool_destroy(segs);
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    EXPECT_EQ(text_node_hdl_pool_live_count(sys.hdls), 0u);
+    EXPECT_TRUE(text_node_hdl_is_none(text_node_hdl_from_slot(sys.hdls, 0)));
+    check_sys(&sys);
+    text_document_system_shutdown(&sys);
 }
 
-TEST(TextNodeHdlPool, CreateNodeStoresCompressedOffset) {
-    SegmentPool* segs = segment_pool_create();
-    TextNodeHdlPool* hdls = text_node_hdl_pool_create();
-    ASSERT_NE(segs, nullptr);
-    ASSERT_NE(hdls, nullptr);
-    TextNodeHdl hdl = text_node_create(segs, hdls, TextNodeSlice, 48, 1);
-    ASSERT_FALSE(text_node_hdl_is_none(hdl));
-    EXPECT_EQ(text_node_hdl_segment(hdls, hdl).v, 1u);
-    EXPECT_EQ(text_node_hdl_offset(hdls, hdl), 64u);
-    EXPECT_EQ(text_node_hdl_bytes(hdls, hdl), 48u);
-    EXPECT_EQ(text_node_hdl_type(hdls, segs, hdl), TextNodeSlice);
-    EXPECT_EQ(text_node_hdl_color(hdls, hdl), TextNodeWhite);
-    check_pools(segs, hdls);
-    text_node_hdl_pool_destroy(hdls);
-    segment_pool_destroy(segs);
+TEST(TextNodeHdlPool, CreateNodeStoresBodyOffset) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    SliceLink slice{};
+    slice.rec.v = 1;
+    slice.rec.gen = 1;
+    slice.off = 0;
+    slice.size = 1;
+    LineRopeId id = line_rope_leaf_create(&sys, 1, &slice, 1);
+    ASSERT_NE(id.v, 0u);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    EXPECT_EQ(text_node_hdl_segment(sys.hdls, hdl).v, 1u);
+    EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), 68u);
+    EXPECT_EQ(text_node_hdl_bytes(&sys, hdl), kLineRopeLeafBody1 + 8u);
+    EXPECT_EQ(text_node_hdl_kind(&sys, hdl), SegmentRecordLineRopeLeaf1);
+    EXPECT_EQ(text_node_hdl_color(sys.hdls, hdl), TextNodeWhite);
+    check_sys(&sys);
+    text_document_system_shutdown(&sys);
 }
 
 TEST(TextNodeHdlPool, FreeSetsFreeBitAndRejectsStaleHandle) {
-    SegmentPool* segs = segment_pool_create();
-    TextNodeHdlPool* hdls = text_node_hdl_pool_create();
-    ASSERT_NE(segs, nullptr);
-    ASSERT_NE(hdls, nullptr);
-    TextNodeHdl hdl = text_node_create(segs, hdls, TextNodeInline, 48, 1);
-    ASSERT_FALSE(text_node_hdl_is_none(hdl));
-    ASSERT_TRUE(text_node_hdl_free(hdls, hdl));
-    EXPECT_FALSE(text_node_hdl_live(hdls, hdl));
-    check_pools(segs, hdls);
-    text_node_hdl_pool_destroy(hdls);
-    segment_pool_destroy(segs);
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
+    ASSERT_TRUE(line_vec_leaf_delete(&sys, id));
+    EXPECT_FALSE(text_node_hdl_live(sys.hdls, hdl));
+    char err[80];
+    EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
+    text_document_system_shutdown(&sys);
 }
 
 TEST(TextNodeHdlPool, MoveUpdatesSegmentOffsetAndKeepsHandle) {
-    SegmentPool* segs = segment_pool_create();
-    TextNodeHdlPool* hdls = text_node_hdl_pool_create();
-    ASSERT_NE(segs, nullptr);
-    ASSERT_NE(hdls, nullptr);
-    TextNodeHdl hdl = text_node_create(segs, hdls, TextNode2, 80, 1);
-    ASSERT_FALSE(text_node_hdl_is_none(hdl));
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+    TextNodeHdl hdl = segment_record_hdl(&sys, id.v);
     SegmentId seg{};
     seg.v = 1;
-    ASSERT_TRUE(text_node_hdl_move(hdls, hdl, seg, 144));
-    EXPECT_EQ(text_node_hdl_offset(hdls, hdl), 144u);
-    EXPECT_EQ(hdl.v, text_node_hdl_segment(hdls, hdl).v == 1u ? hdl.v : 0u);
-    text_node_hdl_pool_destroy(hdls);
-    segment_pool_destroy(segs);
+    ASSERT_TRUE(text_node_hdl_move(sys.hdls, hdl, seg, 144));
+    EXPECT_EQ(text_node_hdl_offset(sys.hdls, hdl), 144u);
+    EXPECT_EQ(hdl.v, id.v);
+    text_document_system_shutdown(&sys);
 }
 
 TEST(TextNodeHdlPool, HandleArenaGrowsByFourK) {
-    SegmentPool* segs = segment_pool_create();
-    TextNodeHdlPool* hdls = text_node_hdl_pool_create();
-    ASSERT_NE(segs, nullptr);
-    ASSERT_NE(hdls, nullptr);
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
     for (U32 i = 0; i < 400u; i++) {
-        TextNodeHdl hdl = text_node_create(segs, hdls, TextNodeInline, 48, 1);
-        ASSERT_FALSE(text_node_hdl_is_none(hdl));
+        LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+        ASSERT_NE(id.v, 0u);
     }
-    EXPECT_EQ(text_node_hdl_pool_live_count(hdls), 400u);
-    check_pools(segs, hdls);
-    text_node_hdl_pool_destroy(hdls);
-    segment_pool_destroy(segs);
+    EXPECT_EQ(text_node_hdl_pool_live_count(sys.hdls), 400u);
+    check_sys(&sys);
+    text_document_system_shutdown(&sys);
 }

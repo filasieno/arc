@@ -1,6 +1,7 @@
 #include "text_rope.hpp"
 #include "text_rec_store.hpp"
 #include "text_rope_store.hpp"
+#include "segment_record.hpp"
 
 #include <gtest/gtest.h>
 #include <string.h>
@@ -57,7 +58,7 @@ TEST(TextRopeInsert, EmptyRootBecomesOneLeaf) {
     TextRopeId id = text_system_rope_create(&sys);
     ASSERT_TRUE(text_system_rope_insert_leaf(&sys, id, 0, rope_rec(&sys, "A", 1), 0, 1));
     EXPECT_EQ(text_system_rope_leaves(&sys, id), 1u);
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNodeSlice);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeLeaf1);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }
@@ -67,7 +68,7 @@ TEST(TextRopeInsert, LeafRootGrowsToNode2) {
     ASSERT_TRUE(text_document_system_boot(&sys));
     TextRopeId id = rope_from_leaves(&sys, "A");
     ASSERT_TRUE(text_system_rope_insert_leaf(&sys, id, 1, rope_rec(&sys, "B", 1), 0, 1));
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNode2);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeInner2);
     EXPECT_EQ(text_system_rope_leaves(&sys, id), 2u);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
@@ -78,7 +79,7 @@ TEST(TextRopeInsert, Node2AbsorbsThirdChild) {
     ASSERT_TRUE(text_document_system_boot(&sys));
     TextRopeId id = rope_from_leaves(&sys, "AB");
     ASSERT_TRUE(text_system_rope_insert_leaf(&sys, id, 2, rope_rec(&sys, "C", 1), 0, 1));
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNode3);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeInner3);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }
@@ -88,7 +89,7 @@ TEST(TextRopeInsert, Node3SplitsAndRootGrows) {
     ASSERT_TRUE(text_document_system_boot(&sys));
     TextRopeId id = rope_from_leaves(&sys, "ABC");
     ASSERT_TRUE(text_system_rope_insert_leaf(&sys, id, 3, rope_rec(&sys, "D", 1), 0, 1));
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNode2);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeInner2);
     EXPECT_EQ(text_system_rope_height(&sys, id), 2u);
     EXPECT_EQ(text_system_rope_leaves(&sys, id), 4u);
     check_rope(&sys, id);
@@ -194,7 +195,7 @@ TEST(TextRopeDelete, Node3LosesLeftChild) {
     ASSERT_TRUE(text_document_system_boot(&sys));
     TextRopeId id = rope_from_leaves(&sys, "ABC");
     ASSERT_TRUE(text_system_rope_delete_leaf(&sys, id, 0));
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNode2);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeInner2);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }
@@ -204,7 +205,7 @@ TEST(TextRopeDelete, Node3LosesMiddleChild) {
     ASSERT_TRUE(text_document_system_boot(&sys));
     TextRopeId id = rope_from_leaves(&sys, "ABC");
     ASSERT_TRUE(text_system_rope_delete_leaf(&sys, id, 1));
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNode2);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeInner2);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }
@@ -214,7 +215,7 @@ TEST(TextRopeDelete, Node3LosesRightChild) {
     ASSERT_TRUE(text_document_system_boot(&sys));
     TextRopeId id = rope_from_leaves(&sys, "ABC");
     ASSERT_TRUE(text_system_rope_delete_leaf(&sys, id, 2));
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNode2);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeInner2);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }
@@ -315,7 +316,7 @@ TEST(TextRopeDelete, RootShrinksWhenOneChildRemains) {
     TextRopeId id = rope_from_leaves(&sys, "AB");
     ASSERT_TRUE(text_system_rope_delete_leaf(&sys, id, 0));
     EXPECT_EQ(text_system_rope_leaves(&sys, id), 1u);
-    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), TextNodeSlice);
+    EXPECT_EQ(text_rope_kind(&sys, text_system_rope_root(&sys, id)), SegmentRecordLineRopeLeaf1);
     check_rope(&sys, id);
     text_document_system_shutdown(&sys);
 }

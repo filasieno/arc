@@ -1,0 +1,95 @@
+#pragma once
+
+#include "piecetable3/types.hpp"
+
+namespace piecetable3 {
+
+enum SegmentRecord : U8 {
+    SegmentRecordNone = 0,
+    SegmentRecordFree = 1,
+    SegmentRecordWild = 2,
+    SegmentRecordLineVecLeaf2 = 3,
+    SegmentRecordLineVecLeaf4 = 4,
+    SegmentRecordLineVecLeaf8 = 5,
+    SegmentRecordLineVecLeaf16 = 6,
+    SegmentRecordLineVecInner2 = 7,
+    SegmentRecordLineVecInner4 = 8,
+    SegmentRecordLineVecInner8 = 9,
+    SegmentRecordLineVecInner16 = 10,
+    SegmentRecordLineRopeLeaf1 = 11,
+    SegmentRecordLineRopeLeaf2 = 12,
+    SegmentRecordLineRopeLeaf3 = 13,
+    SegmentRecordLineRopeInner2 = 14,
+    SegmentRecordLineRopeInner3 = 15,
+};
+
+enum LineEol : U8 {
+    LineEolNone = 0,
+    LineEolLf = 1,
+    LineEolCr = 2,
+    LineEolCrLf = 3,
+};
+
+struct LineLink {
+    U32 pack;
+    U32 size;
+    U32 units;
+    U32 pad;
+};
+
+struct SliceLink {
+    TextRecId rec;
+    U32 off;
+    U32 size;
+};
+
+LineLink line_link_none();
+LineLink line_link_make(U8 eol, LineRopeId rope, U32 size, U32 units);
+U8 line_link_eol(LineLink link);
+LineRopeId line_link_rope(LineLink link);
+U32 line_link_size(LineLink link);
+U32 line_link_units(LineLink link);
+bool line_link_is_none(LineLink link);
+
+SegmentRecord segment_record_kind(const U8* body);
+U32 segment_record_self(const U8* body);
+U32 segment_record_bytes(const U8* body);
+U32 segment_record_body_bytes(SegmentRecord kind);
+bool segment_record_is_live(SegmentRecord kind);
+
+void free_seg_block_init(U8* body, U32 rec_bytes);
+void free_seg_block_fini(U8* body);
+U32 free_seg_block_bytes(const U8* body);
+void wild_seg_block_init(U8* body, U32 rec_bytes);
+void wild_seg_block_fini(U8* body);
+U32 wild_seg_block_bytes(const U8* body);
+
+LineVecId line_vec_leaf_create(TextDocumentSystem* sys, U8 cap, const LineLink* links, U32 count);
+bool line_vec_leaf_read(TextDocumentSystem* sys, LineVecId id, LineLink* links, U32 cap, U32* count);
+bool line_vec_leaf_delete(TextDocumentSystem* sys, LineVecId id);
+void line_vec_leaf_init(U8* body, U32 self, U8 cap);
+void line_vec_leaf_fini(U8* body);
+
+LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines);
+bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U32 cap, U32* count, U32* size, U32* units, U32* lines);
+bool line_vec_inner_delete(TextDocumentSystem* sys, LineVecId id);
+void line_vec_inner_init(U8* body, U32 self, U8 cap);
+void line_vec_inner_fini(U8* body);
+
+LineRopeId line_rope_leaf_create(TextDocumentSystem* sys, U8 cap, const SliceLink* links, U32 count);
+bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* links, U32 cap, U32* count);
+bool line_rope_leaf_delete(TextDocumentSystem* sys, LineRopeId id);
+void line_rope_leaf_init(U8* body, U32 self, U8 cap);
+void line_rope_leaf_fini(U8* body);
+
+LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 units);
+bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* kids, U32 cap, U32* count, U32* size, U32* units);
+bool line_rope_inner_delete(TextDocumentSystem* sys, LineRopeId id);
+void line_rope_inner_init(U8* body, U32 self, U8 cap);
+void line_rope_inner_fini(U8* body);
+
+U8* segment_record_body(TextDocumentSystem* sys, U32 self);
+TextNodeHdl segment_record_hdl(TextDocumentSystem* sys, U32 self);
+bool segment_live_delete(TextDocumentSystem* sys, U32 self);
+
+}

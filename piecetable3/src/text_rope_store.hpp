@@ -5,6 +5,7 @@
 #include "text_node_hdl_pool.hpp"
 #include "piecetable3/types.hpp"
 #include "text_node_hdl_pool_store.hpp"
+#include "segment_record.hpp"
 
 namespace piecetable3 {
 
@@ -12,7 +13,6 @@ struct TextDocumentSystem;
 
 enum TextLinkKind : U8 {
     TextLinkNone = 0,
-    TextLinkInline = 1,
     TextLinkSlice = 2,
     TextLinkNode2 = 3,
     TextLinkNode3 = 4,
@@ -26,49 +26,6 @@ struct TextLink {
     U32 leaves;
     TextNodeHdl target;
     U32 pad;
-};
-
-struct TextInlineNode {
-    TextNodeHeader header;
-    // end of header
-    U8 eol;
-    U8 len;
-    U16 units;
-    U8 bytes[16];
-    U32 refs;
-    U8 pad[8];
-};
-
-struct TextSliceNode {
-    TextNodeHeader header;
-    // end of header
-    TextRecId rec;
-    U32 start;
-    U32 len;
-    U32 units;
-    U8 eol;
-    U8 flags;
-    U16 pad;
-    U32 refs;
-    U8 pad2[4];
-};
-
-struct RopeNode2 {
-    TextNodeHeader header;
-    // end of header
-    U32 units;
-    U32 pad0;
-    TextLink child[2];
-    U8 pad[56];
-};
-
-struct RopeNode3 {
-    TextNodeHeader header;
-    // end of header
-    U32 units;
-    U32 pad0;
-    TextLink child[3];
-    U8 pad[32];
 };
 
 struct TextRopeRec {
@@ -138,7 +95,6 @@ bool text_rope_table_init(TextRopeTable* table, pe::EcsArena* arena);
 bool text_rope_ver_table_init(TextRopeVerTable* table, pe::EcsArena* arena);
 TextNodeHdl text_rope_hdl_from_v(TextDocumentSystem* sys, U32 v);
 U8* text_rope_node_bytes(TextDocumentSystem* sys, TextNodeHdl hdl);
-TextNodeHeader* text_rope_node_header(TextDocumentSystem* sys, TextNodeHdl hdl);
 U32 text_rope_link_units(TextDocumentSystem* sys, TextLink link);
 U32 text_rope_link_leaves(TextDocumentSystem* sys, TextLink link);
 U32 text_rope_child_count(TextDocumentSystem* sys, TextNodeHdl node);

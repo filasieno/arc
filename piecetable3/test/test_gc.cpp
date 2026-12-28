@@ -3,6 +3,7 @@
 #include "piecetable3/text_document_system.hpp"
 #include "text_document_system_store.hpp"
 #include "segment_pool.hpp"
+#include "segment_record.hpp"
 #include "text_node_hdl_pool.hpp"
 #include "text_node_hdl_pool_store.hpp"
 #include "text_rec_store.hpp"
@@ -109,8 +110,10 @@ TEST(Gc, NullStateIsSafe) {
 TEST(Gc, FreedHandleIsSkippedWhilePaintingWhite) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcd", 4, 0);
-    TextNodeHdl extra = text_node_create(state->text.segs, state->text.hdls, TextNodeInline, 48, 1);
-    ASSERT_TRUE(text_node_hdl_free(state->text.hdls, extra));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId extra = line_vec_leaf_create(&state->text, 2, links, 2);
+    TextNodeHdl extra_hdl = segment_record_hdl(&state->text, extra.v);
+    ASSERT_TRUE(text_node_hdl_free(state->text.hdls, extra_hdl));
     text_system_collect(state);
     EXPECT_TRUE(text_system_has(state, id));
     arc_state_destroy(state);
@@ -120,13 +123,17 @@ TEST(Gc, CompactMovesLiveNodesFromSparseSegment) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcd", 4, 0);
     TextNodeHdl tree = text_system_tree(state, id);
-    while (segment_pool_count(state->text.segs) < 2u) {
-        TextNodeHdl h = text_node_create(state->text.segs, state->text.hdls, TextNodeLeaf16, 512, 1);
-        ASSERT_FALSE(text_node_hdl_is_none(h));
-        ASSERT_TRUE(text_node_hdl_free(state->text.hdls, h));
+    LineLink links[16];
+    for (U32 i = 0; i < 16u; i++) links[i] = line_link_empty(LineEolLf);
+    U32 guard = 0;
+    while (segment_count(&state->text) < 2u && guard < 20000u) {
+        LineVecId h = line_vec_leaf_create(&state->text, 16, links, 16);
+        ASSERT_NE(h.v, 0u);
+        ASSERT_TRUE(line_vec_leaf_delete(&state->text, h));
+        guard += 1u;
     }
-    TextNodeHdl keep = text_node_create(state->text.segs, state->text.hdls, TextNodeLeaf16, 512, 1);
-    ASSERT_FALSE(text_node_hdl_is_none(keep));
+    LineVecId keep = line_vec_leaf_create(&state->text, 16, links, 16);
+    ASSERT_NE(keep.v, 0u);
     text_system_collect(state);
     EXPECT_TRUE(text_node_hdl_live(state->text.hdls, tree));
     char err[80];

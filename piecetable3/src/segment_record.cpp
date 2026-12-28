@@ -1,0 +1,395 @@
+#include "segment_record.hpp"
+#include "segment_record_store.hpp"
+#include "segment_pool.hpp"
+#include "segment_pool_store.hpp"
+#include "text_node_hdl_pool.hpp"
+#include "text_node_hdl_pool_store.hpp"
+#include "text_rec_store.hpp"
+
+#include "pe/mem.hpp"
+
+namespace piecetable3 {
+
+static U32 read_word(const U8* p) {
+    return (U32)p[0] | ((U32)p[1] << 8) | ((U32)p[2] << 16) | ((U32)p[3] << 24);
+}
+
+static void write_word(U8* p, U8 kind, U32 payload) {
+    U32 w = (U32)kind | ((payload & kSelfIdMask) << 8);
+    p[0] = (U8)w;
+    p[1] = (U8)(w >> 8);
+    p[2] = (U8)(w >> 16);
+    p[3] = (U8)(w >> 24);
+}
+
+static void write_live(U8* body, U8 kind, U32 self) {
+    write_word(body - kRecordHeaderBytes, kind, self);
+    U32 body_bytes = segment_record_body_bytes((SegmentRecord)kind);
+    write_word(body + body_bytes, kind, self);
+}
+
+U32 segment_record_body_bytes(SegmentRecord kind) {
+    constexpr U32 body[16] = {
+        0, 0, 0,
+        kLineVecLeafBody2, kLineVecLeafBody4, kLineVecLeafBody8, kLineVecLeafBody16,
+        kLineVecInnerBody2, kLineVecInnerBody4, kLineVecInnerBody8, kLineVecInnerBody16,
+        kLineRopeLeafBody1, kLineRopeLeafBody2, kLineRopeLeafBody3,
+        kLineRopeInnerBody2, kLineRopeInnerBody3,
+    };
+    if ((U8)kind > 15u) return 0;
+    return body[(U8)kind];
+}
+
+bool segment_record_is_live(SegmentRecord kind) {
+    return kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineRopeInner3;
+}
+
+SegmentRecord segment_record_kind(const U8* body) {
+    if (body == nullptr) return SegmentRecordNone;
+    return (SegmentRecord)body[-4];
+}
+
+U32 segment_record_self(const U8* body) {
+    if (body == nullptr) return 0;
+    return read_word(body - kRecordHeaderBytes) >> 8;
+}
+
+U32 segment_record_bytes(const U8* body) {
+    if (body == nullptr) return 0;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind == SegmentRecordFree || kind == SegmentRecordWild) return segment_record_self(body);
+    U32 body_bytes = segment_record_body_bytes(kind);
+    if (body_bytes == 0) return 0;
+    return body_bytes + kRecordOverhead;
+}
+
+LineLink line_link_none() {
+    LineLink link{};
+    return link;
+}
+
+LineLink line_link_make(U8 eol, LineRopeId rope, U32 size, U32 units) {
+    LineLink link{};
+    link.pack = ((U32)eol & 3u) | ((rope.v & kSelfIdMask) << 2);
+    link.size = size;
+    link.units = units;
+    return link;
+}
+
+U8 line_link_eol(LineLink link) {
+    return (U8)(link.pack & 3u);
+}
+
+LineRopeId line_link_rope(LineLink link) {
+    LineRopeId id{};
+    id.v = (link.pack >> 2) & kSelfIdMask;
+    return id;
+}
+
+U32 line_link_size(LineLink link) {
+    return link.size;
+}
+
+U32 line_link_units(LineLink link) {
+    return link.units;
+}
+
+bool line_link_is_none(LineLink link) {
+    return link.pack == 0 && link.size == 0 && link.units == 0 && link.pad == 0;
+}
+
+void free_seg_block_init(U8* body, U32 rec_bytes) {
+    if (body == nullptr || rec_bytes < kMinRecordBytes) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordFree, rec_bytes);
+    write_word(body - kRecordHeaderBytes + rec_bytes - kRecordFooterBytes, SegmentRecordFree, rec_bytes);
+}
+
+void free_seg_block_fini(U8* body) {
+    if (body == nullptr) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordNone, 0);
+}
+
+U32 free_seg_block_bytes(const U8* body) {
+    if (body == nullptr || segment_record_kind(body) != SegmentRecordFree) return 0;
+    return segment_record_self(body);
+}
+
+void wild_seg_block_init(U8* body, U32 rec_bytes) {
+    if (body == nullptr || rec_bytes < kMinRecordBytes) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordWild, rec_bytes);
+    write_word(body - kRecordHeaderBytes + rec_bytes - kRecordFooterBytes, SegmentRecordWild, rec_bytes);
+}
+
+void wild_seg_block_fini(U8* body) {
+    if (body == nullptr) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordNone, 0);
+}
+
+U32 wild_seg_block_bytes(const U8* body) {
+    if (body == nullptr || segment_record_kind(body) != SegmentRecordWild) return 0;
+    return segment_record_self(body);
+}
+
+U8* segment_record_body(TextDocumentSystem* sys, U32 self) {
+    if (sys == nullptr || sys->hdls == nullptr || self == 0) return nullptr;
+    TextNodeHdl hdl = text_node_hdl_from_slot(sys->hdls, self);
+    if (text_node_hdl_is_none(hdl)) return nullptr;
+    return segment_at(sys, text_node_hdl_segment(sys->hdls, hdl), text_node_hdl_offset(sys->hdls, hdl));
+}
+
+TextNodeHdl segment_record_hdl(TextDocumentSystem* sys, U32 self) {
+    if (sys == nullptr || sys->hdls == nullptr) return text_node_hdl_none();
+    return text_node_hdl_from_slot(sys->hdls, self);
+}
+
+static U8 leaf_kind_for_cap(U8 cap, bool rope) {
+    if (rope) {
+        if (cap == 1) return SegmentRecordLineRopeLeaf1;
+        if (cap == 2) return SegmentRecordLineRopeLeaf2;
+        if (cap == 3) return SegmentRecordLineRopeLeaf3;
+        return SegmentRecordNone;
+    }
+    if (cap == 2) return SegmentRecordLineVecLeaf2;
+    if (cap == 4) return SegmentRecordLineVecLeaf4;
+    if (cap == 8) return SegmentRecordLineVecLeaf8;
+    if (cap == 16) return SegmentRecordLineVecLeaf16;
+    return SegmentRecordNone;
+}
+
+static U8 inner_kind_for_cap(U8 cap, bool rope) {
+    if (rope) {
+        if (cap == 2) return SegmentRecordLineRopeInner2;
+        if (cap == 3) return SegmentRecordLineRopeInner3;
+        return SegmentRecordNone;
+    }
+    if (cap == 2) return SegmentRecordLineVecInner2;
+    if (cap == 4) return SegmentRecordLineVecInner4;
+    if (cap == 8) return SegmentRecordLineVecInner8;
+    if (cap == 16) return SegmentRecordLineVecInner16;
+    return SegmentRecordNone;
+}
+
+static U8 cap_of_kind(SegmentRecord kind) {
+    constexpr U8 caps[16] = {0, 0, 0, 2, 4, 8, 16, 2, 4, 8, 16, 1, 2, 3, 2, 3};
+    if ((U8)kind > 15u) return 0;
+    return caps[(U8)kind];
+}
+
+static bool create_live(TextDocumentSystem* sys, U8 kind, U32* self, U8** body) {
+    if (sys == nullptr || kind == SegmentRecordNone) return false;
+    U32 rec_bytes = segment_record_body_bytes((SegmentRecord)kind) + kRecordOverhead;
+    SegmentId seg{};
+    U32 off = 0;
+    if (!segment_alloc_record(sys, rec_bytes, &seg, &off)) return false;
+    TextNodeHdl hdl = text_node_hdl_alloc(sys, seg, off);
+    if (text_node_hdl_is_none(hdl)) {
+        segment_release_record(sys, seg, off);
+        return false;
+    }
+    U8* raw = segment_at(sys, seg, off);
+    if (raw == nullptr) return false;
+    pe::mem_set(raw, 0, segment_record_body_bytes((SegmentRecord)kind));
+    write_live(raw, kind, hdl.v);
+    text_node_hdl_set_stamp(sys->hdls, hdl, 1);
+    *self = hdl.v;
+    *body = raw;
+    return true;
+}
+
+void line_vec_leaf_init(U8* body, U32 self, U8 cap) {
+    U8 kind = leaf_kind_for_cap(cap, false);
+    if (body == nullptr || kind == SegmentRecordNone) return;
+    pe::mem_set(body, 0, segment_record_body_bytes((SegmentRecord)kind));
+    write_live(body, kind, self);
+}
+
+void line_vec_leaf_fini(U8* body) {
+    if (body == nullptr) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordNone, 0);
+}
+
+void line_vec_inner_init(U8* body, U32 self, U8 cap) {
+    U8 kind = inner_kind_for_cap(cap, false);
+    if (body == nullptr || kind == SegmentRecordNone) return;
+    pe::mem_set(body, 0, segment_record_body_bytes((SegmentRecord)kind));
+    write_live(body, kind, self);
+}
+
+void line_vec_inner_fini(U8* body) {
+    if (body == nullptr) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordNone, 0);
+}
+
+void line_rope_leaf_init(U8* body, U32 self, U8 cap) {
+    U8 kind = leaf_kind_for_cap(cap, true);
+    if (body == nullptr || kind == SegmentRecordNone) return;
+    pe::mem_set(body, 0, segment_record_body_bytes((SegmentRecord)kind));
+    write_live(body, kind, self);
+}
+
+void line_rope_leaf_fini(U8* body) {
+    if (body == nullptr) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordNone, 0);
+}
+
+void line_rope_inner_init(U8* body, U32 self, U8 cap) {
+    U8 kind = inner_kind_for_cap(cap, true);
+    if (body == nullptr || kind == SegmentRecordNone) return;
+    pe::mem_set(body, 0, segment_record_body_bytes((SegmentRecord)kind));
+    write_live(body, kind, self);
+}
+
+void line_rope_inner_fini(U8* body) {
+    if (body == nullptr) return;
+    write_word(body - kRecordHeaderBytes, SegmentRecordNone, 0);
+}
+
+LineVecId line_vec_leaf_create(TextDocumentSystem* sys, U8 cap, const LineLink* links, U32 count) {
+    LineVecId none{};
+    U8 kind = leaf_kind_for_cap(cap, false);
+    if (kind == SegmentRecordNone || links == nullptr || count == 0 || count > cap) return none;
+    U32 self = 0;
+    U8* body = nullptr;
+    if (!create_live(sys, kind, &self, &body)) return none;
+    *(U32*)body = count;
+    LineLink* slot = (LineLink*)(body + 4);
+    for (U32 i = 0; i < count; i++) slot[i] = links[i];
+    none.v = self;
+    return none;
+}
+
+bool line_vec_leaf_read(TextDocumentSystem* sys, LineVecId id, LineLink* links, U32 cap, U32* count) {
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr || links == nullptr || count == nullptr) return false;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind < SegmentRecordLineVecLeaf2 || kind > SegmentRecordLineVecLeaf16) return false;
+    U8 got_cap = cap_of_kind(kind);
+    U32 n = *(U32*)body;
+    if (n > got_cap || n > cap) return false;
+    LineLink* slot = (LineLink*)(body + 4);
+    for (U32 i = 0; i < n; i++) links[i] = slot[i];
+    *count = n;
+    return true;
+}
+
+LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines) {
+    LineVecId none{};
+    U8 kind = inner_kind_for_cap(cap, false);
+    if (kind == SegmentRecordNone || kids == nullptr || count == 0 || count > cap) return none;
+    U32 self = 0;
+    U8* body = nullptr;
+    if (!create_live(sys, kind, &self, &body)) return none;
+    ((U32*)body)[0] = count;
+    ((U32*)body)[1] = size;
+    ((U32*)body)[2] = units;
+    ((U32*)body)[3] = lines;
+    U32* slot = (U32*)(body + 16);
+    for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
+    none.v = self;
+    return none;
+}
+
+bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U32 cap, U32* count, U32* size, U32* units, U32* lines) {
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr || kids == nullptr || count == nullptr) return false;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind < SegmentRecordLineVecInner2 || kind > SegmentRecordLineVecInner16) return false;
+    U8 got_cap = cap_of_kind(kind);
+    U32 n = ((U32*)body)[0];
+    if (n > got_cap || n > cap) return false;
+    U32* slot = (U32*)(body + 16);
+    for (U32 i = 0; i < n; i++) kids[i].v = slot[i];
+    *count = n;
+    if (size != nullptr) *size = ((U32*)body)[1];
+    if (units != nullptr) *units = ((U32*)body)[2];
+    if (lines != nullptr) *lines = ((U32*)body)[3];
+    return true;
+}
+
+LineRopeId line_rope_leaf_create(TextDocumentSystem* sys, U8 cap, const SliceLink* links, U32 count) {
+    LineRopeId none{};
+    U8 kind = leaf_kind_for_cap(cap, true);
+    if (kind == SegmentRecordNone || links == nullptr || count == 0 || count > cap) return none;
+    U32 self = 0;
+    U8* body = nullptr;
+    if (!create_live(sys, kind, &self, &body)) return none;
+    *(U32*)body = count;
+    SliceLink* slot = (SliceLink*)(body + 4);
+    for (U32 i = 0; i < count; i++) slot[i] = links[i];
+    none.v = self;
+    return none;
+}
+
+bool line_rope_leaf_read(TextDocumentSystem* sys, LineRopeId id, SliceLink* links, U32 cap, U32* count) {
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr || links == nullptr || count == nullptr) return false;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind < SegmentRecordLineRopeLeaf1 || kind > SegmentRecordLineRopeLeaf3) return false;
+    U8 got_cap = cap_of_kind(kind);
+    U32 n = *(U32*)body;
+    if (n > got_cap || n > cap) return false;
+    SliceLink* slot = (SliceLink*)(body + 4);
+    for (U32 i = 0; i < n; i++) links[i] = slot[i];
+    *count = n;
+    return true;
+}
+
+LineRopeId line_rope_inner_create(TextDocumentSystem* sys, U8 cap, const LineRopeId* kids, U32 count, U32 size, U32 units) {
+    LineRopeId none{};
+    U8 kind = inner_kind_for_cap(cap, true);
+    if (kind == SegmentRecordNone || kids == nullptr || count == 0 || count > cap) return none;
+    U32 self = 0;
+    U8* body = nullptr;
+    if (!create_live(sys, kind, &self, &body)) return none;
+    ((U32*)body)[0] = count;
+    ((U32*)body)[1] = size;
+    ((U32*)body)[2] = units;
+    U32* slot = (U32*)(body + 12);
+    for (U32 i = 0; i < count; i++) slot[i] = kids[i].v;
+    none.v = self;
+    return none;
+}
+
+bool line_rope_inner_read(TextDocumentSystem* sys, LineRopeId id, LineRopeId* kids, U32 cap, U32* count, U32* size, U32* units) {
+    U8* body = segment_record_body(sys, id.v);
+    if (body == nullptr || kids == nullptr || count == nullptr) return false;
+    SegmentRecord kind = segment_record_kind(body);
+    if (kind != SegmentRecordLineRopeInner2 && kind != SegmentRecordLineRopeInner3) return false;
+    U8 got_cap = cap_of_kind(kind);
+    U32 n = ((U32*)body)[0];
+    if (n > got_cap || n > cap) return false;
+    U32* slot = (U32*)(body + 12);
+    for (U32 i = 0; i < n; i++) kids[i].v = slot[i];
+    *count = n;
+    if (size != nullptr) *size = ((U32*)body)[1];
+    if (units != nullptr) *units = ((U32*)body)[2];
+    return true;
+}
+
+bool segment_live_delete(TextDocumentSystem* sys, U32 self) {
+    if (sys == nullptr || sys->hdls == nullptr || self == 0) return false;
+    TextNodeHdl hdl = text_node_hdl_from_slot(sys->hdls, self);
+    if (text_node_hdl_is_none(hdl)) return false;
+    SegmentId seg = text_node_hdl_segment(sys->hdls, hdl);
+    U32 off = text_node_hdl_offset(sys->hdls, hdl);
+    if (!segment_release_record(sys, seg, off)) return false;
+    return text_node_hdl_free(sys->hdls, hdl);
+}
+
+bool line_vec_leaf_delete(TextDocumentSystem* sys, LineVecId id) {
+    return segment_live_delete(sys, id.v);
+}
+
+bool line_vec_inner_delete(TextDocumentSystem* sys, LineVecId id) {
+    return segment_live_delete(sys, id.v);
+}
+
+bool line_rope_leaf_delete(TextDocumentSystem* sys, LineRopeId id) {
+    return segment_live_delete(sys, id.v);
+}
+
+bool line_rope_inner_delete(TextDocumentSystem* sys, LineRopeId id) {
+    return segment_live_delete(sys, id.v);
+}
+
+}
