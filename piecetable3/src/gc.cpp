@@ -152,14 +152,7 @@ static SegmentHeader* seg_header(ArcState* state, U32 id) {
 }
 
 static U32 rec_bytes_from_header(U8* rec) {
-    U8 kind = rec[0];
-    if (kind == SegmentRecordFree || kind == SegmentRecordWild) {
-        U32 w = (U32)rec[0] | ((U32)rec[1] << 8) | ((U32)rec[2] << 16) | ((U32)rec[3] << 24);
-        return w >> 8;
-    }
-    U32 body = segment_record_body_bytes((SegmentRecord)kind);
-    if (body == 0) return 0;
-    return body + kRecordOverhead;
+    return segment_header_bytes(rec);
 }
 
 static U32 sweep_step(ArcState* state, U32 budget) {
@@ -209,7 +202,7 @@ static U32 sweep_step(ArcState* state, U32 budget) {
             state->text.sweep_off = kSegmentBytes;
             continue;
         }
-        U8 kind = rec[0];
+        U8 kind = (U8)segment_header_kind(rec);
         U32 bytes = rec_bytes_from_header(rec);
         U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
         if (bytes < min_bytes) {
@@ -272,7 +265,7 @@ static U32 compact_step(ArcState* state, U32 budget) {
             state->text.compact_off = kSegmentBytes;
             continue;
         }
-        U8 kind = rec[0];
+        U8 kind = (U8)segment_header_kind(rec);
         U32 bytes = rec_bytes_from_header(rec);
         U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
         if (bytes < min_bytes) {

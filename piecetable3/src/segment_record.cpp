@@ -22,6 +22,12 @@ static void write_word(U8* p, U8 kind, U32 payload) {
     p[3] = (U8)(w >> 24);
 }
 
+static U32 free_payload(U32 rec_bytes, bool wild) {
+    U32 payload = rec_bytes & kFreeSizeMask;
+    if (wild) payload |= (kRecordWildBit >> 8);
+    return payload;
+}
+
 static void write_live(U8* body, U8 kind, U32 self) {
     write_word(body - kRecordHeaderBytes, kind, self);
     U32 body_bytes = segment_record_body_bytes((SegmentRecord)kind);
@@ -142,14 +148,42 @@ void segment_line_rope_inner_set_sums(U8* body, U32 size, U32 units) {
     *(U32*)(body + kRopeInnerUnitsOff) = units;
 }
 
+bool segment_header_is_wild(const U8* rec) {
+    if (rec == nullptr) return false;
+    U32 w = read_word(rec);
+    return (U8)(w & 0xffu) == SegmentRecordFree && (w & kRecordWildBit) != 0;
+}
+
+SegmentRecord segment_header_kind(const U8* rec) {
+    if (rec == nullptr) return SegmentRecordNone;
+    if (segment_header_is_wild(rec)) return SegmentRecordWild;
+    return (SegmentRecord)rec[0];
+}
+
+bool segment_record_is_wild(const U8* body) {
+    if (body == nullptr) return false;
+    return segment_header_is_wild(body - kRecordHeaderBytes);
+}
+
 SegmentRecord segment_record_kind(const U8* body) {
     if (body == nullptr) return SegmentRecordNone;
-    return (SegmentRecord)body[-4];
+    return segment_header_kind(body - kRecordHeaderBytes);
+}
+
+U32 segment_header_bytes(const U8* rec) {
+    if (rec == nullptr) return 0;
+    SegmentRecord kind = segment_header_kind(rec);
+    if (kind == SegmentRecordFree || kind == SegmentRecordWild) return (read_word(rec) >> 8) & kFreeSizeMask;
+    U32 body = segment_record_body_bytes(kind);
+    if (body == 0) return 0;
+    return body + kRecordOverhead;
 }
 
 U32 segment_record_self(const U8* body) {
     if (body == nullptr) return 0;
-    return read_word(body - kRecordHeaderBytes) >> 8;
+    U32 payload = read_word(body - kRecordHeaderBytes) >> 8;
+    if (body[-4] == SegmentRecordFree) return payload & kFreeSizeMask;
+    return payload;
 }
 
 U32 segment_record_bytes(const U8* body) {
@@ -198,8 +232,8 @@ bool line_link_is_none(LineLink link) {
 
 void free_seg_block_init(U8* body, U32 rec_bytes) {
     if (body == nullptr || rec_bytes < kMinRecordBytes) return;
-    write_word(body - kRecordHeaderBytes, SegmentRecordFree, rec_bytes);
-    write_word(body - kRecordHeaderBytes + rec_bytes - kRecordFooterBytes, SegmentRecordFree, rec_bytes);
+    write_word(body - kRecordHeaderBytes, SegmentRecordFree, free_payload(rec_bytes, false));
+    write_word(body - kRecordHeaderBytes + rec_bytes - kRecordFooterBytes, SegmentRecordFree, free_payload(rec_bytes, false));
 }
 
 void free_seg_block_fini(U8* body) {
@@ -214,7 +248,7 @@ U32 free_seg_block_bytes(const U8* body) {
 
 void wild_seg_block_init(U8* body, U32 rec_bytes) {
     if (body == nullptr || rec_bytes < kMinWildBytes) return;
-    write_word(body - kRecordHeaderBytes, SegmentRecordWild, rec_bytes);
+    write_word(body - kRecordHeaderBytes, SegmentRecordFree, free_payload(rec_bytes, true));
 }
 
 void wild_seg_block_fini(U8* body) {

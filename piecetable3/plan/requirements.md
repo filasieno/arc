@@ -194,9 +194,24 @@ Generation 0 is reserved as an invalid id. Slot 0 stays free and is never added 
 
 `TextDocTable` and `TextDocRootTable` each have invariant checks. The checks cover arena geometry, reserved slot 0, live and free record fields, free-list membership, generation, version circles, and used/free counts. A live document version count equals the number of roots in its circle, the document version equals the pointed root version, and walking exactly that many previous roots returns to the current root. A combined check also requires every live root to belong to exactly one document. `TEXTDOC_DEBUG_SLOW` runs the combined check on public entry and exit.
 
+## Segment records
+
+Live records keep a typed `U8` kind. Free blocks and the wild block share `SegmentRecordFree`. The inner/leaf bit in the header distinguishes them: a free block is a leaf with a matching footer, and the wild block is an inner record with a header and no footer. Wild size is never zero. Growth extends the existing wild block.
+
+`LineRopeLeaf1` stays the one-slice line leaf. A line with more slices uses LineRopeLeaf2, LineRopeLeaf3, and LineRope inner nodes.
+
+## LineVec and LineRope
+
+The document line index is a LineVec sumtree. Leaves hold `LineLink`s. Inner nodes store size, UTF-16 units, and line counts. Capacities are 2/4/8/16. Non-root occupancy is at least half of the node capacity. Split, borrow, merge, and span replace walk with an explicit path.
+
+Each non-empty line is a LineRope of `SliceLink`s. Insert and delete on a line rebuild that rope from its slices. Empty lines keep rope id 0.
+
+## Incremental document update
+
+`text_system_change_range` maps the range onto lines, edits the affected line ropes, splices replacement `LineLink`s, and runs LineVec span replace. Unchanged lines keep their rope ids. `text_system_change_full` may still rebuild the document. The empty document stays one empty line with tree 0.
+
 ## Non-goals for this first version
 
 - Replacing the running `textdoc/` server
-- A line tree
 - UTF-8 or UTF-32 position encodings
 - Glyph or grapheme indexes

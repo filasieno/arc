@@ -291,26 +291,90 @@ TEST(Document, MaxLinesIsZeroWhenStateIsNull) {
     EXPECT_EQ(text_system_max_lines(nullptr), 0u);
 }
 
-TEST(Document, OpenRejectsMoreThanFourLines) {
+TEST(Document, OpenAcceptsMoreThanFourLines) {
     ArcState* state = fresh();
-    EXPECT_EQ(text_system_max_lines(state), 4u);
-    EXPECT_TRUE(text_doc_is_none(text_system_open(state, (const U8*)"a\nb\nc\nd\ne", 9, 0)));
-    EXPECT_TRUE(text_doc_is_none(text_system_open(state, (const U8*)"a\nb\nc\nd\n", 8, 0)));
-    TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd", 7, 0);
+    EXPECT_EQ(text_system_max_lines(state), 4096u);
+    TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd\ne", 9, 0);
     ASSERT_FALSE(text_doc_is_none(id));
-    EXPECT_EQ(text_system_line_count(state, id), 4u);
+    EXPECT_EQ(text_system_line_count(state, id), 5u);
+    expect_text(state, id, "a\nb\nc\nd\ne");
     arc_state_destroy(state);
 }
 
-TEST(Document, ChangeRejectsMoreThanFourLines) {
+TEST(Document, OpenBuildsInnerLineVecPastSixteenLines) {
+    ArcState* state = fresh();
+    char text[64];
+    U32 n = 0;
+    for (U32 i = 0; i < 17u; i++) {
+        text[n++] = (char)('a' + (i % 26u));
+        text[n++] = '\n';
+    }
+    TextDocId id = text_system_open(state, (const U8*)text, n, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 18u);
+    TextNodeHdl tree = text_system_tree(state, id);
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    SegmentRecord kind = segment_record_kind(raw);
+    EXPECT_TRUE(kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, QueriesWalkInnerLineVec) {
+    ArcState* state = fresh();
+    char text[80];
+    U32 n = 0;
+    for (U32 i = 0; i < 17u; i++) {
+        text[n++] = 'x';
+        text[n++] = '\n';
+    }
+    TextDocId id = text_system_open(state, (const U8*)text, n, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    EXPECT_EQ(text_system_line_count(state, id), 18u);
+    EXPECT_EQ(text_system_offset_at(state, id, TextPos{16, 0}), 32);
+    TextPos p = text_system_position_at(state, id, 32);
+    EXPECT_EQ(p.line, 16);
+    EXPECT_EQ(p.character, 0);
+    TextRange r = text_system_line_range(state, id, 16);
+    EXPECT_EQ(r.end_char, 1);
+    U8 eol[2];
+    EXPECT_EQ(text_system_eol(state, id, 16, eol, 2), 1u);
+    EXPECT_EQ(eol[0], (U8)'\n');
+    arc_state_destroy(state);
+}
+
+TEST(Document, ChangeRangeEditsAcrossInnerLines) {
+    ArcState* state = fresh();
+    char text[80];
+    U32 n = 0;
+    for (U32 i = 0; i < 17u; i++) {
+        text[n++] = 'a';
+        text[n++] = '\n';
+    }
+    TextDocId id = text_system_open(state, (const U8*)text, n, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    ASSERT_TRUE(text_system_change_range(state, id, TextRange{8, 0, 9, 1}, (const U8*)"Z\n", 2, 1));
+    EXPECT_EQ(text_system_line_count(state, id), 18u);
+    U8 buf[8];
+    EXPECT_EQ(text_system_get_range(state, id, TextRange{8, 0, 8, 1}, buf, 8), 1u);
+    EXPECT_EQ(buf[0], (U8)'Z');
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
+TEST(Document, ChangeRangeInsertsFifthLine) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd", 7, 0);
     ASSERT_FALSE(text_doc_is_none(id));
-    EXPECT_FALSE(text_system_change_full(state, id, (const U8*)"a\nb\nc\nd\ne", 9, 1));
-    expect_text(state, id, "a\nb\nc\nd");
-    EXPECT_EQ(text_system_line_count(state, id), 4u);
-    EXPECT_FALSE(text_system_change_range(state, id, TextRange{3, 1, 3, 1}, (const U8*)"\nx", 2, 2));
-    expect_text(state, id, "a\nb\nc\nd");
+    EXPECT_TRUE(text_system_change_full(state, id, (const U8*)"a\nb\nc\nd\ne", 9, 1));
+    expect_text(state, id, "a\nb\nc\nd\ne");
+    EXPECT_EQ(text_system_line_count(state, id), 5u);
+    EXPECT_TRUE(text_system_change_range(state, id, TextRange{4, 1, 4, 1}, (const U8*)"\nx", 2, 2));
+    expect_text(state, id, "a\nb\nc\nd\ne\nx");
+    EXPECT_EQ(text_system_line_count(state, id), 6u);
     arc_state_destroy(state);
 }
 
@@ -387,7 +451,7 @@ TEST(Messages, IncrementalInsertOnSecondLine) {
     arc_state_destroy(state);
 }
 
-TEST(Messages, IncrementalDeleteKeepsFourLineLimit) {
+TEST(Messages, IncrementalDeleteJoinsLines) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd", 7, 0);
     TextDocumentContentChangeEvent change{};
@@ -406,7 +470,7 @@ TEST(Messages, IncrementalDeleteKeepsFourLineLimit) {
     arc_state_destroy(state);
 }
 
-TEST(Messages, IncrementalChangeRejectsFifthLine) {
+TEST(Messages, IncrementalChangeInsertsFifthLine) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"a\nb\nc\nd", 7, 0);
     TextDocumentContentChangeEvent change{};
@@ -419,9 +483,9 @@ TEST(Messages, IncrementalChangeRejectsFifthLine) {
     did.text_document.version = 1;
     did.changes = &change;
     did.change_count = 1;
-    EXPECT_FALSE(text_system_did_change(state, did));
-    expect_text(state, id, "a\nb\nc\nd");
-    EXPECT_EQ(text_system_line_count(state, id), 4u);
+    EXPECT_TRUE(text_system_did_change(state, did));
+    expect_text(state, id, "a\nb\nc\nd\ne");
+    EXPECT_EQ(text_system_line_count(state, id), 5u);
     arc_state_destroy(state);
 }
 

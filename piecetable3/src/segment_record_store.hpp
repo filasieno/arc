@@ -12,6 +12,8 @@ constexpr U32 kMinRecordBytes = 8u;
 constexpr U32 kMinWildBytes = 4u;
 constexpr U32 kSelfIdMask = 0x00ffffffu;
 constexpr U32 kMaxSelfId = 0x00ffffffu;
+constexpr U32 kRecordWildBit = 0x80000000u;
+constexpr U32 kFreeSizeMask = 0x007fffffu;
 
 constexpr U32 kNodeVersionOff = 0u;
 constexpr U32 kNodeCountOff = 4u;

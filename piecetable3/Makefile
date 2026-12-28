@@ -4,7 +4,7 @@ GTEST_CFLAGS := $(shell pkgconf gtest --cflags 2>/dev/null)
 GTEST_LIBS := $(shell pkgconf gtest --libs 2>/dev/null)
 
 PE_SRCS = ../pe/src/ecs/arena.cpp ../pe/src/mem.cpp
-LIB_SRCS = src/state.cpp src/store.cpp src/text_rec.cpp src/text_doc.cpp src/text_doc_root.cpp src/segment_pool.cpp src/segment_record.cpp src/text_node_hdl_pool.cpp src/line_node.cpp src/document.cpp src/gc.cpp src/messages.cpp src/text_document_system.cpp src/text_rope.cpp $(PE_SRCS)
+LIB_SRCS = src/state.cpp src/store.cpp src/text_rec.cpp src/text_doc.cpp src/text_doc_root.cpp src/segment_pool.cpp src/segment_record.cpp src/text_node_hdl_pool.cpp src/line_node.cpp src/line_vec.cpp src/line_rope.cpp src/document.cpp src/gc.cpp src/messages.cpp src/text_document_system.cpp src/text_rope.cpp $(PE_SRCS)
 LIB_OBJS = $(patsubst src/%.cpp,build/%.o,$(filter src/%.cpp,$(LIB_SRCS))) build/ecs_arena.o build/pe_mem.o
 
 .PHONY: all test coverage harness clean
@@ -60,6 +60,8 @@ coverage:
 	$(CXX) $(COV_FLAGS) -c src/segment_record.cpp -o build/cov/segment_record.o
 	$(CXX) $(COV_FLAGS) -c src/text_node_hdl_pool.cpp -o build/cov/text_node_hdl_pool.o
 	$(CXX) $(COV_FLAGS) -c src/line_node.cpp -o build/cov/line_node.o
+	$(CXX) $(COV_FLAGS) -c src/line_vec.cpp -o build/cov/line_vec.o
+	$(CXX) $(COV_FLAGS) -c src/line_rope.cpp -o build/cov/line_rope.o
 	$(CXX) $(COV_FLAGS) -c src/document.cpp -o build/cov/document.o
 	$(CXX) $(COV_FLAGS) -c src/gc.cpp -o build/cov/gc.o
 	$(CXX) $(COV_FLAGS) -c src/messages.cpp -o build/cov/messages.o
@@ -67,10 +69,10 @@ coverage:
 	$(CXX) $(COV_FLAGS) -c src/text_rope.cpp -o build/cov/text_rope.o
 	$(CXX) $(COV_FLAGS) -c ../pe/src/ecs/arena.cpp -o build/cov/ecs_arena.o
 	$(CXX) $(COV_FLAGS) -c ../pe/src/mem.cpp -o build/cov/pe_mem.o
-	$(CXX) $(COV_FLAGS) $(GTEST_CFLAGS) build/cov/state.o build/cov/store.o build/cov/text_rec.o build/cov/text_doc.o build/cov/text_doc_root.o build/cov/segment_pool.o build/cov/segment_record.o build/cov/text_node_hdl_pool.o build/cov/line_node.o build/cov/document.o build/cov/gc.o build/cov/messages.o build/cov/text_document_system.o build/cov/text_rope.o build/cov/ecs_arena.o build/cov/pe_mem.o $(TEST_SRCS) -o build/cov/test_piecetable3 $(GTEST_LIBS) -lgtest
+	$(CXX) $(COV_FLAGS) $(GTEST_CFLAGS) build/cov/state.o build/cov/store.o build/cov/text_rec.o build/cov/text_doc.o build/cov/text_doc_root.o build/cov/segment_pool.o build/cov/segment_record.o build/cov/text_node_hdl_pool.o build/cov/line_node.o build/cov/line_vec.o build/cov/line_rope.o build/cov/document.o build/cov/gc.o build/cov/messages.o build/cov/text_document_system.o build/cov/text_rope.o build/cov/ecs_arena.o build/cov/pe_mem.o $(TEST_SRCS) -o build/cov/test_piecetable3 $(GTEST_LIBS) -lgtest
 	LLVM_PROFILE_FILE=build/cov/%p.profraw ./build/cov/test_piecetable3
 	llvm-profdata merge -sparse build/cov/*.profraw -o build/cov/test.profdata
-	llvm-cov report build/cov/test_piecetable3 -instr-profile=build/cov/test.profdata src/state.cpp src/store.cpp src/text_rec.cpp src/text_doc.cpp src/text_doc_root.cpp src/segment_pool.cpp src/segment_record.cpp src/text_node_hdl_pool.cpp src/line_node.cpp src/document.cpp src/gc.cpp src/messages.cpp src/text_document_system.cpp src/text_rope.cpp
+	llvm-cov report build/cov/test_piecetable3 -instr-profile=build/cov/test.profdata src/state.cpp src/store.cpp src/text_rec.cpp src/text_doc.cpp src/text_doc_root.cpp src/segment_pool.cpp src/segment_record.cpp src/text_node_hdl_pool.cpp src/line_node.cpp src/line_vec.cpp src/line_rope.cpp src/document.cpp src/gc.cpp src/messages.cpp src/text_document_system.cpp src/text_rope.cpp
 
 clean:
 	rm -rf build
