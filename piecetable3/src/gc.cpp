@@ -35,7 +35,7 @@ static void paint_all_white(ArcState* state) {
 static void grey_push(ArcState* state, TextNodeHdl hdl) {
     TextNodeHeader* header = header_of(state, hdl);
     if (header == nullptr) return;
-    header->gc_next = state->text.grey_head;
+    text_node_header_set_gc_next(header, state->text.grey_head);
     state->text.grey_head = hdl.v;
     text_node_hdl_set_color(state->text.hdls, hdl, TextNodeGrey);
 }
@@ -45,8 +45,8 @@ static TextNodeHdl grey_pop(ArcState* state) {
     if (state->text.grey_head == 0) return none;
     TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, state->text.grey_head);
     TextNodeHeader* header = header_of(state, hdl);
-    state->text.grey_head = header == nullptr ? 0 : header->gc_next;
-    if (header != nullptr) header->gc_next = 0;
+    state->text.grey_head = header == nullptr ? 0 : text_node_header_gc_next(header);
+    if (header != nullptr) text_node_header_set_gc_next(header, 0);
     return hdl;
 }
 
@@ -66,7 +66,7 @@ static void scan_node(ArcState* state, TextNodeHdl hdl) {
     TextNodeHeader* header = header_of(state, hdl);
     if (header == nullptr) return;
     U8* raw = (U8*)header;
-    TextNodeType type = (TextNodeType)header->type;
+    TextNodeType type = (TextNodeType)text_node_header_type(header);
     if (type == TextNodeSlice || type == TextNodeInline || type == TextNodeRecord) return;
     if (type == TextNode2 || type == TextNode3) {
         TextLeafNode* node = (TextLeafNode*)raw;
@@ -75,9 +75,9 @@ static void scan_node(ArcState* state, TextNodeHdl hdl) {
         return;
     }
     if (type == TextNodeLeaf4 || type == TextNodeLeaf8 || type == TextNodeLeaf16 || type == TextNodeInner4 || type == TextNodeInner8 || type == TextNodeInner16) {
-        LineLink* links = (LineLink*)(raw + 32);
-        U8 count = raw[17];
-        U8 cls = raw[16];
+        LineLink* links = (LineLink*)(raw + 28);
+        U8 count = raw[13];
+        U8 cls = raw[12];
         for (U8 i = 0; i < count && i < cls; i++) shade_link(state, links[i]);
     }
 }
@@ -204,9 +204,9 @@ static U32 sweep_step(ArcState* state, U32 budget) {
             continue;
         }
         TextNodeHeader* node = (TextNodeHeader*)raw;
-        U32 bytes = node->bytes;
+        U32 bytes = text_node_header_bytes(node);
         if (bytes < 16u) bytes = 16u;
-        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, node->self);
+        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, text_node_header_self(node));
         if (!text_node_hdl_is_none(hdl) && text_node_hdl_color(state->text.hdls, hdl) == TextNodeBlack) {
             header->live_bytes += bytes;
             header->live_nodes += 1u;
@@ -259,8 +259,8 @@ static U32 compact_step(ArcState* state, U32 budget) {
             continue;
         }
         TextNodeHeader* node = (TextNodeHeader*)raw;
-        U32 bytes = node->bytes < 16u ? 16u : node->bytes;
-        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, node->self);
+        U32 bytes = text_node_header_bytes(node) < 16u ? 16u : text_node_header_bytes(node);
+        TextNodeHdl hdl = text_node_hdl_from_slot(state->text.hdls, text_node_header_self(node));
         state->text.compact_off += bytes;
         if (text_node_hdl_is_none(hdl)) {
             budget -= 1u;

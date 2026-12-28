@@ -22,21 +22,11 @@ static void err_set(char* err, U32 err_cap, const char* msg) {
 }
 
 static U32 hdl_size_class(U32 bytes) {
-    if (bytes == 48u) return 1u;
-    if (bytes == 80u) return 2u;
-    if (bytes == 128u) return 3u;
-    if (bytes == 256u) return 4u;
-    if (bytes == 512u) return 5u;
-    return 0u;
+    return text_node_size_class(bytes);
 }
 
 static U32 hdl_size_bytes(U32 size_class) {
-    if (size_class == 1u) return 48u;
-    if (size_class == 2u) return 80u;
-    if (size_class == 3u) return 128u;
-    if (size_class == 4u) return 256u;
-    if (size_class == 5u) return 512u;
-    return 0u;
+    return text_node_size_bytes(size_class);
 }
 
 static U32 hdl_pack(U32 off, TextNodeColor color, U32 size_class, bool free) {
@@ -107,6 +97,7 @@ TextNodeHdl text_node_hdl_alloc(TextNodeHdlPool* pool, SegmentId seg, U32 off, T
         index = pool->free_head;
         pool->free_head = hdl_slots(pool)[index].segment;
     } else {
+        if (pool->slot_count > kNodeHeaderSlotMax) return out;
         if (!hdl_grow(pool, pool->slot_count + 1u)) return out;
         index = pool->slot_count;
         pool->slot_count += 1u;
@@ -172,7 +163,7 @@ TextNodeType text_node_hdl_type(TextNodeHdlPool* pool, SegmentPool* segs, TextNo
     seg.v = slot->segment;
     U8* node = segment_pool_at(segs, seg, slot->pack & kHdlOffMask);
     if (node == nullptr) return TextNodeNone;
-    return (TextNodeType)node[0];
+    return text_node_header_type((TextNodeHeader*)node);
 }
 
 U32 text_node_hdl_bytes(TextNodeHdlPool* pool, TextNodeHdl hdl) {
@@ -223,11 +214,12 @@ TextNodeHdl text_node_create(SegmentPool* segs, TextNodeHdlPool* pool, TextNodeT
     if (node == nullptr) return none;
     pe::mem_set(node, 0, bytes);
     TextNodeHeader* header = (TextNodeHeader*)node;
-    header->type = (U8)type;
-    header->bytes = (U16)bytes;
+    header->pack = 0;
     header->version = version;
-    header->gc_next = 0;
-    header->self = hdl.v;
+    header->link = 0;
+    text_node_header_set_type(header, (U32)type);
+    text_node_header_set_bytes(header, bytes);
+    text_node_header_set_self(header, hdl.v);
     return hdl;
 }
 
@@ -277,7 +269,7 @@ bool text_node_hdl_pool_check(TextNodeHdlPool* pool, SegmentPool* segs, char* er
             return false;
         }
         TextNodeHeader* header = (TextNodeHeader*)node;
-        if (header->bytes != bytes || header->self != i) {
+        if (text_node_header_bytes(header) != bytes || text_node_header_self(header) != i) {
             err_set(err, err_cap, "node header");
             return false;
         }

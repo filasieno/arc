@@ -160,8 +160,8 @@ static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, con
         bool reused = false;
         if (old != nullptr && old->tree != 0) {
             U8* raw = node_raw(state, old->tree);
-            if (raw != nullptr && lines < raw[17]) {
-                LineLink* old_links = (LineLink*)(raw + 32);
+            if (raw != nullptr && lines < raw[13]) {
+                LineLink* old_links = (LineLink*)(raw + 28);
                 if (line_matches(state, old_links[lines], text, (U32)start, len, eol)) {
                     links[lines] = old_links[lines];
                     reused = true;
@@ -231,7 +231,7 @@ static void emit_slice(ArcState* state, U8* raw, U8* out, U64 cap, U64* n) {
 static void emit_rope(ArcState* state, U32 slot, U8* out, U64 cap, U64* n) {
     U8* raw = node_raw(state, slot);
     if (raw == nullptr) return;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (type == TextNodeInline) {
         TextInline* inl = (TextInline*)raw;
         append_bytes(out, cap, n, inl->bytes, inl->len);
@@ -261,8 +261,8 @@ static U64 emit_tree(ArcState* state, TextDocRoot* root, U8* out, U64 cap) {
     if (root->tree == 0) return 0;
     U8* raw = node_raw(state, root->tree);
     if (raw == nullptr) return 0;
-    LineLink* links = (LineLink*)(raw + 32);
-    U8 count = raw[17];
+    LineLink* links = (LineLink*)(raw + 28);
+    U8 count = raw[13];
     for (U8 i = 0; i < count; i++) emit_line(state, links[i], out, cap, &n, true);
     return n;
 }
@@ -324,8 +324,8 @@ static I64 offset_of(ArcState* state, TextDocRoot* root, TextPos pos) {
     if (root == nullptr || root->tree == 0) return 0;
     U8* raw = node_raw(state, root->tree);
     if (raw == nullptr) return 0;
-    LineLink* links = (LineLink*)(raw + 32);
-    U8 count = raw[17];
+    LineLink* links = (LineLink*)(raw + 28);
+    U8 count = raw[13];
     if (pos.line < 0) return 0;
     if (count == 0 || pos.line >= count) {
         I64 total = 0;
@@ -506,8 +506,8 @@ TextPos text_system_position_at(ArcState* state, TextDocId id, I64 offset) {
     if (offset < 0) offset = 0;
     U8* raw = node_raw(state, root->tree);
     if (raw == nullptr) return pos;
-    LineLink* links = (LineLink*)(raw + 32);
-    U8 count = raw[17];
+    LineLink* links = (LineLink*)(raw + 28);
+    U8 count = raw[13];
     I64 left = offset;
     for (U8 i = 0; i < count; i++) {
         U32 content = links[i].units - line_eol_units(links[i].eol);
@@ -538,8 +538,8 @@ TextRange text_system_line_range(ArcState* state, TextDocId id, I64 line) {
     if (root == nullptr || root->tree == 0) return range;
     U8* raw = node_raw(state, root->tree);
     if (raw == nullptr) return range;
-    LineLink* links = (LineLink*)(raw + 32);
-    U8 count = raw[17];
+    LineLink* links = (LineLink*)(raw + 28);
+    U8 count = raw[13];
     if (line < 0) line = 0;
     if (count == 0) return range;
     if (line >= count) line = count - 1;
@@ -555,8 +555,8 @@ U32 text_system_eol(ArcState* state, TextDocId id, I64 line, U8* out, U32 cap) {
     if (root == nullptr || root->tree == 0 || out == nullptr) return 0;
     U8* raw = node_raw(state, root->tree);
     if (raw == nullptr) return 0;
-    LineLink* links = (LineLink*)(raw + 32);
-    U8 count = raw[17];
+    LineLink* links = (LineLink*)(raw + 28);
+    U8 count = raw[13];
     if (line < 0 || line >= count) return 0;
     U8 eol = links[line].eol;
     if (eol == LineEolLf && cap >= 1) {

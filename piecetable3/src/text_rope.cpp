@@ -247,7 +247,7 @@ static U32 live_child_count(U8* bytes, U8 type) {
 
 static U32 leaf_len(TextDocumentSystem* sys, U8* bytes, TextNodeHeader* header) {
     (void)sys;
-    if (header->type == TextNodeSlice) return ((TextSliceNode*)bytes)->len;
+    if (text_node_header_type(header) == TextNodeSlice) return ((TextSliceNode*)bytes)->len;
     return 0;
 }
 
@@ -255,9 +255,9 @@ static U32 node_units_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
     U8* bytes = text_rope_node_bytes(sys, hdl);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
     if (header == nullptr) return 0;
-    if (is_leaf_type(header->type)) return leaf_len(sys, bytes, header);
-    if (header->type == TextNode2) return ((RopeNode2*)bytes)->units;
-    if (header->type == TextNode3) return ((RopeNode3*)bytes)->units;
+    if (is_leaf_type(text_node_header_type(header))) return leaf_len(sys, bytes, header);
+    if (text_node_header_type(header) == TextNode2) return ((RopeNode2*)bytes)->units;
+    if (text_node_header_type(header) == TextNode3) return ((RopeNode3*)bytes)->units;
     return 0;
 }
 
@@ -265,9 +265,9 @@ static U32 node_leaves_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
     U8* bytes = text_rope_node_bytes(sys, hdl);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
     if (header == nullptr) return 0;
-    if (is_leaf_type(header->type)) return 1;
-    U32 count = live_child_count(bytes, header->type);
-    TextLink* links = internal_links_of(bytes, header->type);
+    if (is_leaf_type(text_node_header_type(header))) return 1;
+    U32 count = live_child_count(bytes, text_node_header_type(header));
+    TextLink* links = internal_links_of(bytes, text_node_header_type(header));
     U32 leaves = 0;
     for (U32 i = 0; i < count; i++) leaves += links[i].leaves;
     return leaves;
@@ -280,21 +280,21 @@ static U32 node_height_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
     U8* bytes = text_rope_node_bytes(sys, hdl);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
     if (header == nullptr) return 0;
-    if (is_leaf_type(header->type)) return 0;
+    if (is_leaf_type(text_node_header_type(header))) return 0;
     stack[sp++] = FramePath{hdl, 1};
     while (sp > 0) {
         FramePath frame = stack[--sp];
         U8* node = text_rope_node_bytes(sys, frame.node);
         TextNodeHeader* node_header = (TextNodeHeader*)node;
-        if (node_header == nullptr || !is_internal_type(node_header->type)) continue;
+        if (node_header == nullptr || !is_internal_type(text_node_header_type(node_header))) continue;
         if (frame.child > kFramePathMax) return height;
         if (frame.child > height) height = frame.child;
-        U32 count = live_child_count(node, node_header->type);
-        TextLink* links = internal_links_of(node, node_header->type);
+        U32 count = live_child_count(node, text_node_header_type(node_header));
+        TextLink* links = internal_links_of(node, text_node_header_type(node_header));
         for (U32 i = 0; i < count; i++) {
             U8* child = text_rope_node_bytes(sys, links[i].target);
             TextNodeHeader* child_header = (TextNodeHeader*)child;
-            if (child_header == nullptr || is_leaf_type(child_header->type)) continue;
+            if (child_header == nullptr || is_leaf_type(text_node_header_type(child_header))) continue;
             if (sp >= kFramePathMax) return height;
             stack[sp++] = FramePath{links[i].target, frame.child + 1u};
         }
@@ -313,33 +313,33 @@ U32 text_rope_link_leaves(TextDocumentSystem* sys, TextLink link) {
 
 U8 text_rope_kind(TextDocumentSystem* sys, TextNodeHdl node) {
     TextNodeHeader* header = text_rope_node_header(sys, node);
-    return header == nullptr ? 0 : header->type;
+    return header == nullptr ? 0 : text_node_header_type(header);
 }
 
 U32 text_rope_child_count(TextDocumentSystem* sys, TextNodeHdl node) {
     TextNodeHeader* header = text_rope_node_header(sys, node);
     if (header == nullptr) return 0;
     U8* bytes = text_rope_node_bytes(sys, node);
-    return live_child_count(bytes, header->type);
+    return live_child_count(bytes, text_node_header_type(header));
 }
 
 TextNodeHdl text_rope_child(TextDocumentSystem* sys, TextNodeHdl node, U32 index) {
     TextNodeHdl none{};
     U8* bytes = text_rope_node_bytes(sys, node);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
-    if (header == nullptr || !is_internal_type(header->type)) return none;
-    U32 count = live_child_count(bytes, header->type);
+    if (header == nullptr || !is_internal_type(text_node_header_type(header))) return none;
+    U32 count = live_child_count(bytes, text_node_header_type(header));
     if (index >= count) return none;
-    return internal_links_of(bytes, header->type)[index].target;
+    return internal_links_of(bytes, text_node_header_type(header))[index].target;
 }
 
 static TextLink make_link(TextDocumentSystem* sys, TextNodeHdl hdl) {
     TextLink link{};
     TextNodeHeader* header = text_rope_node_header(sys, hdl);
     if (header == nullptr) return link;
-    if (header->type == TextNodeSlice) link.kind = TextLinkSlice;
-    else if (header->type == TextNode2) link.kind = TextLinkNode2;
-    else if (header->type == TextNode3) link.kind = TextLinkNode3;
+    if (text_node_header_type(header) == TextNodeSlice) link.kind = TextLinkSlice;
+    else if (text_node_header_type(header) == TextNode2) link.kind = TextLinkNode2;
+    else if (text_node_header_type(header) == TextNode3) link.kind = TextLinkNode3;
     link.units = node_units_of(sys, hdl);
     link.leaves = node_leaves_of(sys, hdl);
     link.target = hdl;
@@ -374,15 +374,15 @@ static TextNodeHdl copy_node(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
     U8* old = text_rope_node_bytes(sys, src);
     TextNodeHeader* header = (TextNodeHeader*)old;
     if (header == nullptr) return none;
-    TextNodeHdl hdl = text_node_create(sys->segs, sys->hdls, (TextNodeType)header->type, header->bytes, node_stamp(rec));
+    TextNodeHdl hdl = text_node_create(sys->segs, sys->hdls, (TextNodeType)text_node_header_type(header), text_node_header_bytes(header), node_stamp(rec));
     if (text_node_hdl_is_none(hdl)) return none;
     U8* dst = text_rope_node_bytes(sys, hdl);
     if (dst == nullptr) return none;
-    pe::mem_copy(dst, old, header->bytes);
+    pe::mem_copy(dst, old, text_node_header_bytes(header));
     TextNodeHeader* out = (TextNodeHeader*)dst;
     out->version = node_stamp(rec);
-    out->self = hdl.v;
-    out->gc_next = 0;
+    text_node_header_set_self(out, hdl.v);
+    text_node_header_set_gc_next(out, 0);
     return hdl;
 }
 
@@ -413,7 +413,7 @@ static TextNodeHdl make_internal(TextDocumentSystem* sys, TextRopeRec* rec, Text
     }
     if (type == TextNode2) ((RopeNode2*)bytes)->units = units;
     else ((RopeNode3*)bytes)->units = units;
-    header->type = (U8)type;
+    text_node_header_set_type(header, (U32)type);
     return hdl;
 }
 
@@ -423,16 +423,16 @@ static bool rewrite_internal(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
     TextNodeHeader* header = (TextNodeHeader*)bytes;
     if (header == nullptr) return false;
     if (count != 2 && count != 3) return false;
-    header->type = count == 2 ? (U8)TextNode2 : (U8)TextNode3;
-    header->bytes = 128;
-    TextLink* links = internal_links_of(bytes, header->type);
+    text_node_header_set_type(header, count == 2 ? (U32)TextNode2 : (U32)TextNode3);
+    text_node_header_set_bytes(header, 128);
+    TextLink* links = internal_links_of(bytes, text_node_header_type(header));
     U32 units = 0;
     pe::mem_set(links, 0, sizeof(TextLink) * 3u);
     for (U32 i = 0; i < count; i++) {
         links[i] = make_link(sys, kids[i]);
         units += links[i].units;
     }
-    if (header->type == TextNode2) ((RopeNode2*)bytes)->units = units;
+    if (text_node_header_type(header) == TextNode2) ((RopeNode2*)bytes)->units = units;
     else ((RopeNode3*)bytes)->units = units;
     return true;
 }
@@ -450,14 +450,14 @@ static bool descend_leaf(TextDocumentSystem* sys, TextNodeHdl root, U32 leaf_ind
     while (true) {
         TextNodeHeader* header = text_rope_node_header(sys, cur);
         if (header == nullptr) return false;
-        if (is_leaf_type(header->type)) {
+        if (is_leaf_type(text_node_header_type(header))) {
             *leaf = cur;
             return remain == 0;
         }
-        if (!is_internal_type(header->type) || path->depth >= kFramePathMax) return false;
+        if (!is_internal_type(text_node_header_type(header)) || path->depth >= kFramePathMax) return false;
         U8* bytes = text_rope_node_bytes(sys, cur);
-        U32 count = live_child_count(bytes, header->type);
-        TextLink* links = internal_links_of(bytes, header->type);
+        U32 count = live_child_count(bytes, text_node_header_type(header));
+        TextLink* links = internal_links_of(bytes, text_node_header_type(header));
         U32 child = count;
         for (U32 i = 0; i < count; i++) {
             if (remain < links[i].leaves) {
@@ -485,7 +485,7 @@ static bool path_make_writable(TextDocumentSystem* sys, TextRopeRec* rec, TextRo
         else {
             U8* bytes = text_rope_node_bytes(sys, parent);
             TextNodeHeader* header = (TextNodeHeader*)bytes;
-            TextLink* links = internal_links_of(bytes, header->type);
+            TextLink* links = internal_links_of(bytes, text_node_header_type(header));
             links[path->frames[i - 1u].child] = make_link(sys, node);
         }
         parent = node;
@@ -499,16 +499,16 @@ static void refresh_path(TextDocumentSystem* sys, TextRopePath* path) {
         TextNodeHdl node = path->frames[i].node;
         U8* bytes = text_rope_node_bytes(sys, node);
         TextNodeHeader* header = (TextNodeHeader*)bytes;
-        if (header == nullptr || !is_internal_type(header->type)) continue;
-        U32 count = live_child_count(bytes, header->type);
-        TextLink* links = internal_links_of(bytes, header->type);
+        if (header == nullptr || !is_internal_type(text_node_header_type(header))) continue;
+        U32 count = live_child_count(bytes, text_node_header_type(header));
+        TextLink* links = internal_links_of(bytes, text_node_header_type(header));
         U32 units = 0;
         for (U32 c = 0; c < count; c++) {
             TextNodeHdl child = links[c].target;
             links[c] = make_link(sys, child);
             units += links[c].units;
         }
-        if (header->type == TextNode2) ((RopeNode2*)bytes)->units = units;
+        if (text_node_header_type(header) == TextNode2) ((RopeNode2*)bytes)->units = units;
         else ((RopeNode3*)bytes)->units = units;
     }
 }
@@ -539,12 +539,12 @@ static bool insert_child_up(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
         TextNodeHdl parent = path->frames[depth - 2u].node;
         U8* pbytes = text_rope_node_bytes(sys, parent);
         TextNodeHeader* pheader = (TextNodeHeader*)pbytes;
-        internal_links_of(pbytes, pheader->type)[path->frames[depth - 2u].child] = make_link(sys, node);
+        internal_links_of(pbytes, text_node_header_type(pheader))[path->frames[depth - 2u].child] = make_link(sys, node);
     }
     U8* bytes = text_rope_node_bytes(sys, node);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
-    U32 count = live_child_count(bytes, header->type);
-    TextLink* links = internal_links_of(bytes, header->type);
+    U32 count = live_child_count(bytes, text_node_header_type(header));
+    TextLink* links = internal_links_of(bytes, text_node_header_type(header));
     TextNodeHdl kids[4];
     U32 n = 0;
     for (U32 i = 0; i < count; i++) {
@@ -560,7 +560,7 @@ static bool insert_child_up(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
             TextNodeHdl parent = path->frames[depth - 2u].node;
             U8* pbytes = text_rope_node_bytes(sys, parent);
             TextNodeHeader* pheader = (TextNodeHeader*)pbytes;
-            internal_links_of(pbytes, pheader->type)[path->frames[depth - 2u].child] = make_link(sys, node);
+            internal_links_of(pbytes, text_node_header_type(pheader))[path->frames[depth - 2u].child] = make_link(sys, node);
         }
         refresh_path(sys, path);
         return true;
@@ -582,7 +582,7 @@ static bool insert_child_up(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
     TextNodeHdl parent = path->frames[depth - 2u].node;
     U8* pbytes = text_rope_node_bytes(sys, parent);
     TextNodeHeader* pheader = (TextNodeHeader*)pbytes;
-    internal_links_of(pbytes, pheader->type)[path->frames[depth - 2u].child] = make_link(sys, left);
+    internal_links_of(pbytes, text_node_header_type(pheader))[path->frames[depth - 2u].child] = make_link(sys, left);
     extra = right;
     at = path->frames[depth - 2u].child + 1u;
     depth -= 1u;
@@ -602,7 +602,7 @@ static bool rope_insert_leaf_hdl(TextDocumentSystem* sys, TextRopeRec* rec, U32 
     TextNodeHdl root = rec->root;
     TextNodeHeader* header = text_rope_node_header(sys, root);
     if (header == nullptr) return false;
-    if (is_leaf_type(header->type)) {
+    if (is_leaf_type(text_node_header_type(header))) {
         TextNodeHdl kids[2];
         if (leaf_index == 0) {
             kids[0] = leaf;
@@ -639,9 +639,9 @@ static bool repair_underfull(TextDocumentSystem* sys, TextRopeRec* rec, TextRope
         if (text_node_hdl_is_none(rec->root)) return true;
         TextNodeHdl live_root = rec->root;
         TextNodeHeader* root_header = text_rope_node_header(sys, live_root);
-        if (root_header != nullptr && is_internal_type(root_header->type)) {
+        if (root_header != nullptr && is_internal_type(text_node_header_type(root_header))) {
             U8* root_bytes = text_rope_node_bytes(sys, live_root);
-            if (live_child_count(root_bytes, root_header->type) == 1) {
+            if (live_child_count(root_bytes, text_node_header_type(root_header)) == 1) {
                 TextNodeHdl only = text_rope_child(sys, live_root, 0);
                 rec->root = only;
                 free_hdl(sys, rec, live_root);
@@ -649,7 +649,7 @@ static bool repair_underfull(TextDocumentSystem* sys, TextRopeRec* rec, TextRope
                 if (depth > 1) depth -= 1u;
                 continue;
             }
-            if (live_child_count(root_bytes, root_header->type) == 0) {
+            if (live_child_count(root_bytes, text_node_header_type(root_header)) == 0) {
                 rec->root = text_node_hdl_none();
                 rec->units = 0;
                 free_hdl(sys, rec, live_root);
@@ -665,11 +665,11 @@ static bool repair_underfull(TextDocumentSystem* sys, TextRopeRec* rec, TextRope
         }
         U8* bytes = text_rope_node_bytes(sys, node);
         TextNodeHeader* header = (TextNodeHeader*)bytes;
-        if (is_leaf_type(header->type)) {
+        if (is_leaf_type(text_node_header_type(header))) {
             depth -= 1u;
             continue;
         }
-        U32 count = live_child_count(bytes, header->type);
+        U32 count = live_child_count(bytes, text_node_header_type(header));
         if (count >= 2) {
             depth -= 1u;
             continue;
@@ -688,8 +688,8 @@ static bool repair_underfull(TextDocumentSystem* sys, TextRopeRec* rec, TextRope
             if (parent_i == 0) rec->root = parent;
             U8* pbytes = text_rope_node_bytes(sys, parent);
             TextNodeHeader* pheader = (TextNodeHeader*)pbytes;
-            U32 pcount = live_child_count(pbytes, pheader->type);
-            TextLink* plinks = internal_links_of(pbytes, pheader->type);
+            U32 pcount = live_child_count(pbytes, text_node_header_type(pheader));
+            TextLink* plinks = internal_links_of(pbytes, text_node_header_type(pheader));
             U32 child = path->frames[parent_i].child;
             TextNodeHdl kept[3];
             U32 kn = 0;
@@ -701,7 +701,7 @@ static bool repair_underfull(TextDocumentSystem* sys, TextRopeRec* rec, TextRope
             if (kn >= 2) {
                 if (!rewrite_internal(sys, rec, &parent, kept, kn)) return false;
             } else if (kn == 1) {
-                pheader->type = TextNode2;
+                text_node_header_set_type(pheader, TextNode2);
                 TextLink* ls = ((RopeNode2*)pbytes)->child;
                 ls[0] = make_link(sys, kept[0]);
                 pe::mem_set(&ls[1], 0, sizeof(TextLink));
@@ -721,7 +721,7 @@ static bool repair_underfull(TextDocumentSystem* sys, TextRopeRec* rec, TextRope
             TextNodeHdl parent = path->frames[depth - 2u].node;
             U8* pbytes = text_rope_node_bytes(sys, parent);
             TextNodeHeader* pheader = (TextNodeHeader*)pbytes;
-            if (pheader == nullptr || live_child_count(pbytes, pheader->type) < 2) {
+            if (pheader == nullptr || live_child_count(pbytes, text_node_header_type(pheader)) < 2) {
                 depth -= 1u;
                 continue;
             }
@@ -744,13 +744,13 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
         TextNodeHdl gp = path->frames[parent_i - 1u].node;
         U8* gbytes = text_rope_node_bytes(sys, gp);
         TextNodeHeader* gheader = (TextNodeHeader*)gbytes;
-        internal_links_of(gbytes, gheader->type)[path->frames[parent_i - 1u].child] = make_link(sys, parent);
+        internal_links_of(gbytes, text_node_header_type(gheader))[path->frames[parent_i - 1u].child] = make_link(sys, parent);
     }
     U32 child = path->frames[parent_i].child;
     U8* pbytes = text_rope_node_bytes(sys, parent);
     TextNodeHeader* pheader = (TextNodeHeader*)pbytes;
-    U32 pcount = live_child_count(pbytes, pheader->type);
-    TextLink* plinks = internal_links_of(pbytes, pheader->type);
+    U32 pcount = live_child_count(pbytes, text_node_header_type(pheader));
+    TextLink* plinks = internal_links_of(pbytes, text_node_header_type(pheader));
     U32 left = child > 0 ? child - 1u : 0xffffffffu;
     U32 right = child + 1u < pcount ? child + 1u : 0xffffffffu;
     TextNodeHdl node = path->frames[depth - 1u].node;
@@ -818,7 +818,7 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
             path->frames[parent_i].node = parent;
             U8* pb = text_rope_node_bytes(sys, parent);
             TextNodeHeader* ph = (TextNodeHeader*)pb;
-            ph->type = TextNode2;
+            text_node_header_set_type(ph, TextNode2);
             TextLink* ls = ((RopeNode2*)pb)->child;
             ls[0] = make_link(sys, kept[0]);
             pe::mem_set(&ls[1], 0, sizeof(TextLink));
@@ -850,7 +850,7 @@ static bool borrow_or_merge(TextDocumentSystem* sys, TextRopeRec* rec, TextRopeP
         }
         U8* pb = text_rope_node_bytes(sys, parent);
         TextNodeHeader* ph = (TextNodeHeader*)pb;
-        ph->type = TextNode2;
+        text_node_header_set_type(ph, TextNode2);
         TextLink* ls = ((RopeNode2*)pb)->child;
         ls[0] = make_link(sys, kept[0]);
         pe::mem_set(&ls[1], 0, sizeof(TextLink));
@@ -871,7 +871,7 @@ static bool rope_delete_leaf_index(TextDocumentSystem* sys, TextRopeRec* rec, U3
     TextNodeHdl root = rec->root;
     TextNodeHeader* header = text_rope_node_header(sys, root);
     if (header == nullptr) return false;
-    if (is_leaf_type(header->type)) {
+    if (is_leaf_type(text_node_header_type(header))) {
         free_hdl(sys, rec, root);
         rec->root = text_node_hdl_none();
         rec->units = 0;
@@ -886,8 +886,8 @@ static bool rope_delete_leaf_index(TextDocumentSystem* sys, TextRopeRec* rec, U3
     TextNodeHdl parent = path.frames[parent_i].node;
     U8* bytes = text_rope_node_bytes(sys, parent);
     TextNodeHeader* pheader = (TextNodeHeader*)bytes;
-    U32 count = live_child_count(bytes, pheader->type);
-    TextLink* links = internal_links_of(bytes, pheader->type);
+    U32 count = live_child_count(bytes, text_node_header_type(pheader));
+    TextLink* links = internal_links_of(bytes, text_node_header_type(pheader));
     U32 child = path.frames[parent_i].child;
     TextNodeHdl kids[3];
     U32 n = 0;
@@ -905,7 +905,7 @@ static bool rope_delete_leaf_index(TextDocumentSystem* sys, TextRopeRec* rec, U3
     }
     U8* pb = text_rope_node_bytes(sys, parent);
     TextNodeHeader* ph = (TextNodeHeader*)pb;
-    ph->type = TextNode2;
+    text_node_header_set_type(ph, TextNode2);
     TextLink* ls = ((RopeNode2*)pb)->child;
     ls[0] = make_link(sys, kids[0]);
     pe::mem_set(&ls[1], 0, sizeof(TextLink));
@@ -922,7 +922,7 @@ static U32 leaf_read_bytes(TextDocumentSystem* sys, TextNodeHdl leaf, U32 off, U
     if (header == nullptr || off >= leaf_len(sys, bytes, header)) return 0;
     U32 len = leaf_len(sys, bytes, header) - off;
     if (len > cap) len = cap;
-    if (header->type != TextNodeSlice) return 0;
+    if (text_node_header_type(header) != TextNodeSlice) return 0;
     TextSliceNode* slice = (TextSliceNode*)bytes;
     TextRecId id{};
     id = slice->rec;
@@ -971,7 +971,7 @@ static bool check_one_node(TextDocumentSystem* sys, TextNodeHdl node, U32 expect
         err_set(err, err_cap, "node");
         return false;
     }
-    if (is_leaf_type(header->type)) {
+    if (is_leaf_type(text_node_header_type(header))) {
         if (expect_height != 0) {
             err_set(err, err_cap, "leaf height");
             return false;
@@ -986,11 +986,11 @@ static bool check_one_node(TextDocumentSystem* sys, TextNodeHdl node, U32 expect
         *leaves = 1;
         return true;
     }
-    if (!is_internal_type(header->type)) {
+    if (!is_internal_type(text_node_header_type(header))) {
         err_set(err, err_cap, "kind");
         return false;
     }
-    U32 count = live_child_count(bytes, header->type);
+    U32 count = live_child_count(bytes, text_node_header_type(header));
     if (count < 2 || count > 3) {
         err_set(err, err_cap, "count");
         return false;
@@ -999,7 +999,7 @@ static bool check_one_node(TextDocumentSystem* sys, TextNodeHdl node, U32 expect
         err_set(err, err_cap, "height");
         return false;
     }
-    TextLink* links = internal_links_of(bytes, header->type);
+    TextLink* links = internal_links_of(bytes, text_node_header_type(header));
     U32 sum_u = 0;
     U32 sum_l = 0;
     for (U32 i = 0; i < count; i++) {
@@ -1032,10 +1032,10 @@ static bool check_node(TextDocumentSystem* sys, TextNodeHdl root, U32 expect_hei
         U32 cl = 0;
         if (!check_one_node(sys, frame.node, frame.height, &cu, &cl, err, err_cap)) return false;
         TextNodeHeader* header = text_rope_node_header(sys, frame.node);
-        if (header != nullptr && is_internal_type(header->type)) {
+        if (header != nullptr && is_internal_type(text_node_header_type(header))) {
             U8* bytes = text_rope_node_bytes(sys, frame.node);
-            U32 count = live_child_count(bytes, header->type);
-            TextLink* links = internal_links_of(bytes, header->type);
+            U32 count = live_child_count(bytes, text_node_header_type(header));
+            TextLink* links = internal_links_of(bytes, text_node_header_type(header));
             for (U32 i = 0; i < count; i++) {
                 if (sp >= kFramePathMax) {
                     err_set(err, err_cap, "depth");
@@ -1210,7 +1210,7 @@ static U32 path_leaf_index(TextDocumentSystem* sys, TextRopePath* path) {
     for (U32 i = 0; i < path->depth; i++) {
         TextNodeHdl node = path->frames[i].node;
         U8* bytes = text_rope_node_bytes(sys, node);
-        TextLink* links = internal_links_of(bytes, ((TextNodeHeader*)bytes)->type);
+        TextLink* links = internal_links_of(bytes, text_node_header_type((TextNodeHeader*)bytes));
         for (U32 c = 0; c < path->frames[i].child; c++) leaf_index += links[c].leaves;
     }
     return leaf_index;
@@ -1324,17 +1324,17 @@ static bool descend_offset(TextDocumentSystem* sys, TextNodeHdl root, U32 off, T
     while (true) {
         TextNodeHeader* header = text_rope_node_header(sys, cur);
         if (header == nullptr) return false;
-        if (is_leaf_type(header->type)) {
+        if (is_leaf_type(text_node_header_type(header))) {
             *leaf = cur;
             *base = walked;
             *local = off - walked;
             if (*local > node_units_of(sys, cur)) *local = node_units_of(sys, cur);
             return true;
         }
-        if (!is_internal_type(header->type) || path->depth >= kFramePathMax) return false;
+        if (!is_internal_type(text_node_header_type(header)) || path->depth >= kFramePathMax) return false;
         U8* bytes = text_rope_node_bytes(sys, cur);
-        U32 count = live_child_count(bytes, header->type);
-        TextLink* links = internal_links_of(bytes, header->type);
+        U32 count = live_child_count(bytes, text_node_header_type(header));
+        TextLink* links = internal_links_of(bytes, text_node_header_type(header));
         U32 child = count;
         for (U32 i = 0; i < count; i++) {
             if (seek < walked + links[i].units || i + 1u == count) {
@@ -1356,7 +1356,7 @@ static TextNodeHdl leaf_prefix(TextDocumentSystem* sys, TextRopeRec* rec, TextNo
     if (keep == 0) return none;
     U8* bytes = text_rope_node_bytes(sys, leaf);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
-    if (header == nullptr || header->type != TextNodeSlice) return none;
+    if (header == nullptr || text_node_header_type(header) != TextNodeSlice) return none;
     TextSliceNode* slice = (TextSliceNode*)bytes;
     TextRecId id{};
     id = slice->rec;
@@ -1369,7 +1369,7 @@ static TextNodeHdl leaf_suffix(TextDocumentSystem* sys, TextRopeRec* rec, TextNo
     if (skip >= len) return none;
     U8* bytes = text_rope_node_bytes(sys, leaf);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
-    if (header == nullptr || header->type != TextNodeSlice) return none;
+    if (header == nullptr || text_node_header_type(header) != TextNodeSlice) return none;
     TextSliceNode* slice = (TextSliceNode*)bytes;
     TextRecId id{};
     id = slice->rec;
@@ -1384,17 +1384,17 @@ static void replace_path_leaf(TextDocumentSystem* sys, TextRopeRec* rec, TextRop
     TextNodeHdl parent = path->frames[path->depth - 1u].node;
     U8* bytes = text_rope_node_bytes(sys, parent);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
-    internal_links_of(bytes, header->type)[path->frames[path->depth - 1u].child] = make_link(sys, leaf);
+    internal_links_of(bytes, text_node_header_type(header))[path->frames[path->depth - 1u].child] = make_link(sys, leaf);
 }
 
 static bool drop_child_range(TextDocumentSystem* sys, TextRopeRec* rec, TextNodeHdl* node, U32 first, U32 last) {
     if (!writable_node(sys, rec, node)) return false;
     U8* bytes = text_rope_node_bytes(sys, *node);
     TextNodeHeader* header = (TextNodeHeader*)bytes;
-    if (header == nullptr || !is_internal_type(header->type)) return false;
-    U32 count = live_child_count(bytes, header->type);
+    if (header == nullptr || !is_internal_type(text_node_header_type(header))) return false;
+    U32 count = live_child_count(bytes, text_node_header_type(header));
     if (first > last || last >= count) return true;
-    TextLink* links = internal_links_of(bytes, header->type);
+    TextLink* links = internal_links_of(bytes, text_node_header_type(header));
     TextNodeHdl kept[3];
     U32 kn = 0;
     for (U32 i = 0; i < count; i++) {
@@ -1405,7 +1405,7 @@ static bool drop_child_range(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
         kept[kn++] = links[i].target;
     }
     if (kn >= 2) return rewrite_internal(sys, rec, node, kept, kn);
-    header->type = TextNode2;
+    text_node_header_set_type(header, TextNode2);
     TextLink* ls = ((RopeNode2*)bytes)->child;
     pe::mem_set(ls, 0, sizeof(TextLink) * 2u);
     if (kn == 1) {
@@ -1491,7 +1491,7 @@ static bool rope_delete_span(TextDocumentSystem* sys, TextRopeRec* rec, U32 off,
             for (U32 i = 0; i < start_path.depth; i++) {
                 TextNodeHdl node = start_path.frames[i].node;
                 U8* bytes = text_rope_node_bytes(sys, node);
-                TextLink* links = internal_links_of(bytes, ((TextNodeHeader*)bytes)->type);
+                TextLink* links = internal_links_of(bytes, text_node_header_type((TextNodeHeader*)bytes));
                 for (U32 c = 0; c < start_path.frames[i].child; c++) leaf_index += links[c].leaves;
             }
             if (!rope_insert_leaf_hdl(sys, rec, leaf_index + 1u, suf, start_frames)) return false;
@@ -1541,7 +1541,7 @@ static bool rope_delete_span(TextDocumentSystem* sys, TextRopeRec* rec, U32 off,
         if (start_path.depth >= 1) {
             TextNodeHdl parent = start_path.frames[start_path.depth - 1u].node;
             U8* bytes = text_rope_node_bytes(sys, parent);
-            U32 count = live_child_count(bytes, ((TextNodeHeader*)bytes)->type);
+            U32 count = live_child_count(bytes, text_node_header_type((TextNodeHeader*)bytes));
             U32 left = start_path.frames[start_path.depth - 1u].child;
             U32 first = drop_start ? left : left + 1u;
             if (first < count) {
@@ -1562,7 +1562,7 @@ static bool rope_delete_span(TextDocumentSystem* sys, TextRopeRec* rec, U32 off,
         for (U32 layer = start_path.depth - 1u; layer > join + 1u; layer--) {
             TextNodeHdl node = start_path.frames[layer - 1u].node;
             U8* bytes = text_rope_node_bytes(sys, node);
-            U32 count = live_child_count(bytes, ((TextNodeHeader*)bytes)->type);
+            U32 count = live_child_count(bytes, text_node_header_type((TextNodeHeader*)bytes));
             U32 child = start_path.frames[layer - 1u].child;
             if (child + 1u < count) {
                 if (!drop_child_range(sys, rec, &node, child + 1u, count - 1u)) return false;
@@ -1605,11 +1605,11 @@ static bool rope_find_bad(TextDocumentSystem* sys, TextNodeHdl root, TextRopePat
         FramePath* frame = &stack[sp - 1u];
         U8* bytes = text_rope_node_bytes(sys, frame->node);
         TextNodeHeader* header = (TextNodeHeader*)bytes;
-        if (header == nullptr || !is_internal_type(header->type)) {
+        if (header == nullptr || !is_internal_type(text_node_header_type(header))) {
             sp -= 1u;
             continue;
         }
-        U32 count = live_child_count(bytes, header->type);
+        U32 count = live_child_count(bytes, text_node_header_type(header));
         if (next[sp - 1u] >= count) {
             sp -= 1u;
             continue;
@@ -1618,9 +1618,9 @@ static bool rope_find_bad(TextDocumentSystem* sys, TextNodeHdl root, TextRopePat
         next[sp - 1u] = i + 1u;
         TextNodeHdl child = text_rope_child(sys, frame->node, i);
         TextNodeHeader* child_header = text_rope_node_header(sys, child);
-        if (child_header == nullptr || !is_internal_type(child_header->type)) continue;
+        if (child_header == nullptr || !is_internal_type(text_node_header_type(child_header))) continue;
         U8* child_bytes = text_rope_node_bytes(sys, child);
-        U32 child_count = live_child_count(child_bytes, child_header->type);
+        U32 child_count = live_child_count(child_bytes, text_node_header_type(child_header));
         if (child_count < 2) {
             path->depth = sp + 1u;
             for (U32 d = 0; d < sp; d++) path->frames[d] = stack[d];
@@ -1647,12 +1647,12 @@ static bool rope_rebalance(TextDocumentSystem* sys, TextRopeRec* rec) {
         TextNodeHdl root = rec->root;
         TextNodeHeader* root_header = text_rope_node_header(sys, root);
         if (root_header == nullptr) return false;
-        if (is_leaf_type(root_header->type)) {
+        if (is_leaf_type(text_node_header_type(root_header))) {
             rec->units = node_units_of(sys, root);
             return true;
         }
         U8* root_bytes = text_rope_node_bytes(sys, root);
-        U32 root_count = live_child_count(root_bytes, root_header->type);
+        U32 root_count = live_child_count(root_bytes, text_node_header_type(root_header));
         if (root_count == 0) {
             free_hdl(sys, rec, root);
             rec->root = text_node_hdl_none();

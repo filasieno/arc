@@ -69,7 +69,7 @@ TEST(Document, FourLineSetupHasEmptyLineAndRope) {
     EXPECT_EQ(text_system_line_count(state, id), 4u);
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, tree), text_node_hdl_offset(state->text.hdls, tree));
-    LineLink* links = (LineLink*)(raw + 32);
+    LineLink* links = (LineLink*)(raw + 28);
     EXPECT_EQ(links[1].kind, LineLinkEmpty);
     EXPECT_TRUE(links[2].kind == LineLinkNode2 || links[2].kind == LineLinkNode3);
     char err[80];
@@ -119,7 +119,7 @@ TEST(Document, ThreeChunkLineUsesNode3) {
     TextDocId id = text_system_open(state, (const U8*)text, 48, 0);
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, tree), text_node_hdl_offset(state->text.hdls, tree));
-    LineLink* links = (LineLink*)(raw + 32);
+    LineLink* links = (LineLink*)(raw + 28);
     EXPECT_EQ(links[0].kind, LineLinkNode3);
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
@@ -133,7 +133,7 @@ TEST(Document, FourChunkLineUsesInternalRope) {
     TextDocId id = text_system_open(state, (const U8*)text, 64, 0);
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, tree), text_node_hdl_offset(state->text.hdls, tree));
-    LineLink* links = (LineLink*)(raw + 32);
+    LineLink* links = (LineLink*)(raw + 28);
     EXPECT_TRUE(links[0].kind == LineLinkNode2 || links[0].kind == LineLinkNode3);
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
@@ -306,7 +306,7 @@ TEST(Document, UnchangedLineKeepsLinkAcrossVersions) {
     TextNodeHdl first = text_system_tree(state, id);
     U8* raw = segment_pool_at(state->text.segs, text_node_hdl_segment(state->text.hdls, first), text_node_hdl_offset(state->text.hdls, first));
     ASSERT_NE(raw, nullptr);
-    LineLink* links = (LineLink*)(raw + 32);
+    LineLink* links = (LineLink*)(raw + 28);
     U32 kept = links[0].target;
     U32 changed = links[1].target;
     ASSERT_TRUE(text_system_change_full(state, id, (const U8*)"ab\nxy", 5, 1));

@@ -26,6 +26,7 @@ struct TextSlice {
     U16 pad0;
     U32 refs;
     U32 pad1;
+    U8 pad2[4];
 };
 
 struct TextInline {
@@ -36,7 +37,7 @@ struct TextInline {
     U16 units;
     U8 bytes[16];
     U32 refs;
-    U8 pad[8];
+    U8 pad[12];
 };
 
 struct TextLeafNode {
@@ -45,7 +46,7 @@ struct TextLeafNode {
     U32 units;
     U32 pad0;
     LineLink child[3];
-    U8 pad[8];
+    U8 pad[12];
 };
 
 struct TextInternalNode {
@@ -54,7 +55,7 @@ struct TextInternalNode {
     U32 units;
     U32 pad0;
     LineLink child[3];
-    U8 pad[8];
+    U8 pad[12];
 };
 
 struct LineVec4Node {
@@ -67,7 +68,7 @@ struct LineVec4Node {
     U32 lines;
     U32 pad1;
     LineLink links[4];
-    U8 pad2[32];
+    U8 pad2[36];
 };
 
 struct LineVec8Node {
@@ -80,7 +81,7 @@ struct LineVec8Node {
     U32 lines;
     U32 pad1;
     LineLink links[8];
-    U8 pad2[96];
+    U8 pad2[100];
 };
 
 struct LineVec16Node {
@@ -93,7 +94,7 @@ struct LineVec16Node {
     U32 lines;
     U32 pad1;
     LineLink links[16];
-    U8 pad2[224];
+    U8 pad2[228];
 };
 
 struct LineVec4InnerNode {
@@ -106,7 +107,7 @@ struct LineVec4InnerNode {
     U32 lines;
     U32 pad1;
     LineLink links[4];
-    U8 pad2[32];
+    U8 pad2[36];
 };
 
 struct LineVec8InnerNode {
@@ -119,7 +120,7 @@ struct LineVec8InnerNode {
     U32 lines;
     U32 pad1;
     LineLink links[8];
-    U8 pad2[96];
+    U8 pad2[100];
 };
 
 struct LineVec16InnerNode {
@@ -132,7 +133,7 @@ struct LineVec16InnerNode {
     U32 lines;
     U32 pad1;
     LineLink links[16];
-    U8 pad2[224];
+    U8 pad2[228];
 };
 
 struct LineHeightFrame {
@@ -148,7 +149,7 @@ struct LineVecCheckFrame {
     U8 entered;
 };
 
-static_assert(sizeof(TextNodeHeader) == 16u);
+static_assert(sizeof(TextNodeHeader) == 12u);
 static_assert(sizeof(LineLink) == 16u);
 static_assert(sizeof(TextSlice) == 48u);
 static_assert(sizeof(TextInline) == 48u);

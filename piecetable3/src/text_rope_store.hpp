@@ -36,7 +36,7 @@ struct TextInlineNode {
     U16 units;
     U8 bytes[16];
     U32 refs;
-    U8 pad[8];
+    U8 pad[12];
 };
 
 struct TextSliceNode {
@@ -50,7 +50,7 @@ struct TextSliceNode {
     U8 flags;
     U16 pad;
     U32 refs;
-    U8 pad2[4];
+    U8 pad2[8];
 };
 
 struct RopeNode2 {
@@ -59,7 +59,7 @@ struct RopeNode2 {
     U32 units;
     U32 pad0;
     TextLink child[2];
-    U8 pad[56];
+    U8 pad[60];
 };
 
 struct RopeNode3 {
@@ -68,7 +68,7 @@ struct RopeNode3 {
     U32 units;
     U32 pad0;
     TextLink child[3];
-    U8 pad[32];
+    U8 pad[36];
 };
 
 struct TextRopeRec {

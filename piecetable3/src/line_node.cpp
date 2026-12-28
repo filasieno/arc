@@ -31,9 +31,9 @@ static bool header_ok(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl,
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return fail(err, err_cap, "node");
     TextNodeHeader* header = (TextNodeHeader*)raw;
-    if (header->type != type) return fail(err, err_cap, "type");
-    if (header->bytes != bytes) return fail(err, err_cap, "bytes");
-    if (header->self != hdl.v) return fail(err, err_cap, "self");
+    if (text_node_header_type(header) != type) return fail(err, err_cap, "type");
+    if (text_node_header_bytes(header) != bytes) return fail(err, err_cap, "bytes");
+    if (text_node_header_self(header) != hdl.v) return fail(err, err_cap, "self");
     if (text_node_hdl_bytes(hdls, hdl) != bytes) return fail(err, err_cap, "size class");
     U32 off = text_node_hdl_offset(hdls, hdl);
     if (off < kSegmentHeaderBytes || off + bytes > kSegmentBytes) return fail(err, err_cap, "segment barrier");
@@ -201,28 +201,28 @@ static bool is_rope_node(TextNodeType type) {
 }
 
 static LineLink* vec_links(U8* raw) {
-    return (LineLink*)(raw + 32);
+    return (LineLink*)(raw + 28);
 }
 
 static U8 vec_count(U8* raw) {
-    return raw[17];
+    return raw[13];
 }
 
 static U8 vec_cls(U8* raw) {
-    return raw[16];
+    return raw[12];
 }
 
 static U32 vec_units(U8* raw) {
-    return *(U32*)(raw + 20);
+    return *(U32*)(raw + 16);
 }
 
 static U32 vec_lines(U8* raw) {
-    return *(U32*)(raw + 24);
+    return *(U32*)(raw + 20);
 }
 
 static void vec_set_sums(U8* raw, U32 units, U32 lines) {
-    *(U32*)(raw + 20) = units;
-    *(U32*)(raw + 24) = lines;
+    *(U32*)(raw + 16) = units;
+    *(U32*)(raw + 20) = lines;
 }
 
 LineLink line_link_none() {
@@ -280,7 +280,7 @@ TextNodeHdl text_slice_create(ArcState* state, SegmentPool* segs, TextNodeHdlPoo
     node->size = size;
     node->units = units;
     node->eol = eol;
-    node->header.flags = 0;
+    text_node_header_set_flags(&node->header, 0);
     node->refs = 1;
     return hdl;
 }
@@ -321,7 +321,7 @@ static bool rope_child_ok_leaf(SegmentPool* segs, TextNodeHdlPool* hdls, LineLin
 static U32 rope_node_height(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl) {
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (type == TextNodeInline || type == TextNodeSlice) return 0;
     if (type != TextNode2 && type != TextNode3) return 0;
     LineHeightFrame stack[kLineTreeMaxDepth];
@@ -332,7 +332,7 @@ static U32 rope_node_height(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHd
         LineHeightFrame frame = stack[--sp];
         U8* node = node_bytes(segs, hdls, frame.node);
         if (node == nullptr) return 0;
-        TextNodeType node_type = (TextNodeType)node[0];
+        TextNodeType node_type = text_node_header_type((TextNodeHeader*)node);
         if (node_type != TextNode2 && node_type != TextNode3) return 0;
         if (frame.depth > kLineTreeMaxDepth) return 0;
         if (frame.depth > height) height = frame.depth;
@@ -342,7 +342,7 @@ static U32 rope_node_height(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHd
             TextNodeHdl child = resolve_target(hdls, rope->child[i].target);
             U8* child_raw = node_bytes(segs, hdls, child);
             if (child_raw == nullptr) return 0;
-            TextNodeType child_type = (TextNodeType)child_raw[0];
+            TextNodeType child_type = text_node_header_type((TextNodeHeader*)child_raw);
             if (child_type == TextNodeInline || child_type == TextNodeSlice) continue;
             if (child_type != TextNode2 && child_type != TextNode3) return 0;
             if (sp >= kLineTreeMaxDepth) return 0;
@@ -360,7 +360,7 @@ static bool fill_rope(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl,
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr || children == nullptr) return false;
     TextLeafNode* node = (TextLeafNode*)raw;
-    node->header.flags = leaf ? kTextRopeLeafFlag : 0;
+    text_node_header_set_flags(&node->header, leaf ? kTextRopeLeafFlag : 0);
     U32 units = 0;
     for (U32 i = 0; i < count; i++) {
         node->child[i] = children[i];
@@ -433,8 +433,8 @@ static TextNodeHdl vec_create(SegmentPool* segs, TextNodeHdlPool* hdls, const Li
     if (text_node_hdl_is_none(hdl)) return none;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return none;
-    raw[16] = cls;
-    raw[17] = (U8)count;
+    raw[12] = cls;
+    raw[13] = (U8)count;
     U32 units = 0;
     U32 lines = 0;
     LineLink* slot = vec_links(raw);
@@ -464,7 +464,7 @@ LineLink line_link_from_node(ArcState* state, SegmentPool* segs, TextNodeHdlPool
     if (state == nullptr) return link;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr || line_eol_units(eol) == 0xffffffffu) return link;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     link.eol = eol;
     link.target = hdl.v;
     link.lines = 1;
@@ -507,7 +507,7 @@ U32 line_node_units(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, T
     if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (type == TextNodeInline) return ((TextInline*)raw)->units;
     if (type == TextNodeSlice) return ((TextSlice*)raw)->units;
     if (type == TextNode2 || type == TextNode3) return ((TextLeafNode*)raw)->units;
@@ -519,7 +519,7 @@ U32 line_node_lines(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, T
     if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (is_leaf_vec(type) || is_inner_vec(type)) return vec_lines(raw);
     return 0;
 }
@@ -528,7 +528,7 @@ U32 line_node_count(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, T
     if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (type == TextNode2) return 2;
     if (type == TextNode3) return 3;
     if (is_leaf_vec(type) || is_inner_vec(type)) return vec_count(raw);
@@ -539,7 +539,7 @@ U8 line_node_class(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, Te
     if (state == nullptr) return 0;
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return 0;
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (is_leaf_vec(type) || is_inner_vec(type)) return vec_cls(raw);
     return 0;
 }
@@ -557,7 +557,7 @@ bool text_slice_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls,
     U32 units = 0;
     if (!scan_slice_bytes(state, node->rec, node->offset, node->size, &units, err, err_cap)) return false;
     if (units != node->units) return fail(err, err_cap, "slice units");
-    if (node->header.gc_next != 0) return fail(err, err_cap, "gc next");
+    if (text_node_header_gc_next(&node->header) != 0) return fail(err, err_cap, "gc next");
     if (node->pad0 != 0 || node->pad1 != 0) return fail(err, err_cap, "slice pad");
     return true;
 }
@@ -571,7 +571,7 @@ bool text_inline_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls
     if (line_eol_units(node->eol) == 0xffffffffu) return fail(err, err_cap, "inline eol");
     if (span_has_break(node->bytes, node->len)) return fail(err, err_cap, "inline newline");
     if (utf16_units_of(node->bytes, node->len) != node->units) return fail(err, err_cap, "inline units");
-    if (node->header.gc_next != 0) return fail(err, err_cap, "gc next");
+    if (text_node_header_gc_next(&node->header) != 0) return fail(err, err_cap, "gc next");
     for (U32 i = node->len; i < 16u; i++) {
         if (node->bytes[i] != 0) return fail(err, err_cap, "inline pad");
     }
@@ -581,16 +581,16 @@ bool text_inline_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls
 static bool rope_header_ok(SegmentPool* segs, TextNodeHdlPool* hdls, TextNodeHdl hdl, bool leaf, char* err, U32 err_cap) {
     U8* raw = node_bytes(segs, hdls, hdl);
     if (raw == nullptr) return fail(err, err_cap, "node");
-    TextNodeType type = (TextNodeType)raw[0];
+    TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
     if (!is_rope_node(type)) return fail(err, err_cap, "type");
     if (!header_ok(segs, hdls, hdl, (U8)type, kTextRopeBytes, err, err_cap)) return false;
     TextLeafNode* node = (TextLeafNode*)raw;
-    bool is_leaf = (node->header.flags & kTextRopeLeafFlag) != 0;
+    bool is_leaf = (text_node_header_flags(&node->header) & kTextRopeLeafFlag) != 0;
     if (is_leaf != leaf) return fail(err, err_cap, "rope kind");
     U32 expect = type == TextNode2 ? 2u : 3u;
     (void)expect;
     if (type == TextNode2 && !link_zero(node->child[2])) return fail(err, err_cap, "node2 pad");
-    if (node->header.gc_next != 0) return fail(err, err_cap, "gc next");
+    if (text_node_header_gc_next(&node->header) != 0) return fail(err, err_cap, "gc next");
     return true;
 }
 
@@ -599,7 +599,7 @@ bool text_leaf_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, 
     if (state == nullptr || segs == nullptr || hdls == nullptr) return fail(err, err_cap, "null");
     if (!rope_header_ok(segs, hdls, hdl, true, err, err_cap)) return false;
     TextLeafNode* node = (TextLeafNode*)node_bytes(segs, hdls, hdl);
-    U32 count = node->header.type == TextNode2 ? 2u : 3u;
+    U32 count = text_node_header_type(&node->header) == TextNode2 ? 2u : 3u;
     U32 units = 0;
     for (U32 i = 0; i < count; i++) {
         LineLink child = node->child[i];
@@ -623,7 +623,7 @@ bool text_internal_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hd
         if (frame.depth > kLineTreeMaxDepth) return fail(err, err_cap, "depth");
         if (!rope_header_ok(segs, hdls, frame.node, false, err, err_cap)) return false;
         TextInternalNode* node = (TextInternalNode*)node_bytes(segs, hdls, frame.node);
-        U32 count = node->header.type == TextNode2 ? 2u : 3u;
+        U32 count = text_node_header_type(&node->header) == TextNode2 ? 2u : 3u;
         U32 node_height = rope_node_height(segs, hdls, frame.node);
         if (node_height < 2u) return fail(err, err_cap, "internal height");
         U32 units = 0;
@@ -637,7 +637,7 @@ bool text_internal_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hd
             U8* raw = node_bytes(segs, hdls, target);
             if (raw == nullptr) return fail(err, err_cap, "internal target");
             TextLeafNode* child_node = (TextLeafNode*)raw;
-            bool leaf = (child_node->header.flags & kTextRopeLeafFlag) != 0;
+            bool leaf = (text_node_header_flags(&child_node->header) & kTextRopeLeafFlag) != 0;
             if (leaf) {
                 if (!text_leaf_check(state, segs, hdls, target, err, err_cap)) return false;
             }
@@ -654,7 +654,7 @@ bool text_internal_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hd
             U8* raw = node_bytes(segs, hdls, target);
             if (raw == nullptr) return fail(err, err_cap, "internal target");
             TextLeafNode* child_node = (TextLeafNode*)raw;
-            if ((child_node->header.flags & kTextRopeLeafFlag) != 0) continue;
+            if ((text_node_header_flags(&child_node->header) & kTextRopeLeafFlag) != 0) continue;
             if (sp >= kLineTreeMaxDepth) return fail(err, err_cap, "depth");
             stack[sp++] = LineHeightFrame{target, frame.depth + 1u};
         }
@@ -704,7 +704,7 @@ bool line_link_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, 
         if (link.kind == LineLinkNode3 && type != TextNode3) return fail(err, err_cap, "node3 type");
         U8* raw = node_bytes(segs, hdls, hdl);
         TextLeafNode* node = (TextLeafNode*)raw;
-        bool leaf = (node->header.flags & kTextRopeLeafFlag) != 0;
+        bool leaf = (text_node_header_flags(&node->header) & kTextRopeLeafFlag) != 0;
         if (leaf) {
             if (!text_leaf_check(state, segs, hdls, hdl, err, err_cap)) return false;
         } else if (!text_internal_check(state, segs, hdls, hdl, err, err_cap)) {
@@ -751,16 +751,16 @@ bool line_vec_check(ArcState* state, SegmentPool* segs, TextNodeHdlPool* hdls, T
         if (frame.depth > kLineTreeMaxDepth) return fail(err, err_cap, "depth");
         U8* raw = node_bytes(segs, hdls, frame.node);
         if (raw == nullptr) return fail(err, err_cap, "node");
-        TextNodeType type = (TextNodeType)raw[0];
+        TextNodeType type = text_node_header_type((TextNodeHeader*)raw);
         if (!is_leaf_vec(type) && !is_inner_vec(type)) return fail(err, err_cap, "type");
         U8 cls = class_of_type(type);
         if (frame.entered == 0) {
             if (!header_ok(segs, hdls, frame.node, (U8)type, vec_bytes_for_class(cls), err, err_cap)) return false;
             if (vec_cls(raw) != cls) return fail(err, err_cap, "class");
-            if (raw[18] != 0 || raw[19] != 0) return fail(err, err_cap, "vec pad");
-            if (*(U32*)(raw + 28) != 0) return fail(err, err_cap, "vec pad");
+            if (raw[14] != 0 || raw[15] != 0) return fail(err, err_cap, "vec pad");
+            if (*(U32*)(raw + 24) != 0) return fail(err, err_cap, "vec pad");
             TextNodeHeader* header = (TextNodeHeader*)raw;
-            if (header->gc_next != 0) return fail(err, err_cap, "gc next");
+            if (text_node_header_gc_next(header) != 0) return fail(err, err_cap, "gc next");
             U8 count = vec_count(raw);
             if (vec_class_for_count(count) != cls) return fail(err, err_cap, "class fit");
             if (!occupancy_ok(cls, count, frame.is_root != 0, err, err_cap)) return false;

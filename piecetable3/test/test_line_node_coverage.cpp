@@ -345,7 +345,7 @@ TEST(LineNodeCoverage, InvariantsDetectVecPad) {
 TEST(LineNodeCoverage, InvariantsDetectGcNext) {
     Fixture f = fresh();
     TextNodeHdl hdl = leaf4_empty(&f);
-    ((LineVec4Node*)node_ptr(&f, hdl))->header.gc_next = 1;
+    text_node_header_set_gc_next(&((LineVec4Node*)node_ptr(&f, hdl))->header, 1);
     expect_tree_broken(&f, hdl, "gc next");
     drop(&f);
 }
@@ -633,7 +633,7 @@ TEST(LineNodeCoverage, InvariantsDetectInternalHeight) {
     kids[1].lines = 0;
     kids[1].units = 4;
     TextNodeHdl inner = text_internal_create(f.state, f.segs, f.hdls, kids, 2, 1);
-    ((TextLeafNode*)node_ptr(&f, leaves[1]))->header.flags = 0;
+    text_node_header_set_flags(&((TextLeafNode*)node_ptr(&f, leaves[1]))->header, 0);
     char err[80];
     EXPECT_FALSE(text_internal_check(f.state, f.segs, f.hdls, inner, err, 80));
     EXPECT_STREQ(err, "internal height");
@@ -709,7 +709,7 @@ TEST(LineNodeCoverage, InvariantsDetectLineUnitsIncludeEnding) {
 TEST(LineNodeCoverage, InvariantsDetectSelfHandle) {
     Fixture f = fresh();
     TextNodeHdl hdl = leaf4_empty(&f);
-    ((LineVec4Node*)node_ptr(&f, hdl))->header.self = 0;
+    text_node_header_set_self(&((LineVec4Node*)node_ptr(&f, hdl))->header, 0);
     expect_tree_broken(&f, hdl, "self");
     drop(&f);
 }
