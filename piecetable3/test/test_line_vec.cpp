@@ -1,9 +1,12 @@
 #include "line_node.hpp"
 #include "line_node_store.hpp"
 #include "segment_record.hpp"
+#include "segment_pool.hpp"
 #include "text_node_hdl_pool.hpp"
 #include "piecetable3/state.hpp"
 #include "text_rec_store.hpp"
+
+#include "ecs/arena.hpp"
 
 #include <gtest/gtest.h>
 
@@ -38,6 +41,49 @@ static void check_ok(Fixture* f, LineVecId root) {
 
 static void fill_links(LineLink* links, U32 n) {
     for (U32 i = 0; i < n; i++) links[i] = line_link_empty(i + 1u == n ? LineEolNone : LineEolLf);
+}
+
+static U32 current_wild_bytes(Fixture* f) {
+    SegmentId seg = segment_current(sys_of(f));
+    U8* body = segment_record_first(sys_of(f), seg);
+    while (body != nullptr) {
+        if (segment_record_is_wild(body)) return wild_seg_block_bytes(body);
+        body = segment_record_next(sys_of(f), seg, body);
+    }
+    return 0;
+}
+
+static void fill_segment(Fixture* f) {
+    LineLink wide[16];
+    fill_links(wide, 16);
+    U32 start = segment_count(sys_of(f));
+    while (segment_count(sys_of(f)) == start) {
+        ASSERT_NE(line_vec_leaf_create(sys_of(f), 16, wide, 16).v, 0u);
+    }
+    U32 cur = segment_count(sys_of(f));
+    while (current_wild_bytes(f) >= 276u) {
+        ASSERT_EQ(segment_count(sys_of(f)), cur);
+        ASSERT_NE(line_vec_leaf_create(sys_of(f), 16, wide, 16).v, 0u);
+    }
+    LineLink narrow[2];
+    fill_links(narrow, 2);
+    LineVecId keep[2] = {
+        line_vec_leaf_create(sys_of(f), 2, narrow, 2),
+        line_vec_leaf_create(sys_of(f), 2, narrow, 2),
+    };
+    ASSERT_NE(keep[0].v, 0u);
+    ASSERT_NE(keep[1].v, 0u);
+    pe::ecs_test_fail_mremap = true;
+    pe::ecs_test_fail_remap_map = true;
+    while (line_vec_leaf_create(sys_of(f), 2, narrow, 2).v != 0) {
+    }
+    while (line_vec_inner_create(sys_of(f), 2, keep, 2, 0, 0, 4).v != 0) {
+    }
+}
+
+static void unfill_segment() {
+    pe::ecs_test_fail_mremap = false;
+    pe::ecs_test_fail_remap_map = false;
 }
 
 static void expect_links(Fixture* f, LineVecId id, const LineLink* want, U32 n) {
@@ -719,6 +765,159 @@ TEST(LineVecTree, BuildRejectsCountPastMaxLines) {
     Fixture f = fresh();
     LineLink links[1] = {line_link_empty(LineEolNone)};
     EXPECT_EQ(line_vec_build(sys_of(&f), links, 16385).v, 0u);
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedLeafRelocatesWhenClassGrows) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[2];
+    fill_links(links, 2);
+    LineVecId id = line_vec_build(sys_of(&f), links, 2);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 2);
+    TextNodeHdl hdl = segment_record_hdl(sys_of(&f), id.v);
+    SegmentId seg = text_node_hdl_segment(sys_of(&f)->hdls, hdl);
+    U32 off = text_node_hdl_offset(sys_of(&f)->hdls, hdl);
+    LineLink add[2] = {line_link_empty(LineEolCr), line_link_empty(LineEolNone)};
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 0, 0, add, 2);
+    ASSERT_EQ(next.v, id.v);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 3u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), next), 4);
+    EXPECT_NE(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
+    SegmentRecord old_kind = segment_record_kind(segment_at(sys_of(&f), seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedLeafRelocatesWhenClassShrinks) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[5];
+    fill_links(links, 5);
+    LineVecId id = line_vec_build(sys_of(&f), links, 5);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 8);
+    TextNodeHdl hdl = segment_record_hdl(sys_of(&f), id.v);
+    SegmentId seg = text_node_hdl_segment(sys_of(&f)->hdls, hdl);
+    U32 off = text_node_hdl_offset(sys_of(&f)->hdls, hdl);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 2, 4, nullptr, 0);
+    ASSERT_EQ(next.v, id.v);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 2u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), next), 2);
+    EXPECT_NE(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
+    SegmentRecord old_kind = segment_record_kind(segment_at(sys_of(&f), seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedLeafKeepsRecordWhenClassUnchanged) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[3];
+    fill_links(links, 3);
+    LineVecId id = line_vec_build(sys_of(&f), links, 3);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 4);
+    TextNodeHdl hdl = segment_record_hdl(sys_of(&f), id.v);
+    U32 off = text_node_hdl_offset(sys_of(&f)->hdls, hdl);
+    LineLink add = line_link_empty(LineEolCr);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 1, 1, &add, 1);
+    ASSERT_EQ(next.v, id.v);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 3u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), next), 4);
+    EXPECT_EQ(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedInnerRelocatesWhenChildCountShrinks) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[48];
+    fill_links(links, 48);
+    LineVecId id = line_vec_build(sys_of(&f), links, 48);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 4);
+    TextNodeHdl hdl = segment_record_hdl(sys_of(&f), id.v);
+    SegmentId seg = text_node_hdl_segment(sys_of(&f)->hdls, hdl);
+    U32 off = text_node_hdl_offset(sys_of(&f)->hdls, hdl);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 32, 47, nullptr, 0);
+    ASSERT_EQ(next.v, id.v);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 32u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), next), 2);
+    EXPECT_NE(text_node_hdl_offset(sys_of(&f)->hdls, hdl), off);
+    SegmentRecord old_kind = segment_record_kind(segment_at(sys_of(&f), seg, off));
+    EXPECT_TRUE(old_kind == SegmentRecordFree || old_kind == SegmentRecordWild);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedInnerGrowsToProportionalCap) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[32];
+    fill_links(links, 32);
+    LineVecId id = line_vec_build(sys_of(&f), links, 32);
+    ASSERT_NE(id.v, 0u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 2);
+    LineLink extra[16];
+    fill_links(extra, 16);
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 32, 31, extra, 16);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 48u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), next), 4);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, OlderWriteKeepsPreviousLeafRecord) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[2];
+    fill_links(links, 2);
+    LineVecId id = line_vec_build(sys_of(&f), links, 2);
+    ASSERT_NE(id.v, 0u);
+    sys_of(&f)->write_version = 2;
+    LineLink add[2] = {line_link_empty(LineEolCr), line_link_empty(LineEolNone)};
+    LineVecId next = line_vec_replace_span(sys_of(&f), id, 0, 0, add, 2);
+    ASSERT_NE(next.v, 0u);
+    EXPECT_NE(next.v, id.v);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), id), 2u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), id), 2);
+    EXPECT_EQ(line_vec_lines(sys_of(&f), next), 3u);
+    EXPECT_EQ(line_vec_cap(sys_of(&f), next), 4);
+    check_ok(&f, id);
+    check_ok(&f, next);
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedLeafRewriteFailsWhenSegmentCannotGrow) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[2];
+    fill_links(links, 2);
+    LineVecId id = line_vec_build(sys_of(&f), links, 2);
+    ASSERT_NE(id.v, 0u);
+    fill_segment(&f);
+    LineLink add[2] = {line_link_empty(LineEolCr), line_link_empty(LineEolNone)};
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 0, 0, add, 2).v, 0u);
+    unfill_segment();
+    drop(&f);
+}
+
+TEST(LineVecTree, OwnedInnerRewriteFailsWhenSegmentCannotGrow) {
+    Fixture f = fresh();
+    sys_of(&f)->write_version = 1;
+    LineLink links[48];
+    fill_links(links, 48);
+    LineVecId id = line_vec_build(sys_of(&f), links, 48);
+    ASSERT_NE(id.v, 0u);
+    fill_segment(&f);
+    EXPECT_EQ(line_vec_replace_span(sys_of(&f), id, 32, 47, nullptr, 0).v, 0u);
+    unfill_segment();
     drop(&f);
 }
 

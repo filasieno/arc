@@ -1,6 +1,8 @@
 #include "line_node.hpp"
 #include "line_node_store.hpp"
 #include "segment_record.hpp"
+#include "text_node_hdl_pool.hpp"
+#include "text_rec_store.hpp"
 
 namespace piecetable3 {
 
@@ -38,20 +40,49 @@ static bool vec_ok(TextDocumentSystem* sys, LineVecId id) {
     return vec_is_leaf(sys, id) || vec_is_inner(sys, id);
 }
 
+static bool vec_owned(TextDocumentSystem* sys, LineVecId id) {
+    if (sys->write_version == 0) return false;
+    TextNodeHdl hdl = segment_record_hdl(sys, id.v);
+    return text_node_hdl_stamp(sys->hdls, hdl) == sys->write_version;
+}
+
 static LineVecId make_leaf(TextDocumentSystem* sys, const LineLink* links, U32 count) {
     return line_vec_leaf_create(sys, cap_for_count(count), links, count);
+}
+
+static LineVecId rewrite_leaf(TextDocumentSystem* sys, LineVecId id, const LineLink* links, U32 count) {
+    if (!vec_owned(sys, id)) return make_leaf(sys, links, count);
+    if (!line_vec_leaf_rewrite(sys, id, cap_for_count(count), links, count)) return none_vec();
+    return id;
+}
+
+static void inner_sums(TextDocumentSystem* sys, const LineVecId* kids, U32 count, U32* size, U32* units, U32* lines) {
+    *size = 0;
+    *units = 0;
+    *lines = 0;
+    for (U32 i = 0; i < count; i++) {
+        *size += line_vec_size(sys, kids[i]);
+        *units += line_vec_units(sys, kids[i]);
+        *lines += line_vec_lines(sys, kids[i]);
+    }
 }
 
 static LineVecId make_inner_keep(TextDocumentSystem* sys, const LineVecId* kids, U32 count) {
     U32 size = 0;
     U32 units = 0;
     U32 lines = 0;
-    for (U32 i = 0; i < count; i++) {
-        size += line_vec_size(sys, kids[i]);
-        units += line_vec_units(sys, kids[i]);
-        lines += line_vec_lines(sys, kids[i]);
-    }
+    inner_sums(sys, kids, count, &size, &units, &lines);
     return line_vec_inner_create(sys, cap_for_count(count), kids, count, size, units, lines);
+}
+
+static LineVecId rewrite_inner_keep(TextDocumentSystem* sys, LineVecId id, const LineVecId* kids, U32 count) {
+    if (!vec_owned(sys, id)) return make_inner_keep(sys, kids, count);
+    U32 size = 0;
+    U32 units = 0;
+    U32 lines = 0;
+    inner_sums(sys, kids, count, &size, &units, &lines);
+    if (!line_vec_inner_rewrite(sys, id, cap_for_count(count), kids, count, size, units, lines)) return none_vec();
+    return id;
 }
 
 static LineVecId make_inner(TextDocumentSystem* sys, const LineVecId* kids, U32 count) {
@@ -132,7 +163,7 @@ static LineVecId rewrite_path(TextDocumentSystem* sys, const LineVecPath* path, 
         U32 n = 0;
         read_inner(sys, parent, kids, &n);
         kids[path->child[d - 1u]] = cur;
-        cur = make_inner_keep(sys, kids, n);
+        cur = rewrite_inner_keep(sys, parent, kids, n);
     }
     return cur;
 }
@@ -629,11 +660,11 @@ LineVecId line_vec_replace_span(TextDocumentSystem* sys, LineVecId root, U32 sta
                     LineVecPath up = start_path;
                     up.depth = start_path.depth - 1u;
                     if (m == 0) return none_vec();
-                    LineVecId rewritten = rewrite_path(sys, &up, make_inner_keep(sys, kept, m));
+                    LineVecId rewritten = rewrite_path(sys, &up, rewrite_inner_keep(sys, parent, kept, m));
                     U32 at = start_line == 0 ? 0 : start_line - 1u;
                     return rebalance_at(sys, rewritten, at);
                 }
-                LineVecId rewritten = rewrite_path(sys, &start_path, make_leaf(sys, next, next_count));
+                LineVecId rewritten = rewrite_path(sys, &start_path, rewrite_leaf(sys, start_leaf, next, next_count));
                 return rebalance_at(sys, rewritten, start_line);
             }
         }

@@ -88,12 +88,14 @@ void wild_seg_block_fini(U8* body);
 U32 wild_seg_block_bytes(const U8* body);
 
 LineVecId line_vec_leaf_create(TextDocumentSystem* sys, U8 cap, const LineLink* links, U32 count);
+bool line_vec_leaf_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const LineLink* links, U32 count);
 bool line_vec_leaf_read(TextDocumentSystem* sys, LineVecId id, LineLink* links, U32 cap, U32* count);
 bool line_vec_leaf_delete(TextDocumentSystem* sys, LineVecId id);
 void line_vec_leaf_init(U8* body, U32 self, U8 cap);
 void line_vec_leaf_fini(U8* body);
 
 LineVecId line_vec_inner_create(TextDocumentSystem* sys, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines);
+bool line_vec_inner_rewrite(TextDocumentSystem* sys, LineVecId id, U8 cap, const LineVecId* kids, U32 count, U32 size, U32 units, U32 lines);
 bool line_vec_inner_read(TextDocumentSystem* sys, LineVecId id, LineVecId* kids, U32 cap, U32* count, U32* size, U32* units, U32* lines);
 bool line_vec_inner_delete(TextDocumentSystem* sys, LineVecId id);
 void line_vec_inner_init(U8* body, U32 self, U8 cap);
