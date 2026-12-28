@@ -71,7 +71,7 @@ static void write_sized(U8* rec, U8 kind, U32 rec_bytes) {
 }
 
 static void write_wild_at(SegmentHeader* h, U8* seg, U32 rec_off, U32 rec_bytes) {
-    write_sized(seg + rec_off, SegmentRecordWild, rec_bytes);
+    write_word(seg + rec_off, SegmentRecordWild, rec_bytes);
     h->wild_body = rec_off + kRecordHeaderBytes;
     h->used = kSegmentBytes;
 }
@@ -197,11 +197,13 @@ U32 segment_record_end(TextDocumentSystem* sys, SegmentId seg, U32 rec_off) {
     U8* raw = segment_at(sys, seg, 0);
     if (raw == nullptr || rec_off < kSegmentHeaderBytes) return kSegmentBytes;
     U32 off = kSegmentHeaderBytes;
-    while (off + kMinRecordBytes <= kSegmentBytes) {
+    while (off + kMinWildBytes <= kSegmentBytes) {
+        U8 kind = word_kind(read_word(raw + off));
         U32 bytes = rec_bytes_at(raw + off);
-        if (bytes < kMinRecordBytes || off + bytes > kSegmentBytes) return kSegmentBytes;
+        U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+        if (bytes < min_bytes || off + bytes > kSegmentBytes) return kSegmentBytes;
         if (rec_off < off + bytes) return off + bytes;
-        if (word_kind(read_word(raw + off)) == SegmentRecordWild) return kSegmentBytes;
+        if (kind == SegmentRecordWild) return kSegmentBytes;
         off += bytes;
     }
     return kSegmentBytes;
@@ -210,13 +212,15 @@ U32 segment_record_end(TextDocumentSystem* sys, SegmentId seg, U32 rec_off) {
 U8* segment_record_next(TextDocumentSystem* sys, SegmentId seg, U8* body) {
     if (body == nullptr) return nullptr;
     U8* rec = body - kRecordHeaderBytes;
+    U8 kind = word_kind(read_word(rec));
     U32 bytes = rec_bytes_at(rec);
-    if (bytes < kMinRecordBytes) return nullptr;
+    U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+    if (bytes < min_bytes) return nullptr;
     U8* next = rec + bytes;
     U8* base = segment_at(sys, seg, 0);
     if (base == nullptr) return nullptr;
-    if (next < base + kSegmentHeaderBytes || next + kRecordHeaderBytes >= base + kSegmentBytes) return nullptr;
-    if (word_kind(read_word(rec)) == SegmentRecordWild) return nullptr;
+    if (next < base + kSegmentHeaderBytes || next + kRecordHeaderBytes > base + kSegmentBytes) return nullptr;
+    if (kind == SegmentRecordWild) return nullptr;
     return next + kRecordHeaderBytes;
 }
 
@@ -253,11 +257,12 @@ static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32* seg_id, U32* re
     while (id != 0) {
         U8* seg = seg_bytes(pool, id);
         U32 off = kSegmentHeaderBytes;
-        while (off + kMinRecordBytes <= kSegmentBytes) {
+        while (off + kMinWildBytes <= kSegmentBytes) {
             U8* rec = seg + off;
-            U32 bytes = rec_bytes_at(rec);
-            if (bytes < kMinRecordBytes || off + bytes > kSegmentBytes) break;
             U8 kind = word_kind(read_word(rec));
+            U32 bytes = rec_bytes_at(rec);
+            U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+            if (bytes < min_bytes || off + bytes > kSegmentBytes) break;
             if (kind == SegmentRecordFree && bytes >= rec_bytes) {
                 U32 rest = bytes - rec_bytes;
                 if (rest == 0 || rest >= kMinRecordBytes) {
@@ -279,7 +284,7 @@ bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg
     SegmentPool* pool = pool_of(sys);
     if (pool == nullptr || seg == nullptr || body_off == nullptr) return false;
     if (rec_bytes < kMinRecordBytes || (rec_bytes & 3u) != 0) return false;
-    if (rec_bytes + kMinRecordBytes > kSegmentPayloadBytes) return false;
+    if (rec_bytes + kMinWildBytes > kSegmentPayloadBytes) return false;
     U32 fit_seg = 0;
     U32 fit_off = 0;
     U32 fit_have = 0;
@@ -301,7 +306,7 @@ bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg
         if (h->wild_body < kSegmentHeaderBytes + kRecordHeaderBytes) return false;
         U32 wild_off = h->wild_body - kRecordHeaderBytes;
         U32 wild_bytes = rec_bytes_at(raw + wild_off);
-        if (wild_bytes >= rec_bytes + kMinRecordBytes) {
+        if (wild_bytes >= rec_bytes + kMinWildBytes) {
             U32 rest = wild_bytes - rec_bytes;
             write_sized(raw + wild_off, SegmentRecordFree, rec_bytes);
             write_wild_at(h, raw, wild_off + rec_bytes, rest);
@@ -356,7 +361,7 @@ bool segment_release_record(TextDocumentSystem* sys, SegmentId seg, U32 body_off
         write_sized(raw + rec_off, SegmentRecordFree, bytes);
     }
     U32 next_off = rec_off + bytes;
-    if (next_off + kMinRecordBytes <= kSegmentBytes) {
+    if (next_off + kMinWildBytes <= kSegmentBytes) {
         U8 next_kind = word_kind(read_word(raw + next_off));
         U32 next_bytes = rec_bytes_at(raw + next_off);
         if (next_kind == SegmentRecordFree && next_bytes >= kMinRecordBytes) {
@@ -364,14 +369,14 @@ bool segment_release_record(TextDocumentSystem* sys, SegmentId seg, U32 body_off
             write_sized(raw + rec_off, SegmentRecordFree, bytes);
             next_off = rec_off + bytes;
         }
-        if (next_off + kMinRecordBytes <= kSegmentBytes) {
+        if (next_off + kMinWildBytes <= kSegmentBytes) {
             next_kind = word_kind(read_word(raw + rec_off + bytes));
             next_bytes = rec_bytes_at(raw + rec_off + bytes);
         } else {
             next_kind = SegmentRecordNone;
             next_bytes = 0;
         }
-        if (next_kind == SegmentRecordWild && next_bytes >= kMinRecordBytes) {
+        if (next_kind == SegmentRecordWild && next_bytes >= kMinWildBytes) {
             bytes += next_bytes;
             write_wild_at(h, raw, rec_off, bytes);
         }
@@ -446,19 +451,22 @@ bool segment_check(TextDocumentSystem* sys, char* err, U32 err_cap) {
         U8* seg = seg_bytes(pool, id);
         U32 off = kSegmentHeaderBytes;
         U32 wilds = 0;
-        while (off + kMinRecordBytes <= kSegmentBytes) {
+        while (off + kMinWildBytes <= kSegmentBytes) {
             U8* rec = seg + off;
             U32 hw = read_word(rec);
             U8 kind = word_kind(hw);
             U32 bytes = rec_bytes_at(rec);
-            if (bytes < kMinRecordBytes || (bytes & 3u) != 0 || off + bytes > kSegmentBytes) {
+            U32 min_bytes = kind == SegmentRecordWild ? kMinWildBytes : kMinRecordBytes;
+            if (bytes < min_bytes || (bytes & 3u) != 0 || off + bytes > kSegmentBytes) {
                 err_set(err, err_cap, "record span");
                 return false;
             }
-            U32 fw = read_word(rec + bytes - kRecordFooterBytes);
-            if (hw != fw) {
-                err_set(err, err_cap, "header footer");
-                return false;
+            if (kind != SegmentRecordWild) {
+                U32 fw = read_word(rec + bytes - kRecordFooterBytes);
+                if (hw != fw) {
+                    err_set(err, err_cap, "header footer");
+                    return false;
+                }
             }
             if (kind == SegmentRecordWild) {
                 wilds += 1u;

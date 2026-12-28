@@ -28,6 +28,7 @@ TEST(SegmentRecord, InitWritesOneWildBlock) {
     EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
     EXPECT_EQ(wild_seg_block_bytes(body), kSegmentPayloadBytes);
     EXPECT_NE(wild_seg_block_bytes(body), 0u);
+    EXPECT_EQ(segment_record_bytes(body), kSegmentPayloadBytes);
     EXPECT_EQ(segment_record_next(&sys, seg, body), nullptr);
     char err[80];
     EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
@@ -75,6 +76,31 @@ TEST(SegmentRecord, FreeSegBlockCreateReadDelete) {
     EXPECT_EQ(segment_record_kind(body), SegmentRecordFree);
     EXPECT_EQ(free_seg_block_bytes(body), kLineVecLeafBody2 + 8u);
     EXPECT_NE(b.v, 0u);
+    char err[80];
+    EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, WildSegBlockHasNoFooter) {
+    U8 rec[32];
+    for (U32 i = 0; i < 32u; i++) rec[i] = 0xA5u;
+    U8* body = rec + 4;
+    wild_seg_block_init(body, 24);
+    EXPECT_EQ(segment_record_kind(body), SegmentRecordWild);
+    EXPECT_EQ(wild_seg_block_bytes(body), 24u);
+    EXPECT_EQ(rec[20], 0xA5u);
+    EXPECT_EQ(rec[21], 0xA5u);
+    EXPECT_EQ(rec[22], 0xA5u);
+    EXPECT_EQ(rec[23], 0xA5u);
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    SegmentId seg = segment_first(&sys);
+    U8* raw = segment_at(&sys, seg, 0);
+    ASSERT_NE(raw, nullptr);
+    raw[kSegmentBytes - 4u] = 0x5Au;
+    raw[kSegmentBytes - 3u] = 0x5Au;
+    raw[kSegmentBytes - 2u] = 0x5Au;
+    raw[kSegmentBytes - 1u] = 0x5Au;
     char err[80];
     EXPECT_TRUE(segment_check(&sys, err, 80)) << err;
     text_document_system_shutdown(&sys);
@@ -357,8 +383,13 @@ TEST(SegmentRecord, InitFiniWriteHeaderOnBodyBuffer) {
     free_seg_block_init(body, 16);
     EXPECT_EQ(free_seg_block_bytes(body), 16u);
     free_seg_block_fini(body);
+    rec[20] = 0xA5u;
+    rec[21] = 0xA5u;
+    rec[22] = 0xA5u;
+    rec[23] = 0xA5u;
     wild_seg_block_init(body, 24);
     EXPECT_EQ(wild_seg_block_bytes(body), 24u);
+    EXPECT_EQ(rec[20], 0xA5u);
     wild_seg_block_fini(body);
 }
 

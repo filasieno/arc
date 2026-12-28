@@ -115,9 +115,8 @@ U32 free_seg_block_bytes(const U8* body) {
 }
 
 void wild_seg_block_init(U8* body, U32 rec_bytes) {
-    if (body == nullptr || rec_bytes < kMinRecordBytes) return;
+    if (body == nullptr || rec_bytes < kMinWildBytes) return;
     write_word(body - kRecordHeaderBytes, SegmentRecordWild, rec_bytes);
-    write_word(body - kRecordHeaderBytes + rec_bytes - kRecordFooterBytes, SegmentRecordWild, rec_bytes);
 }
 
 void wild_seg_block_fini(U8* body) {

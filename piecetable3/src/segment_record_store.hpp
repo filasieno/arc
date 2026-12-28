@@ -9,6 +9,7 @@ constexpr U32 kRecordHeaderBytes = 4u;
 constexpr U32 kRecordFooterBytes = 4u;
 constexpr U32 kRecordOverhead = 8u;
 constexpr U32 kMinRecordBytes = 8u;
+constexpr U32 kMinWildBytes = 4u;
 constexpr U32 kSelfIdMask = 0x00ffffffu;
 constexpr U32 kMaxSelfId = 0x00ffffffu;
 
