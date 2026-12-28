@@ -153,6 +153,16 @@ static bool line_matches(ArcState* state, LineLink link, const U8* text, U32 sta
 static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, const U8* text, U64 bytes, U32 version) {
     (void)version;
     if (count_lines(text, bytes) > text_system_max_lines(state)) return false;
+    if (bytes == 0) {
+        root->tree = 0;
+        root->tree_gen = 0;
+        root->units = 0;
+        root->lines = 1;
+        root->bytes = 0;
+        root->rec = 0;
+        root->rec_gen = 0;
+        return true;
+    }
     TextRecId rec = text_rec_none();
     if (bytes != 0) {
         rec = text_rec_alloc(state, bytes);
@@ -171,8 +181,8 @@ static bool build_tree(ArcState* state, TextDocRoot* root, TextDocRoot* old, con
         bool reused = false;
         if (old != nullptr && old->tree != 0) {
             U8* raw = node_body(state, old->tree);
-            if (raw != nullptr && lines < *(U32*)raw) {
-                LineLink* old_links = (LineLink*)(raw + 4);
+            if (raw != nullptr && lines < segment_node_count(raw)) {
+                const LineLink* old_links = segment_line_vec_leaf_links_c(raw);
                 if (line_matches(state, old_links[lines], text, (U32)start, len, eol)) {
                     links[lines] = old_links[lines];
                     reused = true;
@@ -237,8 +247,8 @@ static U64 emit_tree(ArcState* state, TextDocRoot* root, U8* out, U64 cap) {
     if (root->tree == 0) return 0;
     U8* raw = node_body(state, root->tree);
     if (raw == nullptr) return 0;
-    LineLink* links = (LineLink*)(raw + 4);
-    U32 count = *(U32*)raw;
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
+    U32 count = segment_node_count(raw);
     for (U32 i = 0; i < count; i++) emit_line(state, links[i], out, cap, &n, true);
     return n;
 }
@@ -300,8 +310,8 @@ static I64 offset_of(ArcState* state, TextDocRoot* root, TextPos pos) {
     if (root == nullptr || root->tree == 0) return 0;
     U8* raw = node_body(state, root->tree);
     if (raw == nullptr) return 0;
-    LineLink* links = (LineLink*)(raw + 4);
-    U32 count = *(U32*)raw;
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
+    U32 count = segment_node_count(raw);
     if (pos.line < 0) return 0;
     if (count == 0 || pos.line >= (I64)count) {
         I64 total = 0;
@@ -482,8 +492,8 @@ TextPos text_system_position_at(ArcState* state, TextDocId id, I64 offset) {
     if (offset < 0) offset = 0;
     U8* raw = node_body(state, root->tree);
     if (raw == nullptr) return pos;
-    LineLink* links = (LineLink*)(raw + 4);
-    U32 count = *(U32*)raw;
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
+    U32 count = segment_node_count(raw);
     I64 left = offset;
     for (U32 i = 0; i < count; i++) {
         U32 content = links[i].units - line_eol_units(line_link_eol(links[i]));
@@ -514,8 +524,8 @@ TextRange text_system_line_range(ArcState* state, TextDocId id, I64 line) {
     if (root == nullptr || root->tree == 0) return range;
     U8* raw = node_body(state, root->tree);
     if (raw == nullptr) return range;
-    LineLink* links = (LineLink*)(raw + 4);
-    U32 count = *(U32*)raw;
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
+    U32 count = segment_node_count(raw);
     if (line < 0) line = 0;
     if (count == 0) return range;
     if (line >= (I64)count) line = count - 1;
@@ -531,8 +541,8 @@ U32 text_system_eol(ArcState* state, TextDocId id, I64 line, U8* out, U32 cap) {
     if (root == nullptr || root->tree == 0 || out == nullptr) return 0;
     U8* raw = node_body(state, root->tree);
     if (raw == nullptr) return 0;
-    LineLink* links = (LineLink*)(raw + 4);
-    U32 count = *(U32*)raw;
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
+    U32 count = segment_node_count(raw);
     if (line < 0 || line >= (I64)count) return 0;
     U8 eol = line_link_eol(links[line]);
     if (eol == LineEolLf && cap >= 1) {
@@ -561,8 +571,21 @@ TextNodeHdl text_system_tree(ArcState* state, TextDocId id) {
 }
 
 bool text_system_tree_check(ArcState* state, TextDocId id, char* err, U32 err_cap) {
+    if (err != nullptr && err_cap != 0) err[0] = 0;
+    TextDocRoot* root = current_root(state, id);
+    if (root == nullptr) return false;
+    if (root->tree == 0) {
+        if (root->bytes != 0 || root->units != 0 || root->tree_gen != 0 || root->lines != 1) return false;
+        return true;
+    }
+    if (root->bytes == 0) return false;
     TextNodeHdl tree = text_system_tree(state, id);
     if (text_node_hdl_is_none(tree)) return false;
+    U8* raw = segment_record_body(&state->text, tree.v);
+    if (raw == nullptr) return false;
+    SegmentRecord kind = segment_record_kind(raw);
+    bool vec = (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) || (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16);
+    if (!vec) return false;
     return line_tree_check(&state->text, tree, err, err_cap);
 }
 

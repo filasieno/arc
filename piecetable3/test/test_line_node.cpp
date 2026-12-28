@@ -211,6 +211,63 @@ TEST(LineVec4Node, MixedEmptyAndRopeLines) {
     drop(&f);
 }
 
+TEST(LineVecLeaf, EmptyLeafStoresZeroCountAndVersion) {
+    Fixture f = fresh();
+    LineVecId id = line_vec_leaf_create(sys_of(&f), 2, nullptr, 0);
+    ASSERT_NE(id.v, 0u);
+    U8* body = segment_record_body(sys_of(&f), id.v);
+    EXPECT_EQ(segment_node_count(body), 0u);
+    EXPECT_NE(segment_node_version(body), 0u);
+    LineLink got[2];
+    U32 count = 9;
+    ASSERT_TRUE(line_vec_leaf_read(sys_of(&f), id, got, 2, &count));
+    EXPECT_EQ(count, 0u);
+    char err[80];
+    EXPECT_TRUE(line_vec_check(sys_of(&f), id, true, err, 80)) << err;
+    ASSERT_TRUE(line_vec_leaf_delete(sys_of(&f), id));
+    drop(&f);
+}
+
+TEST(LineRopeLeaf, EmptyLeafStoresZeroCountAndVersion) {
+    Fixture f = fresh();
+    LineRopeId id = line_rope_leaf_create(sys_of(&f), 1, nullptr, 0);
+    ASSERT_NE(id.v, 0u);
+    U8* body = segment_record_body(sys_of(&f), id.v);
+    EXPECT_EQ(segment_node_count(body), 0u);
+    EXPECT_NE(segment_node_version(body), 0u);
+    EXPECT_EQ(line_rope_size(sys_of(&f), id), 0u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), id, err, 80)) << err;
+    ASSERT_TRUE(line_rope_leaf_delete(sys_of(&f), id));
+    drop(&f);
+}
+
+TEST(LineVecInner, EmptyInnerStoresZeroSumsAndVersion) {
+    Fixture f = fresh();
+    LineVecId id = line_vec_inner_create(sys_of(&f), 2, nullptr, 0, 0, 0, 0);
+    ASSERT_NE(id.v, 0u);
+    U8* body = segment_record_body(sys_of(&f), id.v);
+    EXPECT_EQ(segment_node_count(body), 0u);
+    EXPECT_NE(segment_node_version(body), 0u);
+    char err[80];
+    EXPECT_TRUE(line_vec_check(sys_of(&f), id, true, err, 80)) << err;
+    ASSERT_TRUE(line_vec_inner_delete(sys_of(&f), id));
+    drop(&f);
+}
+
+TEST(LineRopeInner, EmptyInnerStoresZeroSumsAndVersion) {
+    Fixture f = fresh();
+    LineRopeId id = line_rope_inner_create(sys_of(&f), 2, nullptr, 0, 0, 0);
+    ASSERT_NE(id.v, 0u);
+    U8* body = segment_record_body(sys_of(&f), id.v);
+    EXPECT_EQ(segment_node_count(body), 0u);
+    EXPECT_NE(segment_node_version(body), 0u);
+    char err[80];
+    EXPECT_TRUE(line_rope_check(sys_of(&f), id, err, 80)) << err;
+    ASSERT_TRUE(line_rope_inner_delete(sys_of(&f), id));
+    drop(&f);
+}
+
 TEST(TextNodeHdlPool, FromSlotReturnsLiveHandle) {
     Fixture f = fresh();
     LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};

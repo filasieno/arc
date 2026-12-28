@@ -59,20 +59,20 @@ static void scan_node(ArcState* state, TextNodeHdl hdl) {
     if (body == nullptr) return;
     SegmentRecord kind = segment_record_kind(body);
     if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) {
-        U32 count = *(U32*)body;
-        LineLink* links = (LineLink*)(body + 4);
+        U32 count = segment_node_count(body);
+        const LineLink* links = segment_line_vec_leaf_links_c(body);
         for (U32 i = 0; i < count; i++) shade(state, line_link_rope(links[i]).v);
         return;
     }
     if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) {
-        U32 count = ((U32*)body)[0];
-        U32* kids = (U32*)(body + 16);
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_vec_inner_kids_c(body);
         for (U32 i = 0; i < count; i++) shade(state, kids[i]);
         return;
     }
     if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) {
-        U32 count = ((U32*)body)[0];
-        U32* kids = (U32*)(body + 12);
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_rope_inner_kids_c(body);
         for (U32 i = 0; i < count; i++) shade(state, kids[i]);
     }
 }
@@ -296,7 +296,7 @@ static U32 compact_step(ArcState* state, U32 budget) {
         }
         SegmentId dest{};
         U32 off = 0;
-        if (!segment_alloc_record(&state->text, bytes, &dest, &off)) {
+        if (!segment_alloc_record_except(&state->text, bytes, seg, &dest, &off)) {
             state->text.gc_phase = GcIdle;
             return spent;
         }

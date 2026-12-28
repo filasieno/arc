@@ -228,22 +228,22 @@ static bool is_internal_kind(SegmentRecord kind) {
 
 static U32 live_child_count(U8* bytes) {
     if (bytes == nullptr || !is_internal_kind(segment_record_kind(bytes))) return 0;
-    return ((U32*)bytes)[0];
+    return segment_node_count(bytes);
 }
 
 static TextNodeHdl child_hdl_of(TextDocumentSystem* sys, U8* bytes, U32 index) {
-    return text_rope_hdl_from_v(sys, ((U32*)(bytes + 12))[index]);
+    return text_rope_hdl_from_v(sys, segment_line_rope_inner_kids(bytes)[index]);
 }
 
 static void set_child_hdl(U8* bytes, U32 index, TextNodeHdl child) {
     if (bytes == nullptr) return;
-    ((U32*)(bytes + 12))[index] = child.v;
+    segment_line_rope_inner_kids(bytes)[index] = child.v;
 }
 
 static U32 leaf_len(U8* bytes) {
     if (bytes == nullptr || !is_leaf_kind(segment_record_kind(bytes))) return 0;
-    U32 n = *(U32*)bytes;
-    SliceLink* links = (SliceLink*)(bytes + 4);
+    U32 n = segment_node_count(bytes);
+    SliceLink* links = segment_line_rope_leaf_links(bytes);
     U32 size = 0;
     for (U32 i = 0; i < n; i++) size += links[i].size;
     return size;
@@ -251,8 +251,8 @@ static U32 leaf_len(U8* bytes) {
 
 static bool leaf_slice_at(U8* bytes, U32 off, SliceLink* out, U32* local) {
     if (bytes == nullptr || out == nullptr || !is_leaf_kind(segment_record_kind(bytes))) return false;
-    U32 n = *(U32*)bytes;
-    SliceLink* links = (SliceLink*)(bytes + 4);
+    U32 n = segment_node_count(bytes);
+    SliceLink* links = segment_line_rope_leaf_links(bytes);
     U32 walked = 0;
     for (U32 i = 0; i < n; i++) {
         if (off < walked + links[i].size || i + 1u == n) {
@@ -271,7 +271,7 @@ static U32 node_units_of(TextDocumentSystem* sys, TextNodeHdl hdl) {
     if (bytes == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(bytes);
     if (is_leaf_kind(kind)) return leaf_len(bytes);
-    if (is_internal_kind(kind)) return ((U32*)bytes)[2];
+    if (is_internal_kind(kind)) return segment_line_rope_inner_units(bytes);
     return 0;
 }
 
@@ -371,16 +371,17 @@ static void write_live_header(U8* body, SegmentRecord kind, U32 self) {
 static bool fill_internal(TextDocumentSystem* sys, U8* bytes, TextNodeHdl* kids, U32 count) {
     if (bytes == nullptr || kids == nullptr) return false;
     U32 units = 0;
-    ((U32*)bytes)[0] = count;
-    U32* slot = (U32*)(bytes + 12);
+    segment_node_set_count(bytes, count);
+    U32* slot = segment_line_rope_inner_kids(bytes);
     U32 cap = segment_record_kind(bytes) == SegmentRecordLineRopeInner3 ? 3u : 2u;
     for (U32 i = 0; i < cap; i++) slot[i] = 0;
     for (U32 i = 0; i < count; i++) {
         slot[i] = kids[i].v;
         units += node_units_of(sys, kids[i]);
     }
-    ((U32*)bytes)[1] = units;
-    ((U32*)bytes)[2] = units;
+    segment_line_rope_inner_set_sums(bytes, units, units);
+    TextNodeHdl hdl = segment_record_hdl(sys, segment_record_self(bytes));
+    if (!text_node_hdl_is_none(hdl)) segment_node_set_version(bytes, text_node_hdl_stamp(sys->hdls, hdl));
     return true;
 }
 
@@ -395,6 +396,7 @@ static TextNodeHdl make_slice(TextDocumentSystem* sys, TextRopeRec* rec, TextRec
     LineRopeId rope = line_rope_leaf_create(sys, 1, &link, 1);
     if (rope.v == 0) return none;
     TextNodeHdl hdl = segment_record_hdl(sys, rope.v);
+    segment_node_set_version(segment_record_body(sys, rope.v), node_stamp(rec));
     text_node_hdl_set_stamp(sys->hdls, hdl, node_stamp(rec));
     return hdl;
 }
@@ -417,6 +419,7 @@ static TextNodeHdl copy_node(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
     if (dst == nullptr) return none;
     pe::mem_copy(dst, old, body_bytes);
     write_live_header(dst, kind, hdl.v);
+    segment_node_set_version(dst, node_stamp(rec));
     text_node_hdl_set_stamp(sys->hdls, hdl, node_stamp(rec));
     return hdl;
 }
@@ -442,6 +445,7 @@ static TextNodeHdl make_internal(TextDocumentSystem* sys, TextRopeRec* rec, Text
     LineRopeId rope = line_rope_inner_create(sys, (U8)count, ids, count, units, units);
     if (rope.v == 0) return none;
     TextNodeHdl hdl = segment_record_hdl(sys, rope.v);
+    segment_node_set_version(segment_record_body(sys, rope.v), node_stamp(rec));
     text_node_hdl_set_stamp(sys->hdls, hdl, node_stamp(rec));
     return hdl;
 }
@@ -450,11 +454,10 @@ static bool clear_internal(TextDocumentSystem* sys, TextRopeRec* rec, TextNodeHd
     if (!writable_node(sys, rec, node)) return false;
     U8* live = text_rope_node_bytes(sys, *node);
     if (live == nullptr || !is_internal_kind(segment_record_kind(live))) return false;
-    ((U32*)live)[0] = 0;
-    ((U32*)live)[1] = 0;
-    ((U32*)live)[2] = 0;
+    segment_node_set_count(live, 0);
+    segment_line_rope_inner_set_sums(live, 0, 0);
     U32 cap = segment_record_kind(live) == SegmentRecordLineRopeInner3 ? 3u : 2u;
-    U32* slot = (U32*)(live + 12);
+    U32* slot = segment_line_rope_inner_kids(live);
     for (U32 i = 0; i < cap; i++) slot[i] = 0;
     return true;
 }
@@ -473,6 +476,7 @@ static bool rewrite_internal(TextDocumentSystem* sys, TextRopeRec* rec, TextNode
     if (dst == nullptr) return false;
     pe::mem_set(dst, 0, segment_record_body_bytes(want));
     write_live_header(dst, want, node->v);
+    segment_node_set_version(dst, node_stamp(rec));
     fill_internal(sys, dst, kids, count);
     SegmentId old_seg = text_node_hdl_segment(sys->hdls, *node);
     U32 old_off = text_node_hdl_offset(sys->hdls, *node);
@@ -539,8 +543,7 @@ static void refresh_path(TextDocumentSystem* sys, TextRopePath* path) {
         U32 count = live_child_count(bytes);
         U32 units = 0;
         for (U32 c = 0; c < count; c++) units += node_units_of(sys, child_hdl_of(sys, bytes, c));
-        ((U32*)bytes)[1] = units;
-        ((U32*)bytes)[2] = units;
+        segment_line_rope_inner_set_sums(bytes, units, units);
     }
 }
 
@@ -962,6 +965,10 @@ static bool check_one_node(TextDocumentSystem* sys, TextNodeHdl node, U32 expect
     U8* bytes = text_rope_node_bytes(sys, node);
     if (bytes == nullptr) {
         err_set(err, err_cap, "node");
+        return false;
+    }
+    if (segment_node_version(bytes) == 0 || segment_node_version(bytes) != text_node_hdl_stamp(sys->hdls, node)) {
+        err_set(err, err_cap, "version");
         return false;
     }
     if (is_leaf_kind(segment_record_kind(bytes))) {

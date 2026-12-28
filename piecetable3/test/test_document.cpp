@@ -29,6 +29,22 @@ static void expect_text(ArcState* state, TextDocId id, const char* want) {
     EXPECT_EQ(memcmp(buf, want, n), 0);
 }
 
+TEST(Document, NonEmptyRootPointsAtLineVec) {
+    ArcState* state = fresh();
+    TextDocId id = text_system_open(state, (const U8*)"ab\n", 3, 0);
+    ASSERT_FALSE(text_doc_is_none(id));
+    TextNodeHdl tree = text_system_tree(state, id);
+    ASSERT_FALSE(text_node_hdl_is_none(tree));
+    U8* raw = segment_record_body(&state->text, tree.v);
+    ASSERT_NE(raw, nullptr);
+    SegmentRecord kind = segment_record_kind(raw);
+    EXPECT_TRUE(kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecInner16);
+    EXPECT_NE(segment_node_version(raw), 0u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    arc_state_destroy(state);
+}
+
 TEST(Document, OpenStoresTreeHandleOnRoot) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"ab\n", 3, 0);
@@ -51,6 +67,12 @@ TEST(Document, EmptyOpenIsOneEmptyLine) {
     TextDocId id = text_system_open(state, (const U8*)"", 0, 0);
     EXPECT_EQ(text_system_line_count(state, id), 1u);
     EXPECT_EQ(text_system_units(state, id), 0u);
+    EXPECT_TRUE(text_node_hdl_is_none(text_system_tree(state, id)));
+    TextDocRootRec* docs = (TextDocRootRec*)state->text.docs.ptr;
+    TextDocRoot* root = text_doc_root_ptr(&state->text.root_table, docs[id.v].root);
+    EXPECT_EQ(root->tree, 0u);
+    char err[80];
+    EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
     expect_text(state, id, "");
     arc_state_destroy(state);
 }
@@ -70,7 +92,7 @@ TEST(Document, FourLineSetupHasEmptyLineAndRope) {
     EXPECT_EQ(text_system_line_count(state, id), 4u);
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_record_body(&state->text, tree.v);
-    LineLink* links = (LineLink*)(raw + 4);
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
     EXPECT_EQ(line_link_rope(links[1]).v, 0u);
     LineRopeId line_rope = line_link_rope(links[2]);
     EXPECT_NE(line_rope.v, 0u);
@@ -123,7 +145,7 @@ TEST(Document, ThreeChunkLineUsesLeaf3) {
     TextDocId id = text_system_open(state, (const U8*)text, 48, 0);
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_record_body(&state->text, tree.v);
-    LineLink* links = (LineLink*)(raw + 4);
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
     LineRopeId rope = line_link_rope(links[0]);
     EXPECT_EQ(segment_record_kind(segment_record_body(&state->text, rope.v)), SegmentRecordLineRopeLeaf3);
     char err[80];
@@ -138,7 +160,7 @@ TEST(Document, FourChunkLineUsesInternalRope) {
     TextDocId id = text_system_open(state, (const U8*)text, 64, 0);
     TextNodeHdl tree = text_system_tree(state, id);
     U8* raw = segment_record_body(&state->text, tree.v);
-    LineLink* links = (LineLink*)(raw + 4);
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
     LineRopeId rope = line_link_rope(links[0]);
     SegmentRecord kind = segment_record_kind(segment_record_body(&state->text, rope.v));
     EXPECT_TRUE(kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3);
@@ -313,7 +335,7 @@ TEST(Document, UnchangedLineKeepsLinkAcrossVersions) {
     TextNodeHdl first = text_system_tree(state, id);
     U8* raw = segment_record_body(&state->text, first.v);
     ASSERT_NE(raw, nullptr);
-    LineLink* links = (LineLink*)(raw + 4);
+    const LineLink* links = segment_line_vec_leaf_links_c(raw);
     U32 kept = line_link_rope(links[0]).v;
     U32 changed = line_link_rope(links[1]).v;
     ASSERT_TRUE(text_system_change_full(state, id, (const U8*)"ab\nxy", 5, 1));
@@ -321,7 +343,7 @@ TEST(Document, UnchangedLineKeepsLinkAcrossVersions) {
     EXPECT_NE(first.v, second.v);
     U8* next = segment_record_body(&state->text, second.v);
     ASSERT_NE(next, nullptr);
-    LineLink* now = (LineLink*)(next + 4);
+    const LineLink* now = segment_line_vec_leaf_links_c(next);
     EXPECT_EQ(line_link_rope(now[0]).v, kept);
     EXPECT_NE(line_link_rope(now[1]).v, changed);
     expect_text(state, id, "ab\nxy");

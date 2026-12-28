@@ -1,6 +1,7 @@
 #include "line_node.hpp"
 #include "line_node_store.hpp"
 #include "segment_record.hpp"
+#include "segment_record_store.hpp"
 #include "text_node_hdl_pool.hpp"
 #include "piecetable3/state.hpp"
 #include "text_rec.hpp"
@@ -130,7 +131,7 @@ TEST(LineNodeCoverage, InvariantsDetectSliceSizeZero) {
     Fixture f = fresh();
     TextRecId rec = rec_with(f.state, "abc");
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 3);
-    SliceLink* links = (SliceLink*)(body_of(&f, rope.v) + 4);
+    SliceLink* links = segment_line_rope_leaf_links(body_of(&f, rope.v));
     links[0].size = 0;
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), rope, err, 80));
@@ -142,7 +143,7 @@ TEST(LineNodeCoverage, InvariantsDetectSliceSpan) {
     Fixture f = fresh();
     TextRecId rec = rec_with(f.state, "abc");
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 3);
-    SliceLink* links = (SliceLink*)(body_of(&f, rope.v) + 4);
+    SliceLink* links = segment_line_rope_leaf_links(body_of(&f, rope.v));
     links[0].off = 2;
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), rope, err, 80));
@@ -167,7 +168,7 @@ TEST(LineNodeCoverage, InvariantsDetectSliceNewline) {
 TEST(LineNodeCoverage, InvariantsDetectLeafOccupancy) {
     Fixture f = fresh();
     LineVecId id = leaf2_empty(&f);
-    *(U32*)body_of(&f, id.v) = 0;
+    segment_node_set_count(body_of(&f, id.v), 3);
     expect_tree_broken(&f, id, "occupancy");
     drop(&f);
 }
@@ -178,7 +179,7 @@ TEST(LineNodeCoverage, InvariantsDetectLeafUnitMismatch) {
     LineRopeId rope = line_rope_from_slice(sys_of(&f), rec, 0, 2);
     LineLink links[2] = {line_link_make(LineEolNone, rope, 2, 2), line_link_empty(LineEolNone)};
     LineVecId id = line_vec_leaf_from_links(sys_of(&f), links, 2);
-    LineLink* slot = (LineLink*)(body_of(&f, id.v) + 4);
+    LineLink* slot = segment_line_vec_leaf_links(body_of(&f, id.v));
     slot[0].units = 9;
     expect_tree_broken(&f, id, "link units");
     drop(&f);
@@ -190,7 +191,7 @@ TEST(LineNodeCoverage, InvariantsDetectInnerOccupancyMin) {
     LineVecId inner = line_vec_inner_create(sys_of(&f), 4, kids, 4, 0, 4, 8);
     LineVecId parent_kids[2] = {inner, leaf2_empty(&f)};
     LineVecId top = line_vec_inner_from_kids(sys_of(&f), parent_kids, 2);
-    *(U32*)body_of(&f, inner.v) = 1;
+    segment_node_set_count(body_of(&f, inner.v), 1);
     expect_tree_broken(&f, top, "occupancy min");
     drop(&f);
 }
@@ -199,7 +200,7 @@ TEST(LineNodeCoverage, InvariantsDetectInnerUnits) {
     Fixture f = fresh();
     LineVecId kids[2] = {leaf2_empty(&f), leaf2_empty(&f)};
     LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
-    ((U32*)body_of(&f, root.v))[2] = 99;
+    segment_line_vec_inner_set_sums(body_of(&f, root.v), 0, 99, 4);
     expect_tree_broken(&f, root, "vec units");
     drop(&f);
 }
@@ -208,7 +209,7 @@ TEST(LineNodeCoverage, InvariantsDetectInnerLines) {
     Fixture f = fresh();
     LineVecId kids[2] = {leaf2_empty(&f), leaf2_empty(&f)};
     LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
-    ((U32*)body_of(&f, root.v))[3] = 99;
+    segment_line_vec_inner_set_sums(body_of(&f, root.v), 0, 2, 99);
     expect_tree_broken(&f, root, "vec lines");
     drop(&f);
 }
@@ -220,7 +221,7 @@ TEST(LineNodeCoverage, InvariantsDetectRopeInnerCount) {
     LineRopeId b = line_rope_from_slice(sys_of(&f), rec, 2, 2);
     LineRopeId kids[2] = {a, b};
     LineRopeId inner = line_rope_inner_create(sys_of(&f), 2, kids, 2, 4, 4);
-    *(U32*)body_of(&f, inner.v) = 1;
+    segment_node_set_count(body_of(&f, inner.v), 1);
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), inner, err, 80));
     EXPECT_STREQ(err, "inner count");
@@ -234,7 +235,7 @@ TEST(LineNodeCoverage, InvariantsDetectRopeInnerSums) {
     LineRopeId b = line_rope_from_slice(sys_of(&f), rec, 2, 2);
     LineRopeId kids[2] = {a, b};
     LineRopeId inner = line_rope_inner_create(sys_of(&f), 2, kids, 2, 4, 4);
-    ((U32*)body_of(&f, inner.v))[1] = 1;
+    segment_line_rope_inner_set_sums(body_of(&f, inner.v), 1, 4);
     char err[80];
     EXPECT_FALSE(line_rope_check(sys_of(&f), inner, err, 80));
     EXPECT_STREQ(err, "inner sums");
@@ -257,6 +258,50 @@ TEST(LineNodeCoverage, CreateRejectsSeventeenLinks) {
     LineLink links[17];
     for (U32 i = 0; i < 17u; i++) links[i] = line_link_empty(LineEolNone);
     EXPECT_EQ(line_vec_leaf_from_links(sys_of(&f), links, 17).v, 0u);
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectStampMismatch) {
+    Fixture f = fresh();
+    LineVecId id = leaf2_empty(&f);
+    segment_node_set_version(body_of(&f, id.v), 9);
+    expect_tree_broken(&f, id, "stamp");
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectUnusedLeafLink) {
+    Fixture f = fresh();
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(sys_of(&f), 2, links, 1);
+    LineLink* slot = segment_line_vec_leaf_links(body_of(&f, id.v));
+    slot[1] = line_link_empty(LineEolLf);
+    expect_tree_broken(&f, id, "unused link");
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectInnerSize) {
+    Fixture f = fresh();
+    LineVecId kids[2] = {leaf2_empty(&f), leaf2_empty(&f)};
+    LineVecId root = line_vec_inner_from_kids(sys_of(&f), kids, 2);
+    segment_line_vec_inner_set_sums(body_of(&f, root.v), 99, 2, 4);
+    expect_tree_broken(&f, root, "vec size");
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectEmptyInnerSums) {
+    Fixture f = fresh();
+    LineVecId id = line_vec_inner_create(sys_of(&f), 2, nullptr, 0, 1, 0, 0);
+    char err[80];
+    EXPECT_FALSE(line_vec_check(sys_of(&f), id, true, err, 80));
+    EXPECT_STREQ(err, "empty sums");
+    drop(&f);
+}
+
+TEST(LineNodeCoverage, InvariantsDetectZeroVersion) {
+    Fixture f = fresh();
+    LineVecId id = leaf2_empty(&f);
+    segment_node_set_version(body_of(&f, id.v), 0);
+    expect_tree_broken(&f, id, "version");
     drop(&f);
 }
 

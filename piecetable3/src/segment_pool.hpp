@@ -21,6 +21,7 @@ U32 segment_used_count(TextDocumentSystem* sys);
 U32 segment_free_count(TextDocumentSystem* sys);
 SegmentId segment_current(TextDocumentSystem* sys);
 bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg, U32* body_off);
+bool segment_alloc_record_except(TextDocumentSystem* sys, U32 rec_bytes, SegmentId avoid, SegmentId* seg, U32* body_off);
 bool segment_release_record(TextDocumentSystem* sys, SegmentId seg, U32 body_off);
 
 }

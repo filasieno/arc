@@ -123,21 +123,22 @@ TEST(Gc, CompactMovesLiveNodesFromSparseSegment) {
     ArcState* state = fresh();
     TextDocId id = text_system_open(state, (const U8*)"abcd", 4, 0);
     TextNodeHdl tree = text_system_tree(state, id);
+    SegmentId before = text_node_hdl_segment(state->text.hdls, tree);
     LineLink links[16];
     for (U32 i = 0; i < 16u; i++) links[i] = line_link_empty(LineEolLf);
     U32 guard = 0;
     while (segment_count(&state->text) < 2u && guard < 20000u) {
-        LineVecId h = line_vec_leaf_create(&state->text, 16, links, 16);
-        ASSERT_NE(h.v, 0u);
-        ASSERT_TRUE(line_vec_leaf_delete(&state->text, h));
+        ASSERT_NE(line_vec_leaf_create(&state->text, 16, links, 16).v, 0u);
         guard += 1u;
     }
-    LineVecId keep = line_vec_leaf_create(&state->text, 16, links, 16);
-    ASSERT_NE(keep.v, 0u);
+    EXPECT_EQ(before.v, 1u);
     text_system_collect(state);
     EXPECT_TRUE(text_node_hdl_live(state->text.hdls, tree));
+    EXPECT_NE(text_node_hdl_segment(state->text.hdls, tree).v, before.v);
+    EXPECT_GE(segment_free_count(&state->text), 1u);
     char err[80];
     EXPECT_TRUE(text_system_tree_check(state, id, err, 80)) << err;
+    EXPECT_TRUE(segment_check(&state->text, err, 80)) << err;
     arc_state_destroy(state);
 }
 

@@ -252,9 +252,13 @@ static bool take_free_or_grow(SegmentPool* pool, U32* id) {
     return true;
 }
 
-static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32* seg_id, U32* rec_off, U32* have) {
+static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32 avoid, U32* seg_id, U32* rec_off, U32* have) {
     U32 id = pool->used_head;
     while (id != 0) {
+        if (id == avoid) {
+            id = seg_header(pool, id - 1u)->next;
+            continue;
+        }
         U8* seg = seg_bytes(pool, id);
         U32 off = kSegmentHeaderBytes;
         while (off + kMinWildBytes <= kSegmentBytes) {
@@ -280,15 +284,14 @@ static bool find_free_fit(SegmentPool* pool, U32 rec_bytes, U32* seg_id, U32* re
     return false;
 }
 
-bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg, U32* body_off) {
-    SegmentPool* pool = pool_of(sys);
+static bool alloc_record_avoid(SegmentPool* pool, U32 rec_bytes, U32 avoid, SegmentId* seg, U32* body_off) {
     if (pool == nullptr || seg == nullptr || body_off == nullptr) return false;
     if (rec_bytes < kMinRecordBytes || (rec_bytes & 3u) != 0) return false;
     if (rec_bytes + kMinWildBytes > kSegmentPayloadBytes) return false;
     U32 fit_seg = 0;
     U32 fit_off = 0;
     U32 fit_have = 0;
-    if (find_free_fit(pool, rec_bytes, &fit_seg, &fit_off, &fit_have)) {
+    if (find_free_fit(pool, rec_bytes, avoid, &fit_seg, &fit_off, &fit_have)) {
         U8* raw = seg_bytes(pool, fit_seg);
         U32 rest = fit_have - rec_bytes;
         write_sized(raw + fit_off, SegmentRecordFree, rec_bytes);
@@ -301,6 +304,12 @@ bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg
     while (guard < pool->seg_count + 2u) {
         guard += 1u;
         if (pool->current == 0) return false;
+        if (pool->current == avoid) {
+            U32 next = 0;
+            if (!take_free_or_grow(pool, &next)) return false;
+            pool->current = next;
+            continue;
+        }
         SegmentHeader* h = seg_header(pool, pool->current - 1u);
         U8* raw = seg_bytes(pool, pool->current);
         if (h->wild_body < kSegmentHeaderBytes + kRecordHeaderBytes) return false;
@@ -320,6 +329,14 @@ bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg
         pool->current = next;
     }
     return false;
+}
+
+bool segment_alloc_record(TextDocumentSystem* sys, U32 rec_bytes, SegmentId* seg, U32* body_off) {
+    return alloc_record_avoid(pool_of(sys), rec_bytes, 0, seg, body_off);
+}
+
+bool segment_alloc_record_except(TextDocumentSystem* sys, U32 rec_bytes, SegmentId avoid, SegmentId* seg, U32* body_off) {
+    return alloc_record_avoid(pool_of(sys), rec_bytes, avoid.v, seg, body_off);
 }
 
 static U8* prev_record(U8* seg, U32 rec_off, U32* prev_off, U32* prev_bytes) {
@@ -488,6 +505,13 @@ bool segment_check(TextDocumentSystem* sys, char* err, U32 err_cap) {
             if (kind == SegmentRecordNone || kind > SegmentRecordLineRopeInner3) {
                 err_set(err, err_cap, "record kind");
                 return false;
+            }
+            if (segment_record_is_live((SegmentRecord)kind)) {
+                U8* body = rec + kRecordHeaderBytes;
+                if (segment_node_version(body) == 0) {
+                    err_set(err, err_cap, "node version");
+                    return false;
+                }
             }
             off += bytes;
         }

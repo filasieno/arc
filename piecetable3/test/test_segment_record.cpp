@@ -378,6 +378,8 @@ TEST(SegmentRecord, InitFiniWriteHeaderOnBodyBuffer) {
     line_vec_leaf_init(body, 7, 2);
     EXPECT_EQ(segment_record_kind(body), SegmentRecordLineVecLeaf2);
     EXPECT_EQ(segment_record_self(body), 7u);
+    EXPECT_EQ(segment_node_version(body), 1u);
+    EXPECT_EQ(segment_node_count(body), 0u);
     line_vec_leaf_fini(body);
     EXPECT_EQ(segment_record_kind(body), SegmentRecordNone);
     free_seg_block_init(body, 16);
@@ -391,6 +393,38 @@ TEST(SegmentRecord, InitFiniWriteHeaderOnBodyBuffer) {
     EXPECT_EQ(wild_seg_block_bytes(body), 24u);
     EXPECT_EQ(rec[20], 0xA5u);
     wild_seg_block_fini(body);
+}
+
+TEST(SegmentRecord, CreateWritesVersionTagOnLiveNode) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[2] = {line_link_empty(LineEolNone), line_link_empty(LineEolNone)};
+    LineVecId id = line_vec_leaf_create(&sys, 2, links, 2);
+    ASSERT_NE(id.v, 0u);
+    U8* body = segment_record_body(&sys, id.v);
+    ASSERT_NE(body, nullptr);
+    EXPECT_NE(segment_node_version(body), 0u);
+    EXPECT_EQ(segment_node_version(body), text_node_hdl_stamp(sys.hdls, segment_record_hdl(&sys, id.v)));
+    text_document_system_shutdown(&sys);
+}
+
+TEST(SegmentRecord, AllocExceptSkipsTheAvoidedSegment) {
+    TextDocumentSystem sys;
+    ASSERT_TRUE(text_document_system_boot(&sys));
+    LineLink links[16];
+    for (U32 i = 0; i < 16u; i++) links[i] = line_link_empty(LineEolLf);
+    U32 guard = 0;
+    while (segment_count(&sys) < 2u && guard < 20000u) {
+        ASSERT_NE(line_vec_leaf_create(&sys, 16, links, 16).v, 0u);
+        guard += 1u;
+    }
+    SegmentId avoid{};
+    avoid.v = 1;
+    SegmentId dest{};
+    U32 off = 0;
+    ASSERT_TRUE(segment_alloc_record_except(&sys, 48, avoid, &dest, &off));
+    EXPECT_NE(dest.v, avoid.v);
+    text_document_system_shutdown(&sys);
 }
 
 TEST(SegmentRecord, GcSweepUsesHeaderByte) {

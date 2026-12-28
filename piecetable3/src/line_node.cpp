@@ -1,6 +1,7 @@
 #include "line_node.hpp"
 #include "line_node_store.hpp"
 #include "segment_pool.hpp"
+#include "segment_record.hpp"
 #include "segment_record_store.hpp"
 #include "text_node_hdl_pool.hpp"
 #include "text_rec.hpp"
@@ -94,11 +95,6 @@ static U8 vec_cap_for_count(U32 count) {
     return 0;
 }
 
-static U8 rope_leaf_cap_for_count(U32 count) {
-    if (count >= 1u && count <= 3u) return (U8)count;
-    return 0;
-}
-
 U32 text_utf16_units(const U8* s, U32 n) {
     if (s == nullptr) return 0;
     return utf16_units_of(s, n);
@@ -144,10 +140,6 @@ static bool scan_slice_bytes(ArcState* state, TextRecId rec, U32 offset, U32 siz
         for (U32 i = 0; i < keep; i++) buf[i] = buf[scan + i];
         carry = keep;
         seen += chunk;
-    }
-    if (carry != 0) {
-        if (span_has_break(buf, carry)) return false;
-        total += utf16_units_of(buf, carry);
     }
     *units = total;
     return true;
@@ -197,13 +189,13 @@ U32 line_rope_size(TextDocumentSystem* sys, LineRopeId id) {
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
     if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
-        U32 n = *(U32*)body;
-        SliceLink* links = (SliceLink*)(body + 4);
+        U32 n = segment_node_count(body);
+        const SliceLink* links = segment_line_rope_leaf_links_c(body);
         U32 size = 0;
         for (U32 i = 0; i < n; i++) size += links[i].size;
         return size;
     }
-    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return ((U32*)body)[1];
+    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return segment_line_rope_inner_size(body);
     return 0;
 }
 
@@ -216,8 +208,8 @@ U32 line_rope_units(TextDocumentSystem* sys, LineRopeId id) {
         ArcState state{};
         state.text = *sys;
         state.text.table.arena = &state.text.recs;
-        U32 n = *(U32*)body;
-        SliceLink* links = (SliceLink*)(body + 4);
+        U32 n = segment_node_count(body);
+        const SliceLink* links = segment_line_rope_leaf_links_c(body);
         U32 units = 0;
         for (U32 i = 0; i < n; i++) {
             U32 got = 0;
@@ -226,7 +218,7 @@ U32 line_rope_units(TextDocumentSystem* sys, LineRopeId id) {
         }
         return units;
     }
-    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return ((U32*)body)[2];
+    if (kind == SegmentRecordLineRopeInner2 || kind == SegmentRecordLineRopeInner3) return segment_line_rope_inner_units(body);
     return 0;
 }
 
@@ -235,13 +227,13 @@ U32 line_vec_size(TextDocumentSystem* sys, LineVecId id) {
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
     if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) {
-        U32 n = *(U32*)body;
-        LineLink* links = (LineLink*)(body + 4);
+        U32 n = segment_node_count(body);
+        const LineLink* links = segment_line_vec_leaf_links_c(body);
         U32 size = 0;
         for (U32 i = 0; i < n; i++) size += links[i].size;
         return size;
     }
-    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return ((U32*)body)[1];
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_size(body);
     return 0;
 }
 
@@ -250,13 +242,13 @@ U32 line_vec_units(TextDocumentSystem* sys, LineVecId id) {
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
     if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) {
-        U32 n = *(U32*)body;
-        LineLink* links = (LineLink*)(body + 4);
+        U32 n = segment_node_count(body);
+        const LineLink* links = segment_line_vec_leaf_links_c(body);
         U32 units = 0;
         for (U32 i = 0; i < n; i++) units += links[i].units;
         return units;
     }
-    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return ((U32*)body)[2];
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_units(body);
     return 0;
 }
 
@@ -264,15 +256,15 @@ U32 line_vec_lines(TextDocumentSystem* sys, LineVecId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
     SegmentRecord kind = segment_record_kind(body);
-    if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) return *(U32*)body;
-    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return ((U32*)body)[3];
+    if (kind >= SegmentRecordLineVecLeaf2 && kind <= SegmentRecordLineVecLeaf16) return segment_node_count(body);
+    if (kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16) return segment_line_vec_inner_lines(body);
     return 0;
 }
 
 U32 line_vec_count(TextDocumentSystem* sys, LineVecId id) {
     U8* body = segment_record_body(sys, id.v);
     if (body == nullptr) return 0;
-    return *(U32*)body;
+    return segment_node_count(body);
 }
 
 U8 line_vec_cap(TextDocumentSystem* sys, LineVecId id) {
@@ -302,8 +294,8 @@ U32 line_rope_emit(TextDocumentSystem* sys, LineRopeId id, U8* out, U32 cap) {
         if (body == nullptr) return n;
         SegmentRecord kind = segment_record_kind(body);
         if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
-            U32 count = *(U32*)body;
-            SliceLink* links = (SliceLink*)(body + 4);
+            U32 count = segment_node_count(body);
+            const SliceLink* links = segment_line_rope_leaf_links_c(body);
             for (U32 i = 0; i < count; i++) {
                 U32 seen = 0;
                 while (seen < links[i].size) {
@@ -322,8 +314,8 @@ U32 line_rope_emit(TextDocumentSystem* sys, LineRopeId id, U8* out, U32 cap) {
             continue;
         }
         if (kind != SegmentRecordLineRopeInner2 && kind != SegmentRecordLineRopeInner3) return n;
-        U32 count = ((U32*)body)[0];
-        U32* kids = (U32*)(body + 12);
+        U32 count = segment_node_count(body);
+        const U32* kids = segment_line_rope_inner_kids_c(body);
         if (stack_i[sp - 1u] >= count) {
             sp -= 1u;
             continue;
@@ -354,11 +346,14 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
         if (body == nullptr) return fail(err, err_cap, "rope");
         SegmentRecord kind = segment_record_kind(body);
         if (segment_record_self(body) != cur) return fail(err, err_cap, "self");
+        if (segment_node_version(body) == 0) return fail(err, err_cap, "version");
+        TextNodeHdl hdl = segment_record_hdl(sys, cur);
+        if (text_node_hdl_is_none(hdl) || segment_node_version(body) != text_node_hdl_stamp(sys->hdls, hdl)) return fail(err, err_cap, "stamp");
         if (kind >= SegmentRecordLineRopeLeaf1 && kind <= SegmentRecordLineRopeLeaf3) {
-            U32 count = *(U32*)body;
+            U32 count = segment_node_count(body);
             U8 cap = kind == SegmentRecordLineRopeLeaf1 ? 1 : kind == SegmentRecordLineRopeLeaf2 ? 2 : 3;
-            if (count < 1u || count > cap) return fail(err, err_cap, "leaf count");
-            SliceLink* links = (SliceLink*)(body + 4);
+            if (count > cap) return fail(err, err_cap, "leaf count");
+            const SliceLink* links = segment_line_rope_leaf_links_c(body);
             for (U32 i = 0; i < count; i++) {
                 if (links[i].size == 0) return fail(err, err_cap, "slice size");
                 if (text_rec_is_none(links[i].rec) || text_rec_refcount(&state, links[i].rec) == 0) return fail(err, err_cap, "slice record");
@@ -366,13 +361,17 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
                 U32 units = 0;
                 if (!scan_slice_bytes(&state, links[i].rec, links[i].off, links[i].size, &units)) return fail(err, err_cap, "slice newline");
             }
+            for (U32 i = count; i < cap; i++) {
+                if (!text_rec_is_none(links[i].rec) || links[i].off != 0 || links[i].size != 0) return fail(err, err_cap, "unused slice");
+            }
             continue;
         }
         if (kind != SegmentRecordLineRopeInner2 && kind != SegmentRecordLineRopeInner3) return fail(err, err_cap, "rope kind");
-        U32 count = ((U32*)body)[0];
+        U32 count = segment_node_count(body);
         U8 cap = kind == SegmentRecordLineRopeInner2 ? 2 : 3;
-        if (count < 2u || count > cap) return fail(err, err_cap, "inner count");
-        U32* kids = (U32*)(body + 12);
+        if (count > cap) return fail(err, err_cap, "inner count");
+        if (count == 1u) return fail(err, err_cap, "inner count");
+        const U32* kids = segment_line_rope_inner_kids_c(body);
         U32 size = 0;
         U32 units = 0;
         for (U32 i = 0; i < count; i++) {
@@ -384,7 +383,11 @@ bool line_rope_check(TextDocumentSystem* sys, LineRopeId id, char* err, U32 err_
             if (sp >= kLineTreeMaxDepth) return fail(err, err_cap, "depth");
             stack[sp++] = child.v;
         }
-        if (size != ((U32*)body)[1] || units != ((U32*)body)[2]) return fail(err, err_cap, "inner sums");
+        for (U32 i = count; i < cap; i++) {
+            if (kids[i] != 0) return fail(err, err_cap, "unused child");
+        }
+        if (count == 0 && (segment_line_rope_inner_size(body) != 0 || segment_line_rope_inner_units(body) != 0)) return fail(err, err_cap, "empty sums");
+        if (size != segment_line_rope_inner_size(body) || units != segment_line_rope_inner_units(body)) return fail(err, err_cap, "inner sums");
     }
     return true;
 }
@@ -409,9 +412,9 @@ bool line_link_check(TextDocumentSystem* sys, LineLink link, char* err, U32 err_
 }
 
 static bool occupancy_ok(U8 cap, U32 count, bool is_root, char* err, U32 err_cap) {
-    if (count < 1u || count > cap) return fail(err, err_cap, "occupancy");
+    if (count > cap) return fail(err, err_cap, "occupancy");
+    if (count == 0) return true;
     if (is_root) return true;
-    if (cap == 2 && count < 1u) return fail(err, err_cap, "occupancy min");
     if (cap == 4 && count < 2u) return fail(err, err_cap, "occupancy min");
     if (cap == 8 && count < 4u) return fail(err, err_cap, "occupancy min");
     if (cap == 16 && count < 8u) return fail(err, err_cap, "occupancy min");
@@ -434,17 +437,23 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         bool inner = kind >= SegmentRecordLineVecInner2 && kind <= SegmentRecordLineVecInner16;
         if (!leaf && !inner) return fail(err, err_cap, "type");
         U8 cap = line_vec_cap(sys, LineVecId{frame.node});
-        U32 count = *(U32*)body;
+        U32 count = segment_node_count(body);
         if (frame.entered == 0) {
             if (segment_record_self(body) != frame.node) return fail(err, err_cap, "self");
+            if (segment_node_version(body) == 0) return fail(err, err_cap, "version");
+            TextNodeHdl hdl = segment_record_hdl(sys, frame.node);
+            if (text_node_hdl_is_none(hdl) || segment_node_version(body) != text_node_hdl_stamp(sys->hdls, hdl)) return fail(err, err_cap, "stamp");
             if (!occupancy_ok(cap, count, frame.is_root != 0, err, err_cap)) return false;
         }
         if (leaf) {
-            LineLink* links = (LineLink*)(body + 4);
+            const LineLink* links = segment_line_vec_leaf_links_c(body);
             U32 units = 0;
             for (U32 i = 0; i < count; i++) {
                 if (!line_link_check(sys, links[i], err, err_cap)) return false;
                 units += links[i].units;
+            }
+            for (U32 i = count; i < cap; i++) {
+                if (!line_link_is_none(links[i])) return fail(err, err_cap, "unused link");
             }
             if (units != line_vec_units(sys, LineVecId{frame.node})) return fail(err, err_cap, "vec units");
             continue;
@@ -455,14 +464,23 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
         U32 units = 0;
         U32 lines = 0;
         if (!line_vec_inner_read(sys, LineVecId{frame.node}, kids, 16, &n, &size, &units, &lines)) return fail(err, err_cap, "inner");
+        const U32* raw_kids = segment_line_vec_inner_kids_c(body);
+        for (U32 i = n; i < cap; i++) {
+            if (raw_kids[i] != 0) return fail(err, err_cap, "unused child");
+        }
+        if (n == 0 && (size != 0 || units != 0 || lines != 0)) return fail(err, err_cap, "empty sums");
+        U32 sum_s = 0;
         U32 sum_u = 0;
         U32 sum_l = 0;
         for (U32 i = 0; i < n; i++) {
+            if (kids[i].v == 0) return fail(err, err_cap, "inner child");
+            sum_s += line_vec_size(sys, kids[i]);
             sum_u += line_vec_units(sys, kids[i]);
             sum_l += line_vec_lines(sys, kids[i]);
             if (sp >= kLineTreeMaxDepth * 2u) return fail(err, err_cap, "depth");
             stack[sp++] = LineVecCheckFrame{kids[i].v, frame.depth + 1u, 0, 0, 0};
         }
+        if (sum_s != size) return fail(err, err_cap, "vec size");
         if (sum_u != units) return fail(err, err_cap, "vec units");
         if (sum_l != lines) return fail(err, err_cap, "vec lines");
     }
@@ -471,7 +489,8 @@ bool line_vec_check(TextDocumentSystem* sys, LineVecId id, bool is_root, char* e
 
 bool line_tree_check(TextDocumentSystem* sys, TextNodeHdl root, char* err, U32 err_cap) {
     if (err != nullptr && err_cap != 0) err[0] = 0;
-    if (text_node_hdl_is_none(root)) return fail(err, err_cap, "root");
+    if (sys == nullptr) return fail(err, err_cap, "null");
+    if (text_node_hdl_is_none(root)) return true;
     LineVecId id{};
     id.v = root.v;
     return line_vec_check(sys, id, true, err, err_cap);
