@@ -41,11 +41,3 @@ A live compare of these 116 cases, including about 100 fuzz queries after each c
 - `getText` of a range that cuts a UTF-16 surrogate pair: the store writes WTF-8 for the lone half, and the harness JSON encoder emits those bytes raw. Node then reads them as U+FFFD. The Oracle returns `\uDxxx`. Examples: `012`–`013`, `016`–`017`, `022`–`029`, `100`–`103`, `110`–`115`.
 
 CRLF join/split, reversed ranges, batched updates, and 16-byte slice edges currently match.
-
-Observed mismatches:
-
-- `getText` or `update` that leaves a lone UTF-16 surrogate, including ranges that cut a pair: `017`, `022`–`029`, `084`. The Oracle emits `\uDxxx`. piecetable3 currently emits WTF-8 bytes, which decode as U+FFFD on a UTF-8 JSON read.
-- JSON `\uXXXX` for unpaired surrogates and C0 controls: `032`–`036`, `039`. piecetable3 currently keeps the escape letters (`u`, `d800`, …) instead of the decoded unit.
-- JSON `\b` and `\f`: `036`. piecetable3 currently stores `b` and `f`.
-
-Still useful even when they currently match: CRLF join/split (`051`–`054`, `074`), reversed and past-end ranges (`063`–`067`, `073`, `075`), batched updates (`069`–`072`), and 16-byte slice edges (`085`–`086`).
