@@ -7,9 +7,9 @@ PE_SRCS = ../pe/src/ecs/arena.cpp ../pe/src/mem.cpp
 LIB_SRCS = src/state.cpp src/store.cpp src/text_rec.cpp src/text_doc.cpp src/text_doc_root.cpp src/segment_pool.cpp src/segment_record.cpp src/text_node_hdl_pool.cpp src/line_node.cpp src/line_vec.cpp src/line_rope.cpp src/document.cpp src/gc.cpp src/messages.cpp src/text_document_system.cpp src/text_rope.cpp $(PE_SRCS)
 LIB_OBJS = $(patsubst src/%.cpp,build/%.o,$(filter src/%.cpp,$(LIB_SRCS))) build/ecs_arena.o build/pe_mem.o
 
-.PHONY: all test coverage harness clean
+.PHONY: all test test-slow coverage harness clean
 
-all: build/test_piecetable3 build/piecetable3-server
+all: build/test_piecetable3 build/test_piecetable3_slow build/piecetable3-server
 
 build:
 	mkdir -p build
@@ -25,20 +25,32 @@ build/ecs_arena.o: ../pe/src/ecs/arena.cpp | build
 build/pe_mem.o: ../pe/src/mem.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+TEST_HDRS = test/test_document_utf8.hpp
 TEST_SRCS = test/test_store.cpp test/test_coverage.cpp test/test_doc.cpp test/test_doc_coverage.cpp test/test_pools.cpp test/test_segment_record.cpp test/test_segment_fuzz.cpp test/test_line_node.cpp test/test_line_node_coverage.cpp test/test_node_coverage.cpp test/test_document.cpp test/test_document_utf8.cpp test/test_gc.cpp test/test_rope.cpp test/test_main.cpp
+SLOW_TEST_SRCS = test/test_document_utf8_slow.cpp test/test_main.cpp
 
-build/test_piecetable3: $(LIB_OBJS) $(TEST_SRCS) | build
+build/test_piecetable3: $(LIB_OBJS) $(TEST_SRCS) $(TEST_HDRS) | build
 	$(CXX) $(CXXFLAGS) $(GTEST_CFLAGS) $(LIB_OBJS) $(TEST_SRCS) -o $@ $(GTEST_LIBS) -lgtest
+
+build/test_piecetable3_slow: $(LIB_OBJS) $(SLOW_TEST_SRCS) $(TEST_HDRS) | build
+	$(CXX) $(CXXFLAGS) $(GTEST_CFLAGS) $(LIB_OBJS) $(SLOW_TEST_SRCS) -o $@ $(GTEST_LIBS) -lgtest
 
 build/piecetable3-server: $(LIB_OBJS) src/server.cpp | build
 	$(CXX) $(CXXFLAGS) $(LIB_OBJS) src/server.cpp -o $@
 
-test: all
+define run_gtest_isolated
 	@fail=0; \
-	./build/test_piecetable3 --gtest_list_tests | awk 'BEGIN{suite=""} /^[A-Za-z0-9_]+[.]$$/{suite=$$0; next} /^[[:space:]]/{name=$$1; if (suite != "" && name != "") print suite name}' | while read -r t; do \
-		./build/test_piecetable3 --gtest_filter="$$t" --gtest_brief=1 || exit 1; \
+	$(1) --gtest_list_tests | awk 'BEGIN{suite=""} /^[A-Za-z0-9_]+[.]$$/{suite=$$0; next} /^[[:space:]]/{name=$$1; if (suite != "" && name != "") print suite name}' | while read -r t; do \
+		$(1) --gtest_filter="$$t" --gtest_brief=1 || exit 1; \
 	done || fail=1; \
 	exit $$fail
+endef
+
+test: build/test_piecetable3
+	$(call run_gtest_isolated,./build/test_piecetable3)
+
+test-slow: build/test_piecetable3_slow
+	$(call run_gtest_isolated,./build/test_piecetable3_slow)
 
 oracle-deps:
 	cd ../textdoc/oracle && npm install --omit=dev
@@ -70,7 +82,9 @@ coverage:
 	$(CXX) $(COV_FLAGS) -c ../pe/src/ecs/arena.cpp -o build/cov/ecs_arena.o
 	$(CXX) $(COV_FLAGS) -c ../pe/src/mem.cpp -o build/cov/pe_mem.o
 	$(CXX) $(COV_FLAGS) $(GTEST_CFLAGS) build/cov/state.o build/cov/store.o build/cov/text_rec.o build/cov/text_doc.o build/cov/text_doc_root.o build/cov/segment_pool.o build/cov/segment_record.o build/cov/text_node_hdl_pool.o build/cov/line_node.o build/cov/line_vec.o build/cov/line_rope.o build/cov/document.o build/cov/gc.o build/cov/messages.o build/cov/text_document_system.o build/cov/text_rope.o build/cov/ecs_arena.o build/cov/pe_mem.o $(TEST_SRCS) -o build/cov/test_piecetable3 $(GTEST_LIBS) -lgtest
+	$(CXX) $(COV_FLAGS) $(GTEST_CFLAGS) build/cov/state.o build/cov/store.o build/cov/text_rec.o build/cov/text_doc.o build/cov/text_doc_root.o build/cov/segment_pool.o build/cov/segment_record.o build/cov/text_node_hdl_pool.o build/cov/line_node.o build/cov/line_vec.o build/cov/line_rope.o build/cov/document.o build/cov/gc.o build/cov/messages.o build/cov/text_document_system.o build/cov/text_rope.o build/cov/ecs_arena.o build/cov/pe_mem.o $(SLOW_TEST_SRCS) -o build/cov/test_piecetable3_slow $(GTEST_LIBS) -lgtest
 	LLVM_PROFILE_FILE=build/cov/%p.profraw ./build/cov/test_piecetable3
+	LLVM_PROFILE_FILE=build/cov/%p.profraw ./build/cov/test_piecetable3_slow
 	llvm-profdata merge -sparse build/cov/*.profraw -o build/cov/test.profdata
 	llvm-cov report build/cov/test_piecetable3 -instr-profile=build/cov/test.profdata src/state.cpp src/store.cpp src/text_rec.cpp src/text_doc.cpp src/text_doc_root.cpp src/segment_pool.cpp src/segment_record.cpp src/text_node_hdl_pool.cpp src/line_node.cpp src/line_vec.cpp src/line_rope.cpp src/document.cpp src/gc.cpp src/messages.cpp src/text_document_system.cpp src/text_rope.cpp
 
